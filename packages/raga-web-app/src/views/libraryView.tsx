@@ -1,5 +1,4 @@
 import { Separator } from "@adahiya/raga-design-system";
-import { spotlight } from "@mantine/spotlight";
 import classNames from "classnames";
 import { useCallback, useState } from "react";
 import {
@@ -72,7 +71,7 @@ export default function LibraryView() {
         trigger?.click();
       } else {
         // key === "help"
-        spotlight.open();
+        window.dispatchEvent(new Event("raga:open-command-palette"));
       }
     },
     [masterPlaylistId, setSelectedPlaylistId],

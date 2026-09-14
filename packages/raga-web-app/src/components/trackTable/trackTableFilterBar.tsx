@@ -1,5 +1,10 @@
-import { IconButton, Input, Separator } from "@adahiya/raga-design-system";
-import { Collapse } from "@mantine/core";
+import {
+  Collapsible,
+  CollapsibleContent,
+  IconButton,
+  Input,
+  Separator,
+} from "@adahiya/raga-design-system";
 import { memo, useCallback, useEffect, useRef } from "react";
 import { IoChevronUp } from "react-icons/io5";
 
@@ -38,28 +43,30 @@ export const TrackTableFilterBar = memo(
     );
 
     return (
-      <Collapse in={isVisible}>
-        <div className="flex items-center justify-end gap-2 px-2 py-1">
-          <span className="text-body-sm">Filter table</span>
-          <Input
-            className={`${styles.filterInput} w-[300px] rounded-pill`}
-            ref={inputElement}
-            type="search"
-            placeholder="Search track names, artists, albums..."
-            value={query}
-            onChange={handleInputChange}
-          />
-          <IconButton
-            variant="ghost"
-            size="sm"
-            aria-label="Hide filter bar"
-            onClick={hideTableFilterBar}
-          >
-            <IoChevronUp />
-          </IconButton>
-        </div>
-        <Separator />
-      </Collapse>
+      <Collapsible open={isVisible} onOpenChange={setIsVisible}>
+        <CollapsibleContent>
+          <div className="flex items-center justify-end gap-2 px-2 py-1">
+            <span className="text-body-sm">Filter table</span>
+            <Input
+              className={`${styles.filterInput} w-[300px] rounded-pill`}
+              ref={inputElement}
+              type="search"
+              placeholder="Search track names, artists, albums..."
+              value={query}
+              onChange={handleInputChange}
+            />
+            <IconButton
+              variant="ghost"
+              size="sm"
+              aria-label="Hide filter bar"
+              onClick={hideTableFilterBar}
+            >
+              <IoChevronUp />
+            </IconButton>
+          </div>
+          <Separator />
+        </CollapsibleContent>
+      </Collapsible>
     );
   },
 );

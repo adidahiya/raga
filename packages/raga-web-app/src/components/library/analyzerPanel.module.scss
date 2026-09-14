@@ -22,11 +22,11 @@
   gap: 2px;
 
   &[data-accent="ok"] {
-    border-color: var(--mantine-color-green-6, #2f9e44);
+    border-color: var(--semantic-success);
   }
 
   &[data-accent="info"] {
-    border-color: var(--raga-accent, var(--mantine-color-blue-6, #228be6));
+    border-color: var(--accent-500);
   }
 }
 

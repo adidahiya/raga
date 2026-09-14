@@ -1,5 +1,4 @@
-import { Button, Input } from "@adahiya/raga-design-system";
-import { Loader } from "@mantine/core";
+import { Button, Input, Spinner } from "@adahiya/raga-design-system";
 import classNames from "classnames";
 import type { Operation } from "effection";
 import { useCallback, useRef, useState } from "react";
@@ -115,7 +114,7 @@ export default function EditableOnHover<T extends string | number>({
         [styles.showGradient]: showGradient,
       })}
     >
-      {isLoading ? <Loader className={styles.spinner} size="xs" /> : valueAndEditableContent}
+      {isLoading ? <Spinner className={styles.spinner} size="xs" /> : valueAndEditableContent}
     </div>
   );
 }

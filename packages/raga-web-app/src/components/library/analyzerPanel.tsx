@@ -1,17 +1,13 @@
 import {
+  Badge,
+  Button,
+  Progress,
+  SegmentedControl,
+} from "@adahiya/raga-design-system";
+import {
   AUDIO_FEATURE_CACHE_VERSION,
   type TrackAudioFeatures,
 } from "@adahiya/raga-types";
-import {
-  Badge,
-  Button,
-  Group,
-  Progress,
-  SegmentedControl,
-  Stack,
-  Text,
-  Title,
-} from "@mantine/core";
 import { useCallback, useMemo, useState } from "react";
 import {
   IoAnalyticsOutline,
@@ -150,29 +146,27 @@ export default function AnalyzerPanel({ selectedPlaylistId }: AnalyzerPanelProps
   return (
     <div className={styles.panel}>
       <div className={styles.inner}>
-        <Stack gap="lg">
-          <Group gap="sm" align="center">
+        <div className="flex flex-col gap-6">
+          <div className="flex items-center gap-2">
             <IoAnalyticsOutline size={22} />
-            <Title order={3} fw={600} m={0}>
+            <h2 className="m-0 text-h2 font-semibold">
               Analyzer
-            </Title>
-          </Group>
+            </h2>
+          </div>
 
-          <Text c="dimmed" size="sm">
+          <p className="m-0 text-body-sm text-text-muted">
             Extract BPM, musical key, energy, and other audio features for tracks in the
             selected scope. Analysis runs off the UI thread, so the rest of the app stays
             interactive while it works.
-          </Text>
+          </p>
 
-          <Stack gap="xs">
-            <Text size="xs" c="dimmed" tt="uppercase" lts={0.5} fw={600}>
+          <div className="flex flex-col gap-2">
+            <span className="text-caption font-semibold uppercase tracking-wide text-text-muted">
               Scope
-            </Text>
-            <SegmentedControl
+            </span>
+            <SegmentedControl<Scope>
               value={scope}
-              onChange={(v) => {
-                setScope(v as Scope);
-              }}
+              onChange={setScope}
               disabled={isRunning}
               data={[
                 {
@@ -188,76 +182,75 @@ export default function AnalyzerPanel({ selectedPlaylistId }: AnalyzerPanelProps
                 { value: "library", label: "Entire library" },
               ]}
             />
-          </Stack>
+          </div>
 
-          <Group gap="md" wrap="wrap">
+          <div className="flex flex-wrap gap-4">
             <Stat label="Tracks in scope" value={counts.total.toLocaleString()} />
             <Stat label="Already analyzed" value={counts.cached.toLocaleString()} accent="ok" />
             <Stat label="To analyze" value={counts.uncached.toLocaleString()} accent="info" />
-          </Group>
+          </div>
 
-          <Group gap="sm">
+          <div className="flex gap-2">
             {isRunning ? (
               <Button
-                leftSection={<IoStop />}
-                color="red"
-                variant="light"
+                variant="danger"
                 onClick={handleCancel}
                 disabled={analyzerCancelRequested}
               >
+                <IoStop />
                 {analyzerCancelRequested ? "Cancelling…" : "Cancel"}
               </Button>
             ) : (
               <Button
                 onClick={handleStart}
                 disabled={startDisabled}
-                leftSection={<IoAnalyticsOutline />}
               >
+                <IoAnalyticsOutline />
                 Start analysis
               </Button>
             )}
             {hasFinishedRun && (
-              <Button variant="subtle" color="gray" onClick={handleClear}>
+              <Button variant="ghost" onClick={handleClear}>
                 Clear results
               </Button>
             )}
-          </Group>
+          </div>
 
           {!isServerReady && (
-            <Group gap="xs" align="center">
+            <div className="flex items-center gap-2">
               <IoWarning />
-              <Text size="sm" c="dimmed">
+              <span className="text-body-sm text-text-muted">
                 Audio files server is not connected. Start it from the status bar to enable
                 analysis.
-              </Text>
-            </Group>
+              </span>
+            </div>
           )}
 
           {analyzerProgress !== undefined && (
-            <Stack gap="xs" className={styles.progressBlock}>
-              <Group justify="space-between" align="center">
-                <Text size="sm" fw={500}>
+            <div className={`${styles.progressBlock} flex flex-col gap-2`}>
+              <div className="flex items-center justify-between">
+                <span className="text-body font-medium">
                   {isRunning
                     ? "Analyzing…"
                     : analyzerCancelRequested
                       ? "Cancelled"
                       : "Last run"}
-                </Text>
-                <Text size="xs" c="dimmed">
+                </span>
+                <span className="text-caption text-text-muted">
                   {analyzerProgress.completed + analyzerProgress.failed} of{" "}
                   {analyzerProgress.total}
                   {analyzerProgress.failed > 0
                     ? ` · ${analyzerProgress.failed.toString()} failed`
                     : null}
-                </Text>
-              </Group>
+                </span>
+              </div>
               <Progress
                 value={progressValue}
                 animated={isRunning}
-                color={analyzerProgress.failed > 0 ? "yellow" : "blue"}
+                color={analyzerProgress.failed > 0 ? "warning" : "accent"}
               />
-              <Group justify="space-between" align="center">
-                <Text size="xs" c="dimmed" className={styles.currentTrack}>
+              <div className="flex items-center justify-between">
+                <span className={`${styles.currentTrack} text-caption text-text-muted`}>
                   {isRunning && runningCount > 1 && currentTrackName !== undefined
                     ? `Analyzing ${runningCount.toString()} tracks (incl. ${currentTrackName})`
                     : isRunning && runningCount > 1
@@ -269,48 +262,46 @@ export default function AnalyzerPanel({ selectedPlaylistId }: AnalyzerPanelProps
                           : hasFinishedRun
                             ? `${analyzerProgress.completed.toString()} analyzed`
                             : ""}
-                </Text>
+                </span>
                 {isRunning && analyzerProgress.etaMs !== undefined && (
-                  <Text size="xs" c="dimmed">
+                  <span className="text-caption text-text-muted">
                     ETA {formatEta(analyzerProgress.etaMs)}
-                  </Text>
+                  </span>
                 )}
-              </Group>
-            </Stack>
+              </div>
+            </div>
           )}
 
           {failedJobs.length > 0 && !isRunning && (
-            <Stack gap={4}>
-              <Group gap="xs" align="center">
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-2">
                 <IoWarning />
-                <Text size="sm" fw={500}>
+                <span className="text-body font-medium">
                   {failedJobs.length} track{failedJobs.length === 1 ? "" : "s"} failed
-                </Text>
-              </Group>
-              <Text size="xs" c="dimmed">
+                </span>
+              </div>
+              <span className="text-caption text-text-muted">
                 Click Start again to retry the queue, or open the track table to analyze
                 individual tracks.
-              </Text>
-            </Stack>
+              </span>
+            </div>
           )}
 
           {hasFinishedRun && analyzerProgress.failed === 0 && (
-            <Group gap="xs" align="center">
+            <div className="flex items-center gap-2">
               <Badge
-                color="green"
-                variant="light"
-                leftSection={<IoCheckmarkCircle />}
-                radius="sm"
+                variant="accent"
               >
+                <IoCheckmarkCircle />
                 Done
               </Badge>
-              <Text size="sm" c="dimmed">
+              <span className="text-body-sm text-text-muted">
                 Analyzed {analyzerProgress.completed} track
                 {analyzerProgress.completed === 1 ? "" : "s"}.
-              </Text>
-            </Group>
+              </span>
+            </div>
           )}
-        </Stack>
+        </div>
       </div>
     </div>
   );
@@ -326,12 +317,12 @@ interface StatProps {
 function Stat({ label, value, accent }: StatProps) {
   return (
     <div className={styles.stat} data-accent={accent}>
-      <Text size="xs" c="dimmed" tt="uppercase" lts={0.5} fw={600}>
+      <span className="text-caption font-semibold uppercase tracking-wide text-text-muted">
         {label}
-      </Text>
-      <Text size="xl" fw={600} className={styles.statValue}>
+      </span>
+      <span className={`${styles.statValue} text-h2 font-semibold`}>
         {value}
-      </Text>
+      </span>
     </div>
   );
 }

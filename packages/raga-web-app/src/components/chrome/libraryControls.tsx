@@ -1,6 +1,13 @@
-import { Button } from "@adahiya/raga-design-system";
-import { Menu, MenuDivider } from "@mantine/core";
-import { notifications } from "@mantine/notifications";
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  toast,
+} from "@adahiya/raga-design-system";
 import { useCallback, useRef } from "react";
 import {
   IoArrowRedo,
@@ -41,7 +48,7 @@ export default function LibraryControls() {
     yield* loadLibrary({ filepath: libraryInputFilepath, reloadFromDisk: true });
   });
 
-  const notificationId = useRef<string | undefined>(undefined);
+  const notificationId = useRef<string | number | undefined>(undefined);
 
   const handleLoadFromDisk = useCallback(() => {
     if (libraryInputFilepath === undefined) {
@@ -50,11 +57,10 @@ export default function LibraryControls() {
 
     if (libraryWriteState === "ready") {
       if (notificationId.current != null) {
-        notifications.hide(notificationId.current);
+        toast.dismiss(notificationId.current);
       }
-      notificationId.current = notifications.show({
-        title: "Unsaved changes",
-        message: (
+      notificationId.current = toast.warning("Unsaved changes", {
+        description: (
           <NotificationMessage
             message="There are changes which have not been written to disk."
             action={{
@@ -65,8 +71,7 @@ export default function LibraryControls() {
             }}
           />
         ),
-        color: "yellow",
-        autoClose: false,
+        duration: Infinity,
       });
       return;
     }
@@ -77,11 +82,10 @@ export default function LibraryControls() {
   const handleSelectNewLibrary = useCallback(() => {
     if (libraryWriteState === "ready") {
       if (notificationId.current != null) {
-        notifications.hide(notificationId.current);
+        toast.dismiss(notificationId.current);
       }
-      notificationId.current = notifications.show({
-        title: "Unsaved changes",
-        message: (
+      notificationId.current = toast.warning("Unsaved changes", {
+        description: (
           <NotificationMessage
             message="There are changes which have not been written to disk, are you sure you want to unload this library?"
             action={{
@@ -92,8 +96,7 @@ export default function LibraryControls() {
             }}
           />
         ),
-        color: "yellow",
-        autoClose: false,
+        duration: Infinity,
       });
       return;
     }
@@ -104,8 +107,8 @@ export default function LibraryControls() {
   return (
     <div className="flex items-center gap-2">
       <span className="text-body-sm">Library</span>
-      <Menu position="bottom" withArrow={true} arrowSize={12} offset={{ mainAxis: 10 }}>
-        <Menu.Target>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="sm">
             <span className="inline-flex items-center gap-2">
               {isLibraryLoaded ? <IoCheckmark size={14} /> : <IoWarning size={14} />}
@@ -113,25 +116,26 @@ export default function LibraryControls() {
               <IoChevronDown size={14} />
             </span>
           </Button>
-        </Menu.Target>
-        <Menu.Dropdown>
-          <Menu>
-            <Menu.Label>
-              <LibraryLastModifiedText />
-            </Menu.Label>
-            <MenuDivider />
-            <Menu.Item leftSection={<IoArrowRedo size={14} />} onClick={handleLoad}>
-              {`${isLibraryLoaded ? "Reload" : "Load"} library`}
-            </Menu.Item>
-            <Menu.Item leftSection={<IoSave size={14} />} onClick={handleLoadFromDisk}>
-              Reload from disk
-            </Menu.Item>
-            <Menu.Item leftSection={<IoFolder size={14} />} onClick={handleSelectNewLibrary}>
-              Select new library…
-            </Menu.Item>
-          </Menu>
-        </Menu.Dropdown>
-      </Menu>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuLabel>
+            <LibraryLastModifiedText />
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onClick={handleLoad}>
+            <IoArrowRedo size={14} />
+            {`${isLibraryLoaded ? "Reload" : "Load"} library`}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={handleLoadFromDisk}>
+            <IoSave size={14} />
+            Reload from disk
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={handleSelectNewLibrary}>
+            <IoFolder size={14} />
+            Select new library…
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }

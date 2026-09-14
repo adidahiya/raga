@@ -1,4 +1,8 @@
-import { Button, Separator } from "@adahiya/raga-design-system";
+import {
+  ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuSeparator,
+} from "@adahiya/raga-design-system";
 import { ClientEventChannel, type TrackDefinition } from "@adahiya/raga-types";
 import { useCallback } from "react";
 import { IoFolderOpen } from "react-icons/io5";
@@ -39,10 +43,12 @@ export default function TrackRowContextMenu({
     playlistsContainingThisTrack === undefined ||
     playlistsContainingThisTrack.size === 0 ? undefined : (
       <>
-        <Separator />
-        <span className={`${styles.trackName} truncate`}>Show in playlist</span>
+        <ContextMenuSeparator />
+        <ContextMenuLabel className={`${styles.trackName} truncate`}>
+          Show in playlist
+        </ContextMenuLabel>
         <div className={`${styles.playlistLinksMenuSection} flex items-center`}>
-          <ul className={`${styles.playlistLinksList} flex flex-col gap-0`}>
+          <div className="flex flex-col gap-0">
             {/* TODO: nest playlists according to depth */}
             {[...playlistsContainingThisTrack]
               .filter((playlistID) => playlistID !== selectedPlaylistId)
@@ -53,30 +59,25 @@ export default function TrackRowContextMenu({
                   close={close}
                 />
               ))}
-          </ul>
+          </div>
         </div>
       </>
     );
 
   return (
-    <div tabIndex={0} className="flex flex-col gap-0">
-      <span className={`${styles.trackName} truncate`}>
+    <div className="flex flex-col gap-0">
+      <ContextMenuLabel className={`${styles.trackName} truncate`}>
         <em>{track.Artist}</em>
         {"  "}&ndash;{"  "}
         <em>{track.Name}</em>
-      </span>
-      <Separator />
-      <Button
-        size="sm"
-        variant="ghost"
-        className={`${styles.contextMenuButton} m-1.5 justify-start`}
-        onClick={handleOpenFile}
-      >
+      </ContextMenuLabel>
+      <ContextMenuSeparator />
+      <ContextMenuItem onSelect={handleOpenFile} className="justify-start">
         <span className="inline-flex items-center gap-2">
           <IoFolderOpen />
           Reveal in Finder
         </span>
-      </Button>
+      </ContextMenuItem>
       {showInPlaylistItems}
     </div>
   );
@@ -93,15 +94,15 @@ function ShowTrackInPlaylistMenuItem({ playlistID, close }: ShowTrackInPlaylistM
 
   const playlist = libraryPlaylists![playlistID];
 
-  const handleClick = useCallback(() => {
+  const handleSelect = useCallback(() => {
     setSelectedPlaylistId(playlistID);
     close();
     // TODO: consider selecting this track in the newly selected playlist?
   }, [playlistID, setSelectedPlaylistId, close]);
 
   return (
-    <li onClick={handleClick} className={styles.playlistLinkListItem}>
+    <ContextMenuItem onSelect={handleSelect} className={styles.playlistLinkListItem}>
       {playlist?.Name}
-    </li>
+    </ContextMenuItem>
   );
 }

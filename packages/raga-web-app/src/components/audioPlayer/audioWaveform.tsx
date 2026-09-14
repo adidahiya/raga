@@ -1,4 +1,4 @@
-import { Progress } from "@mantine/core";
+import { Progress } from "@adahiya/raga-design-system";
 import { useEffect, useRef, useState } from "react";
 import { useBoolean } from "usehooks-ts";
 import WaveSurfer from "wavesurfer.js";
@@ -82,7 +82,7 @@ export default function AudioWaveform({ mediaURL }: AudioWaveformProps) {
             <Progress
               className={styles.progressBar}
               size="sm"
-              color="blue"
+              color="info"
               value={audioFilesConverterIsBusy ? 100 : loadingPercentage}
               animated={true}
             />

@@ -1,4 +1,3 @@
-import { spotlight } from "@mantine/spotlight";
 import classNames from "classnames";
 import { IoSearchOutline } from "react-icons/io5";
 
@@ -40,7 +39,7 @@ export default function AppChrome() {
         type="button"
         className={styles.commandTrigger}
         onClick={() => {
-          spotlight.open();
+           window.dispatchEvent(new Event("raga:open-command-palette"));
         }}
         aria-label="Open command palette"
       >

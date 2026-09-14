@@ -22,6 +22,9 @@ interface PlaylistTableProps {
   /** Callback invoked when a playlist is selected or deselected. */
   onSelect?: (playlistIds: string[]) => void;
 
+  /** Controlled selected playlist IDs. Defaults to the active playlist in single-selection mode. */
+  selectedNodeIds?: string[];
+
   className?: string;
 }
 
@@ -29,6 +32,7 @@ function PlaylistTable({
   showHeader = true,
   selectionMode = "none",
   onSelect,
+  selectedNodeIds: controlledSelectedNodeIds,
   className,
 }: PlaylistTableProps) {
   const numTotalPlaylists = Object.keys(appStore.use.libraryPlaylists() ?? {}).length;
@@ -36,11 +40,12 @@ function PlaylistTable({
 
   const selectedPlaylistId = appStore.use.selectedPlaylistId();
 
-  const selectedNodeIds = useMemo(() => {
+  const defaultSelectedNodeIds = useMemo(() => {
     return selectionMode === "none" || selectedPlaylistId === undefined ? [] : [selectedPlaylistId];
   }, [selectionMode, selectedPlaylistId]);
-  // Selects a playlist in Raga's app store only. Mantine UI selection state is handled
-  // in the Tree component.
+  const selectedNodeIds = controlledSelectedNodeIds ?? defaultSelectedNodeIds;
+
+  // Selection state is controlled by the caller and rendered by the Tree component.
   const handleSelect = useCallback(
     (nodes: TreeNode<PlaylistDefinition>[]) => {
       if (selectionMode === "single") {
@@ -96,7 +101,7 @@ export default memo(PlaylistTable);
 /**
  * Gets the list of playlist definitions in the music library as tree data nodes.
  *
- * TODO: we can probably just return Mantine tree nodes instead of an intermediate data structure.
+ * TODO: consider returning design-system tree nodes instead of an intermediate data structure.
  */
 function usePlaylistTreeNodes(): TreeNode<PlaylistDefinition>[] {
   const { Playlists: playlistDefs } = useLibraryOrThrow();

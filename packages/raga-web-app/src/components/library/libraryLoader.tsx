@@ -1,4 +1,4 @@
-import { Progress } from "@mantine/core";
+import { Progress } from "@adahiya/raga-design-system";
 import { IoMusicalNotes, IoWarning } from "react-icons/io5";
 
 import { useTaskEffect } from "../../hooks";
@@ -38,7 +38,7 @@ export default function LibraryLoader(props: { children: React.ReactNode }) {
           title="Loading Swinsian library..."
           icon={<IoMusicalNotes size={48} />}
         >
-          <Progress size="sm" color="blue" animated={true} value={100} />
+          <Progress size="sm" color="info" animated={true} value={100} />
         </EmptyState>
       ) : libraryState === "error" ? (
         <EmptyState

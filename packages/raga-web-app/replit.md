@@ -1,10 +1,10 @@
 # Raga Web App
 
-Mantine 8 + Vite SPA with the redesigned "CommandBar — Docked" aesthetic.
+Vite SPA built with the Raga design system and a docked command-bar aesthetic.
 
 ## Stack
-- React 19, Mantine 8, CSS Modules + SCSS
-- @mantine/spotlight for the global command palette (⌘K)
+- React 19, Raga design-system primitives, CSS Modules + SCSS
+- Design-system command palette (⌘K)
 - @glideapps/glide-data-grid for the track table (themed for the dark monochrome look)
 - react-resizable-panels for the resizable layout
 - wavesurfer.js for the waveform
@@ -12,7 +12,7 @@ Mantine 8 + Vite SPA with the redesigned "CommandBar — Docked" aesthetic.
 
 ## Layout (top → bottom)
 1. **AppChrome** (`components/chrome/appChrome.tsx`)
-   - Logo mark, segmented Tracks/Export toggle, docked command-bar trigger (opens spotlight),
+   - Logo mark, segmented Tracks/Export toggle, docked command-bar trigger,
      LibraryControls + UserSettingsDropdown.
 2. **LibraryView** (`views/libraryView.tsx`)
    - Left: collapsible icon rail (~56 px) with optional playlist tree panel.
@@ -21,11 +21,8 @@ Mantine 8 + Vite SPA with the redesigned "CommandBar — Docked" aesthetic.
    - Bottom 28 px monospace status bar with library count, analyzer/audio-server state and hotkey hints.
 
 ## Theme tokens
-Defined in `common/mantine-overrides.scss` for both color schemes:
-`--raga-surface-1`, `--raga-surface-2`, `--raga-border`, `--raga-border-strong`,
-`--raga-text-dim/-muted/-bright`, `--raga-accent` (#3b82f6), `--raga-accent-soft`.
-Mantine theme sets a monospace stack (`fontFamilyMonospace`) used by numerics in the status bar,
-track table, BPM overlay and player time display. App defaults to dark color scheme.
+Defined by the Raga design system for both color schemes. The app applies the
+resolved light/dark theme through the `data-theme` attribute on the document root.
 
 ## Command palette
 `components/chrome/commandPalette.tsx` registers actions, playlists, and tracks for ⌘K-driven

@@ -1,5 +1,13 @@
-import { Button, IconButton, Input, Separator } from "@adahiya/raga-design-system";
-import { Menu, SegmentedControl } from "@mantine/core";
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  IconButton,
+  Input,
+  SegmentedControl,
+} from "@adahiya/raga-design-system";
 import { type ChangeEvent, useCallback, useState } from "react";
 import { IoCheckmark, IoChevronDown, IoClose, IoSettingsOutline } from "react-icons/io5";
 
@@ -11,14 +19,8 @@ const EMAIL_VALIDATION_REGEX = /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,4}$/i;
 
 export default function UserSettingsDropdown() {
   return (
-    <Menu
-      trapFocus={true}
-      position="bottom"
-      withArrow={true}
-      arrowSize={12}
-      offset={{ mainAxis: 10 }}
-    >
-      <Menu.Target>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
         <Button data-raga-settings-trigger variant="ghost" size="sm">
           <span className="inline-flex items-center gap-2">
             <IoSettingsOutline size={14} />
@@ -26,27 +28,27 @@ export default function UserSettingsDropdown() {
             <IoChevronDown size={14} />
           </span>
         </Button>
-      </Menu.Target>
-      <Menu.Dropdown>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent sideOffset={10}>
         <div className="flex flex-col gap-0">
           <div className="p-2.5">
             <UserEmailFormGroup />
           </div>
-          <Separator orientation="horizontal" />
+          <DropdownMenuSeparator />
           <div className="p-2.5">
             <UIFontFormGroup />
           </div>
-          <Separator orientation="horizontal" />
+          <DropdownMenuSeparator />
           <div className="p-2.5">
             <ThemeFormGroup />
           </div>
-          <Separator orientation="horizontal" />
+          <DropdownMenuSeparator />
           <div className="p-2.5">
             <AnalyzerSettings />
           </div>
         </div>
-      </Menu.Dropdown>
-    </Menu>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 UserSettingsDropdown.displayName = "UserSettingsDropdown";

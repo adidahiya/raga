@@ -22,6 +22,7 @@ export function Transform() {
       <PlaylistTable
         showHeader={false}
         selectionMode="multiple"
+        selectedNodeIds={selectedPlaylistIdsForExport}
         onSelect={setSelectedPlaylistIdsForExport}
       />
     </>

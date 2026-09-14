@@ -1,15 +1,7 @@
-import "@mantine/core/styles.css";
-import "@mantine/notifications/styles.css";
-import "@mantine/spotlight/styles.css";
-import "mantine-contextmenu/styles.layer.css";
 import "@adahiya/raga-design-system/styles/global.css";
-import "./common/mantine-overrides.scss";
 
-import { TooltipProvider } from "@adahiya/raga-design-system";
-import { createTheme, MantineProvider } from "@mantine/core";
-import { Notifications } from "@mantine/notifications";
+import { Toaster, TooltipProvider } from "@adahiya/raga-design-system";
 import classNames from "classnames";
-import { ContextMenuProvider } from "mantine-contextmenu";
 import React from "react";
 
 import styles from "./app.module.scss";
@@ -34,17 +26,6 @@ function isKitchenSinkPath(): boolean {
   return typeof window !== "undefined" && window.location.pathname === KITCHEN_SINK_PATH;
 }
 
-// Minimal Mantine theme: focus ring is the only knob the held-over Mantine
-// surfaces (Modal, Menu, Spotlight, Notifications, mantine-contextmenu,
-// FileInput, Rating, Progress, Loader, SegmentedControl, Collapse) care
-// about — every other visual is themed via design-system tokens (see
-// `./common/mantine-overrides.scss` and the DS `data-theme` attribute on
-// <html>). We do not duplicate fontFamily / radius / fontSizes here; the DS
-// tokens own those.
-const theme = createTheme({
-  focusRing: "never",
-});
-
 interface AppProps {
   useMockData?: boolean;
 }
@@ -65,26 +46,18 @@ export default function App({ useMockData = false }: AppProps) {
   const workspaceMode = appStore.use.workspaceMode();
   const setUseMockData = appStore.use.setUseMockData();
 
-  const [resolvedScheme, setResolvedScheme] = React.useState<"light" | "dark">(() =>
-    resolveColorScheme(userThemePreference),
-  );
-
   // Set mock data configuration on mount
   React.useEffect(() => {
     setUseMockData(useMockData);
   }, [useMockData, setUseMockData]);
 
-  // Single source of truth for the resolved color scheme. Both the design
-  // system (`<html data-theme>`) and Mantine (`forceColorScheme` below) read
-  // from the same value so DS-styled chrome and held-over Mantine surfaces
-  // can never disagree about which theme is active. Resolves "auto" against
-  // `prefers-color-scheme` and listens for system changes.
+  // Resolve "auto" against the system preference and keep the design-system
+  // theme attribute current when either preference changes.
   React.useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
 
     const apply = () => {
       const next = resolveColorScheme(userThemePreference);
-      setResolvedScheme(next);
       document.documentElement.dataset.theme = next;
     };
 
@@ -111,27 +84,23 @@ export default function App({ useMockData = false }: AppProps) {
   }
 
   return (
-    <MantineProvider theme={theme} forceColorScheme={resolvedScheme}>
-      <TooltipProvider delayDuration={300}>
-        <Notifications />
-        <ContextMenuProvider>
-          <div
-            className={classNames(styles.app, {
-              [styles.fontWeightLight]: fontWeight === "light",
-              [styles.fontWeightRegular]: fontWeight === "regular",
-            })}
-          >
-            <AppChrome />
-            <LibraryLoader>
-              {workspaceMode === "tracks" ? <LibraryView /> : <ExportView />}
-            </LibraryLoader>
-            <GlobalHotkeysDialog />
-            <CommandPalette />
-            {import.meta.env.DEV && <DesignSystemLink />}
-          </div>
-        </ContextMenuProvider>
-      </TooltipProvider>
-    </MantineProvider>
+    <TooltipProvider delayDuration={300}>
+      <Toaster />
+      <div
+        className={classNames(styles.app, {
+          [styles.fontWeightLight]: fontWeight === "light",
+          [styles.fontWeightRegular]: fontWeight === "regular",
+        })}
+      >
+        <AppChrome />
+        <LibraryLoader>
+          {workspaceMode === "tracks" ? <LibraryView /> : <ExportView />}
+        </LibraryLoader>
+        <GlobalHotkeysDialog />
+        <CommandPalette />
+        {import.meta.env.DEV && <DesignSystemLink />}
+      </div>
+    </TooltipProvider>
   );
 }
 App.displayName = "App";

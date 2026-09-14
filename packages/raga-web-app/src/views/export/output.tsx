@@ -1,6 +1,5 @@
-import { Button } from "@adahiya/raga-design-system";
-import { FileInput } from "@mantine/core";
-import React, { useCallback, useRef, useState } from "react";
+import { Button, FileInput } from "@adahiya/raga-design-system";
+import { useCallback, useRef, useState } from "react";
 import { IoCheckmark, IoSave } from "react-icons/io5";
 
 import { useOperationCallback } from "../../hooks";
@@ -17,9 +16,9 @@ export function Output() {
   const [isExportComplete, setIsExportComplete] = useState(false);
 
   const handleOutputFilepathInputChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      if (event.target.files?.length) {
-        const filePath = window.api.getFilePath(event.target.files[0]);
+    (file: File | null) => {
+      if (file !== null) {
+        const filePath = window.api.getFilePath(file);
         setLibraryOutputFilepath(filePath);
         setIsExportComplete(false);
       }
@@ -48,11 +47,10 @@ export function Output() {
   return (
     <>
       <FileInput
+        clearable={false}
         label="Location of the Music.app/Rekordbox compatible XML file"
         placeholder={libraryOutputFilepath}
-        fileInputProps={{ onChange: handleOutputFilepathInputChange }}
-        rightSection={<Button size="sm">Browse</Button>}
-        rightSectionWidth={70}
+        onChange={handleOutputFilepathInputChange}
       />
 
       {isExportComplete ? (

@@ -1,5 +1,11 @@
-import { IconButton, Input, StatusPill } from "@adahiya/raga-design-system";
-import { Menu } from "@mantine/core";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+  IconButton,
+  Input,
+  StatusPill,
+} from "@adahiya/raga-design-system";
 import { run } from "effection";
 import { useCallback } from "react";
 import {
@@ -65,13 +71,8 @@ export default function AudioFilesServerControls() {
   return (
     <div className="flex items-center justify-between gap-2">
       <span className="text-body-sm text-text-muted">Audio server</span>
-      <Menu
-        position="bottom"
-        withArrow={true}
-        arrowSize={12}
-        offset={{ mainAxis: 10, crossAxis: 6 }}
-      >
-        <Menu.Target>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
           <button
             type="button"
             className="inline-flex items-center gap-1 cursor-pointer outline-none"
@@ -84,8 +85,8 @@ export default function AudioFilesServerControls() {
             {statusIcon}
             <IoChevronDown size={12} />
           </button>
-        </Menu.Target>
-        <Menu.Dropdown>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent sideOffset={10}>
           <div className="flex items-end gap-2">
             <div className="flex flex-1 flex-col gap-1 min-w-[300px]">
               <span className="text-body-sm font-medium">Root folder</span>
@@ -96,8 +97,8 @@ export default function AudioFilesServerControls() {
             </div>
             <AudioFilesServerButtons />
           </div>
-        </Menu.Dropdown>
-      </Menu>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }

@@ -1,5 +1,4 @@
-import { Button, Card, Separator } from "@adahiya/raga-design-system";
-import { FileInput } from "@mantine/core";
+import { Button, Card, FileInput, Separator } from "@adahiya/raga-design-system";
 import classNames from "classnames";
 import { useCallback, useRef } from "react";
 import { useDropzone } from "react-dropzone";
@@ -19,9 +18,9 @@ export default function LoadLibraryForm() {
   const setLibraryInputFilepath = appStore.use.setLibraryInputFilepath();
 
   const handleInputChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      if (event.target.files?.length) {
-        const filePath = window.api.getFilePath(event.target.files[0]);
+    (file: File | null) => {
+      if (file !== null) {
+        const filePath = window.api.getFilePath(file);
         setLibraryInputFilepath(filePath);
       }
     },
@@ -54,11 +53,11 @@ export default function LoadLibraryForm() {
   return (
     <div className="flex flex-col gap-2.5" ref={ref}>
       <FileInput
+        clearable={false}
         className={styles.fileInput}
         placeholder="Select XML file"
-        fileInputProps={{ ...XML_INPUT_PROPS, onChange: handleInputChange }}
-        rightSection={<Button size="sm">Browse</Button>}
-        rightSectionWidth={70}
+        accept={XML_INPUT_PROPS.accept}
+        onChange={handleInputChange}
       />
       <DividerWithLabel label="or" />
       <div
