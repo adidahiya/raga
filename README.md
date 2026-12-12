@@ -85,7 +85,7 @@ Requirements:
 
 Getting started:
 
-- `corepack enable` - configures the Yarn package manager
+- `npm install -g corepack && corepack enable` - installs and enables Corepack for Yarn v4 (Node 25+ no longer bundles Corepack)
 - Set up [Discogs API](https://www.discogs.com/developers) credentials, add your key & secret to `packages/raga-app/.env` with the following keys:
   - `DISCOGS_CONSUMER_KEY`
   - `DISCOGS_CONSUMER_SECRET`

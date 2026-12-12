@@ -22,7 +22,10 @@ jobs:
         with:
           node-version: 26
           cache: "yarn"
-      - run: corepack enable
+      - name: Enable Corepack
+        run: |
+          command -v corepack >/dev/null || npm install -g corepack
+          corepack enable
       - run: yarn install --immutable
       - run: yarn build
       - run: yarn lint

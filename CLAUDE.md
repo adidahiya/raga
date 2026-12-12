@@ -28,8 +28,8 @@ This is a Yarn v4 workspace monorepo managed with Nx (task orchestration) and Le
 ## Prerequisites
 
 ```bash
-node --version   # Must be v26.x (see .nvmrc; use `nvm use` or corepack)
-yarn --version   # v4.x (enabled via `corepack enable`)
+node --version   # Must be v26.x (see .nvmrc; use `nvm use`)
+yarn --version   # v4.x (via Corepack; Node 25+ requires `npm install -g corepack`)
 ffmpeg -version  # Required for audio conversion features
 deno --version   # v2.x — only needed to build the raga-cli standalone binary
 ```
@@ -37,6 +37,7 @@ deno --version   # v2.x — only needed to build the raga-cli standalone binary
 Install dependencies:
 
 ```bash
+npm install -g corepack  # Node 25+ no longer bundles Corepack
 corepack enable
 yarn install
 ```

@@ -16,7 +16,9 @@ jobs:
         with:
           node-version: "26"
       - name: Enable Corepack
-        run: corepack enable
+        run: |
+          command -v corepack >/dev/null || npm install -g corepack
+          corepack enable
       - name: Use Yarn 4.9.2
         run: corepack prepare yarn@4.9.2 --activate
       - run: yarn
