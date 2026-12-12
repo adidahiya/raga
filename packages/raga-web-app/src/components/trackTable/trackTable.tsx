@@ -18,12 +18,10 @@ import {
   type ProvideEditorCallback,
   type Theme as GridTheme,
 } from "@glideapps/glide-data-grid";
-import type { MantineColorScheme, MantineTheme } from "@mantine/core";
-import { Stack, Text, useComputedColorScheme, useMantineTheme } from "@mantine/core";
 import classNames from "classnames";
 import { run } from "effection";
 import { unique } from "radash";
-import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Roarr as log } from "roarr";
 import { useResizeObserver } from "usehooks-ts";
 import { useShallow } from "zustand/shallow";
@@ -134,10 +132,109 @@ function isRatingCell(cell: CustomCell): cell is RatingCell {
   );
 }
 
-const getRatingCellRenderer = (
-  mantineTheme: MantineTheme,
-  colorScheme: MantineColorScheme,
-): CustomRenderer<RatingCell> => ({
+interface CanvasTokens {
+  surface0: string;
+  surface1: string;
+  surface2: string;
+  textPrimary: string;
+  textSecondary: string;
+  textMuted: string;
+  textDisabled: string;
+  borderSubtle: string;
+  borderDefault: string;
+  borderStrong: string;
+  accent200: string;
+  accent500: string;
+  semanticInfo: string;
+  semanticSuccess: string;
+  semanticWarning: string;
+  semanticDanger: string;
+  fgOnAccent: string;
+  fontSans: string;
+}
+
+const TOKEN_NAMES: Record<keyof CanvasTokens, string> = {
+  surface0: "--surface-0",
+  surface1: "--surface-1",
+  surface2: "--surface-2",
+  textPrimary: "--text-primary",
+  textSecondary: "--text-secondary",
+  textMuted: "--text-muted",
+  textDisabled: "--text-disabled",
+  borderSubtle: "--border-subtle",
+  borderDefault: "--border-default",
+  borderStrong: "--border-strong",
+  accent200: "--accent-200",
+  accent500: "--accent-500",
+  semanticInfo: "--semantic-info",
+  semanticSuccess: "--semantic-success",
+  semanticWarning: "--semantic-warning",
+  semanticDanger: "--semantic-danger",
+  fgOnAccent: "--fg-on-accent",
+  fontSans: "--font-sans",
+};
+
+const FALLBACK_TOKENS: CanvasTokens = {
+  surface0: "#101114",
+  surface1: "#16171a",
+  surface2: "#1c1d22",
+  textPrimary: "#f5f5f7",
+  textSecondary: "#c9cad0",
+  textMuted: "#8b8d96",
+  textDisabled: "#5a5c64",
+  borderSubtle: "rgba(255,255,255,0.05)",
+  borderDefault: "rgba(255,255,255,0.09)",
+  borderStrong: "rgba(255,255,255,0.16)",
+  accent200: "#b8c0ff",
+  accent500: "#5b6cff",
+  semanticInfo: "#60a5fa",
+  semanticSuccess: "#4ade80",
+  semanticWarning: "#fbbf24",
+  semanticDanger: "#f87171",
+  fgOnAccent: "#ffffff",
+  fontSans: "Archivo, system-ui, sans-serif",
+};
+
+function readCanvasTokens(): CanvasTokens {
+  if (typeof window === "undefined") return FALLBACK_TOKENS;
+  const cs = getComputedStyle(document.documentElement);
+  const out = {} as CanvasTokens;
+  for (const key of Object.keys(TOKEN_NAMES) as (keyof CanvasTokens)[]) {
+    const v = cs.getPropertyValue(TOKEN_NAMES[key]).trim();
+    out[key] = v !== "" ? v : FALLBACK_TOKENS[key];
+  }
+  return out;
+}
+
+function useCanvasTokens(): CanvasTokens {
+  const [tokens, setTokens] = useState<CanvasTokens>(readCanvasTokens);
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const refresh = () => {
+      setTokens(readCanvasTokens());
+    };
+    const observer = new MutationObserver(refresh);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+    refresh();
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+  return tokens;
+}
+
+function withHexAlpha(color: string, alpha: number): string {
+  if (!color.startsWith("#") || color.length !== 7) {
+    return color;
+  }
+  const a = Math.max(0, Math.min(255, Math.round(alpha)));
+  return color + a.toString(16).padStart(2, "0");
+}
+
+const getRatingCellRenderer = (tokens: CanvasTokens): CustomRenderer<RatingCell> => ({
   kind: GridCellKind.Custom,
   isMatch: isRatingCell,
   draw: (args, cell) => {
@@ -178,17 +275,13 @@ const getRatingCellRenderer = (
       const isFilled = starIndex <= rating;
 
       if (isHoverPreview) {
-        // Hover preview takes precedence - show dimmed gold
-        ctx.fillStyle = mantineTheme.colors.yellow[7];
+        ctx.fillStyle = tokens.semanticWarning;
         ctx.globalAlpha = 0.5;
       } else if (isFilled) {
-        // Filled star uses full gold color
-        ctx.fillStyle = mantineTheme.colors.yellow[7];
+        ctx.fillStyle = tokens.semanticWarning;
         ctx.globalAlpha = 1.0;
       } else {
-        // Empty star uses dim gray color
-        ctx.fillStyle =
-          colorScheme === "dark" ? mantineTheme.colors.gray[8] : mantineTheme.colors.gray[2];
+        ctx.fillStyle = tokens.borderStrong;
         ctx.globalAlpha = 1.0;
       }
 
@@ -253,57 +346,45 @@ function isBadgeCell(cell: CustomCell): cell is BadgeCell {
   );
 }
 
-const getBadgeCellRenderer = (
-  mantineTheme: MantineTheme,
-  colorScheme: MantineColorScheme,
-): CustomRenderer<BadgeCell> => ({
+const getBadgeCellRenderer = (tokens: CanvasTokens): CustomRenderer<BadgeCell> => ({
   kind: GridCellKind.Custom,
   isMatch: isBadgeCell,
   draw: (args, cell) => {
     const { ctx, rect, theme, hoverAmount, overrideCursor } = args;
     const { value, colorKey, interactive } = cell.data;
-    const { colors } = mantineTheme;
 
     // Set pointer cursor for interactive badges
     if (interactive) {
       overrideCursor?.("pointer");
     }
 
-    // Determine colors based on colorKey
-    const isDark = colorScheme === "dark";
-    let bgColor: string;
-    let textColor: string;
-
-    // For interactive badges, brighten colors on hover (convert alpha 0-255 to hex)
-    const baseAlpha = 128; // 0x80
+    const baseAlpha = 64;
     const hoverAlpha = interactive
       ? Math.min(255, baseAlpha + Math.round(hoverAmount * 80))
       : baseAlpha;
-    const alphaHex = hoverAlpha.toString(16).padStart(2, "0");
 
+    let baseColor: string;
     switch (colorKey) {
       case "blue":
-        bgColor = isDark ? colors.blue[9] + "40" : colors.blue[1] + "80";
-        textColor = isDark ? colors.blue[7] : colors.blue[4];
+        baseColor = tokens.semanticInfo;
         break;
       case "gold":
-        bgColor = isDark ? colors.yellow[9] + "40" : colors.yellow[1] + "90";
-        textColor = isDark ? colors.yellow[9] : colors.yellow[6];
+        baseColor = tokens.semanticWarning;
         break;
       case "green":
-        bgColor = isDark ? colors.green[9] + "40" : colors.green[1] + "90";
-        textColor = isDark ? colors.green[8] : colors.green[5];
+        baseColor = tokens.semanticSuccess;
         break;
       case "red":
-        bgColor = isDark ? colors.red[9] + "40" : colors.red[1] + "80";
-        textColor = isDark ? colors.red[9] : colors.red[5];
+        baseColor = tokens.semanticDanger;
         break;
       case "gray":
       default:
-        bgColor = isDark ? colors.gray[8] + alphaHex : colors.gray[2] + alphaHex;
-        textColor = isDark ? colors.gray[6] : colors.gray[6];
+        baseColor = tokens.textMuted;
         break;
     }
+
+    const bgColor = withHexAlpha(baseColor, hoverAlpha);
+    const textColor = baseColor;
 
     // Measure text to calculate pill dimensions
     ctx.font = `${theme.baseFontStyle} ${theme.fontFamily}`;
@@ -383,7 +464,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
     useTableInteractions(playlistId, filteredTrackDefNodes);
   const sortedTrackIds = useMemo(() => sortedTrackDefs.map((d) => d.id), [sortedTrackDefs]);
   useTrackTableHotkeys({ containerElement, sortedTrackIds });
-  const { handleContextMenu, isContextMenuOpen } = useTrackTableContextMenu({
+  const { handleContextMenu, isContextMenuOpen, contextMenuElement } = useTrackTableContextMenu({
     containerElement,
     sortedTrackDefs,
   });
@@ -541,9 +622,8 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
   }, []);
 
   // Theme
-  const theme = useGridTheme();
-  const colorScheme = useComputedColorScheme();
-  const { colors } = useMantineTheme();
+  const tokens = useCanvasTokens();
+  const theme = useGridTheme(tokens);
 
   // Handle row highlighting for active track and hover
   const activeTrackId = appStore.use.activeTrackId();
@@ -553,17 +633,16 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
       const isSelected = selection.rows.hasIndex(row);
       const isPrevSelected = row > 0 && selection.rows.hasIndex(row - 1);
       const themeOverride: Partial<GridTheme> = {};
-      const isDark = colorScheme === "dark";
 
       // Highlight first row of selection range OR row immediately after selection range
       const isSelectionEdge = (isSelected && !isPrevSelected) || (!isSelected && isPrevSelected);
       if (isSelectionEdge) {
-        themeOverride.horizontalBorderColor = isDark ? colors.blue[8] : colors.blue[2];
+        themeOverride.horizontalBorderColor = tokens.accent500;
       }
 
-      // Apply alternating row background (odd rows get dim gray)
+      // Apply alternating row background
       if (row % 2 === 1) {
-        themeOverride.bgCell = isDark ? colors.dark[8] : colors.gray[0];
+        themeOverride.bgCell = tokens.surface1;
       }
 
       // Apply active track background
@@ -585,8 +664,8 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
       theme.bgHeaderHovered,
       hoveredRow,
       selection,
-      colorScheme,
-      colors,
+      tokens.accent500,
+      tokens.surface1,
     ],
   );
 
@@ -601,14 +680,13 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
     }
   }, []);
 
-  const mantineTheme = useMantineTheme();
   const ratingCellRenderer = useMemo(() => {
-    return getRatingCellRenderer(mantineTheme, colorScheme);
-  }, [mantineTheme, colorScheme]);
+    return getRatingCellRenderer(tokens);
+  }, [tokens]);
 
   const badgeCellRenderer = useMemo(() => {
-    return getBadgeCellRenderer(mantineTheme, colorScheme);
-  }, [mantineTheme, colorScheme]);
+    return getBadgeCellRenderer(tokens);
+  }, [tokens]);
 
   const table = (
     <div
@@ -654,13 +732,9 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
   );
 
   return (
-    <Stack
-      w="100%"
-      h="100%"
-      gap={0}
-      className={styles.trackTableContainer}
+    <div
+      className={classNames("flex h-full w-full flex-col gap-0", styles.trackTableContainer)}
       ref={containerElement}
-      // onContextMenu={handleContextMenu}
     >
       <TrackTableFilterBar
         query={filterQuery}
@@ -668,7 +742,8 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
         onQueryChange={setFilterQuery}
       />
       {numTracksInPlaylist > 0 ? table : <TrackTableEmpty playlistId={playlistId} />}
-    </Stack>
+      {contextMenuElement}
+    </div>
   );
 });
 TrackTable.displayName = "TrackTable";
@@ -688,12 +763,12 @@ const TrackTableEmpty = memo(({ playlistId }: TrackTableProps) => {
         <EmptyState title="No playlist selected" />
       ) : (
         <EmptyState title={`No tracks found in playlist "${playlistDef.Name}"`}>
-          <Text>
+          <p className="text-body-sm text-text-secondary">
             <em>
               Raga does not currently support playlist editing. You may add tracks to this playlist
               in Swinsian and re-import your library.
             </em>
-          </Text>
+          </p>
         </EmptyState>
       )}
     </div>
@@ -808,36 +883,33 @@ function useColumns(numTracksInPlaylist: number): GridColumn[] {
 }
 
 /** Configures grid theme */
-function useGridTheme(): Partial<GridTheme> {
-  const colorScheme = useComputedColorScheme("light");
-  const { colors, fontFamily } = useMantineTheme();
-
-  return useMemo(() => {
-    const isDark = colorScheme === "dark";
-    return {
-      bgCell: isDark ? colors.dark[7] : "#FFFFFF",
-      bgCellMedium: isDark ? colors.dark[6] : colors.gray[1],
-      bgHeader: isDark ? colors.dark[7] : colors.gray[0],
-      bgHeaderHasFocus: isDark ? colors.dark[6] : colors.gray[1],
-      bgHeaderHovered: isDark ? colors.dark[6] : colors.gray[1],
+function useGridTheme(tokens: CanvasTokens): Partial<GridTheme> {
+  return useMemo<Partial<GridTheme>>(
+    () => ({
+      bgCell: tokens.surface0,
+      bgCellMedium: withHexAlpha(tokens.accent500, 26),
+      bgHeader: tokens.surface0,
+      bgHeaderHasFocus: tokens.surface1,
+      bgHeaderHovered: tokens.surface1,
       borderColor: "transparent",
-      headerBottomBorderColor: isDark ? colors.gray[8] : colors.gray[3],
-      textDark: isDark ? colors.gray[3] : colors.gray[8],
-      textHeader: isDark ? colors.gray[1] : colors.dark[8],
-      textMedium: isDark ? colors.gray[4] : colors.gray[6],
-      textLight: isDark ? colors.gray[5] : colors.gray[5],
-      textBubble: isDark ? colors.gray[0] : colors.dark[9],
-      bgBubble: isDark ? colors.dark[5] : colors.gray[2],
-      bgBubbleSelected: isDark ? colors.blue[8] : colors.blue[1],
+      headerBottomBorderColor: tokens.borderDefault,
+      textDark: tokens.textPrimary,
+      textHeader: tokens.textMuted,
+      textMedium: tokens.textSecondary,
+      textLight: tokens.textDisabled,
+      textBubble: tokens.textPrimary,
+      bgBubble: tokens.surface2,
+      bgBubbleSelected: tokens.accent200,
       accentColor: "transparent",
-      accentLight: isDark ? colors.blue[8] + "60" : colors.blue[1] + "90",
+      accentLight: withHexAlpha(tokens.accent500, 38),
       accentFg: "transparent",
-      fontFamily: fontFamily,
+      fontFamily: tokens.fontSans,
       cellHorizontalPadding: 8,
       cellVerticalPadding: 3,
       headerIconSize: 12,
-    };
-  }, [colorScheme, colors, fontFamily]);
+    }),
+    [tokens],
+  );
 }
 
 function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackDefinitionNode[] }) {

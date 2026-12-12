@@ -1,5 +1,5 @@
 .bpmOverlay {
-  --mantine-color-body: color-mix(in srgb, var(--mantine-color-white) 80%, transparent);
+  background-color: color-mix(in srgb, var(--surface-1) 80%, transparent);
 
   align-items: center;
   border-bottom-left-radius: 3px;
@@ -11,17 +11,13 @@
   right: 0;
   top: 0;
   z-index: 2; // just above the waveform
-
-  :global([data-mantine-color-scheme="dark"]) & {
-    --mantine-color-body: color-mix(in srgb, var(--mantine-color-dark-9) 80%, transparent);
-  }
 }
 
 .bpmValue {
   width: 40px;
 
   &.adjusted {
-    color: var(--mantine-color-primary-color-light-color);
+    color: var(--accent-400);
   }
 }
 

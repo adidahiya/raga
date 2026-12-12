@@ -1,24 +1,27 @@
-import { Stack, Switch, Text } from "@mantine/core";
-import { useCallback } from "react";
+import { Switch } from "@adahiya/raga-design-system";
+import { useCallback, useId } from "react";
 
 import { appStore } from "../../store/appStore";
 
 export function AnalyzerSettings() {
   const analyzeBPMPerTrack = appStore.use.analyzeBPMPerTrack();
   const setAnalyzeBPMPerTrack = appStore.use.setAnalyzeBPMPerTrack();
+  const switchId = useId();
 
-  const handleToggleAnalyzeBPMPerTrack = useCallback(() => {
-    setAnalyzeBPMPerTrack(!analyzeBPMPerTrack);
-  }, [analyzeBPMPerTrack, setAnalyzeBPMPerTrack]);
+  const handleCheckedChange = useCallback(
+    (checked: boolean) => {
+      setAnalyzeBPMPerTrack(checked);
+    },
+    [setAnalyzeBPMPerTrack],
+  );
 
   return (
-    <Stack gap="xs">
-      <Text>Analysis</Text>
-      <Switch
-        label="Analyze BPM per track"
-        onChange={handleToggleAnalyzeBPMPerTrack}
-        checked={analyzeBPMPerTrack}
-      />
-    </Stack>
+    <div className="flex flex-col gap-2">
+      <span className="text-body-sm font-medium text-text-primary">Analysis</span>
+      <label htmlFor={switchId} className="flex cursor-pointer items-center gap-2 text-body-sm">
+        <Switch id={switchId} checked={analyzeBPMPerTrack} onCheckedChange={handleCheckedChange} />
+        <span>Analyze BPM per track</span>
+      </label>
+    </div>
   );
 }

@@ -1,13 +1,7 @@
-import "@mantine/core/styles.css";
-import "@mantine/notifications/styles.css";
-import "mantine-contextmenu/styles.layer.css";
-import "./common/mantine-overrides.scss";
+import "@adahiya/raga-design-system/styles/global.css";
 
-import { generateColors } from "@mantine/colors-generator";
-import { createTheme, MantineProvider, Switch } from "@mantine/core";
-import { Notifications } from "@mantine/notifications";
+import { Toaster, TooltipProvider } from "@adahiya/raga-design-system";
 import classNames from "classnames";
-import { ContextMenuProvider } from "mantine-contextmenu";
 import React from "react";
 
 import styles from "./app.module.scss";
@@ -18,37 +12,18 @@ import { appStore } from "./store/appStore";
 import ExportView from "./views/export";
 import LibraryView from "./views/libraryView";
 
-const theme = createTheme({
-  fontFamily: "Archivo, sans-serif",
-  defaultRadius: "md",
-  focusRing: "never",
-  fontSizes: {
-    xs: "10px",
-    sm: "12px",
-    md: "14px",
-    lg: "16px",
-  },
-  radius: {
-    xs: "1px",
-    sm: "2px",
-    md: "4px",
-    lg: "8px",
-  },
-  colors: {
-    green: generateColors("#2e6f40"),
-  },
-  primaryShade: { light: 7, dark: 8 },
-  components: {
-    Switch: Switch.extend({
-      defaultProps: {
-        withThumbIndicator: false,
-      },
-    }),
-  },
-});
-
 interface AppProps {
   useMockData?: boolean;
+}
+
+function resolveColorScheme(preference: "auto" | "light" | "dark"): "light" | "dark" {
+  if (preference !== "auto") {
+    return preference;
+  }
+  if (typeof window === "undefined") {
+    return "dark";
+  }
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
 export default function App({ useMockData = false }: AppProps) {
@@ -62,24 +37,40 @@ export default function App({ useMockData = false }: AppProps) {
     setUseMockData(useMockData);
   }, [useMockData, setUseMockData]);
 
+  React.useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+
+    const apply = () => {
+      document.documentElement.dataset.theme = resolveColorScheme(userThemePreference);
+    };
+
+    apply();
+
+    if (userThemePreference === "auto") {
+      mq.addEventListener("change", apply);
+      return () => {
+        mq.removeEventListener("change", apply);
+      };
+    }
+    return undefined;
+  }, [userThemePreference]);
+
   return (
-    <MantineProvider theme={theme} defaultColorScheme={userThemePreference}>
-      <Notifications />
-      <ContextMenuProvider>
-        <div
-          className={classNames(styles.app, {
-            [styles.fontWeightLight]: fontWeight === "light",
-            [styles.fontWeightRegular]: fontWeight === "regular",
-          })}
-        >
-          <AppChrome />
-          <LibraryLoader>
-            {workspaceMode === "tracks" ? <LibraryView /> : <ExportView />}
-          </LibraryLoader>
-          <GlobalHotkeysDialog />
-        </div>
-      </ContextMenuProvider>
-    </MantineProvider>
+    <TooltipProvider delayDuration={300}>
+      <Toaster />
+      <div
+        className={classNames(styles.app, {
+          [styles.fontWeightLight]: fontWeight === "light",
+          [styles.fontWeightRegular]: fontWeight === "regular",
+        })}
+      >
+        <AppChrome />
+        <LibraryLoader>
+          {workspaceMode === "tracks" ? <LibraryView /> : <ExportView />}
+        </LibraryLoader>
+        <GlobalHotkeysDialog />
+      </div>
+    </TooltipProvider>
   );
 }
 App.displayName = "App";

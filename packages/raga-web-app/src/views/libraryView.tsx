@@ -1,4 +1,5 @@
-import { Box, Divider, Group, Paper, Stack, Text } from "@mantine/core";
+import { Card, Separator } from "@adahiya/raga-design-system";
+import classNames from "classnames";
 import { useCallback } from "react";
 import { IoList } from "react-icons/io5";
 import { Panel, PanelGroup } from "react-resizable-panels";
@@ -35,20 +36,24 @@ export default function LibraryView() {
   );
 
   return (
-    <Paper shadow="sm" withBorder={true} radius="sm" className={styles.library}>
-      <Stack gap={0} className={styles.libraryStack}>
-        <Group justify="space-between" p={5}>
+    <Card className={classNames("p-0", styles.library)}>
+      <div className={classNames("flex flex-col gap-0", styles.libraryStack)}>
+        <div className="flex items-center justify-between p-[5px]">
           {selectedTrack === undefined ? null : (
             <AudioPlayerNowPlaying selectedTrack={selectedTrack} />
           )}
           <AudioPlayerControls />
-        </Group>
-        <Divider orientation="horizontal" />
+        </div>
+        <Separator orientation="horizontal" />
         <AudioPlayer />
-        <Divider orientation="horizontal" />
+        <Separator orientation="horizontal" />
         <PanelGroup direction="horizontal">
           <Panel className={styles.librarySidebar} defaultSize={20} minSize={20} maxSize={40}>
-            <PlaylistTable selectionMode="single" onSelect={handlePlaylistSelect} pb={87} />
+            <PlaylistTable
+              selectionMode="single"
+              onSelect={handlePlaylistSelect}
+              className="pb-[87px]"
+            />
             <LibrarySidebarFooter />
           </Panel>
           <ResizeHandle />
@@ -65,8 +70,8 @@ export default function LibraryView() {
             )}
           </Panel>
         </PanelGroup>
-      </Stack>
-    </Paper>
+      </div>
+    </Card>
   );
 }
 LibraryView.displayName = "LibraryView";
@@ -79,27 +84,25 @@ function LibrarySidebarFooter() {
   }
 
   return (
-    <Box className={styles.librarySidebarFooter}>
-      <Divider orientation="horizontal" />
-      <Box className={styles.sidebarFooterItem}>
+    <div className={styles.librarySidebarFooter}>
+      <Separator orientation="horizontal" />
+      <div className={styles.sidebarFooterItem}>
         <AudioFilesServerControls />
-      </Box>
-      <Divider orientation="horizontal" />
-      <Box className={styles.sidebarFooterItem}>
+      </div>
+      <Separator orientation="horizontal" />
+      <div className={styles.sidebarFooterItem}>
         <AudioAnalyzerStatus />
-      </Box>
-      <Divider orientation="horizontal" />
-      <Box className={styles.sidebarFooterItem}>
-        <Group align="center" justify="space-between">
-          <Text component="span" truncate={true} size="sm" c="dimmed">
-            Total # tracks
-          </Text>
-          <Text component="span" truncate={true} size="sm">
+      </div>
+      <Separator orientation="horizontal" />
+      <div className={styles.sidebarFooterItem}>
+        <div className="flex items-center justify-between">
+          <span className="truncate text-body-sm text-text-muted">Total # tracks</span>
+          <span className="truncate text-body-sm">
             {formatStatNumber(masterPlaylist["Playlist Items"].length)}
-          </Text>
-        </Group>
-      </Box>
-    </Box>
+          </span>
+        </div>
+      </div>
+    </div>
   );
 }
 LibrarySidebarFooter.displayName = "LibrarySidebarFooter";

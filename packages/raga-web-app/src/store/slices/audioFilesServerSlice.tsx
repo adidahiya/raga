@@ -1,3 +1,4 @@
+import { toast } from "@adahiya/raga-design-system";
 import {
   AudioFilesServerRoutes as ServerRoutes,
   type AudioFilesServerStartedEventPayload,
@@ -7,9 +8,7 @@ import {
   type TrackDefinition,
   type WriteAudioFileTagOptions,
 } from "@adahiya/raga-types";
-import { notifications } from "@mantine/notifications";
 import { call, type Operation, run } from "effection";
-import { IoCheckmark, IoClose } from "react-icons/io5";
 import { Roarr as log } from "roarr";
 import type { ErrorObject } from "serialize-error";
 
@@ -285,11 +284,8 @@ function initAudioFilesServer(set: AppStoreSet) {
       (data) => {
         log.info(`[client] Audio files server started: ${data.audioConverterTemporaryFolder}`);
         set((state) => {
-          notifications.show({
-            title: "Audio files server started",
-            message: state.audioFilesRootFolder,
-            color: "green",
-            icon: <IoCheckmark />,
+          toast.success("Audio files server started", {
+            description: state.audioFilesRootFolder,
           });
           state.audioFilesConverterTemporaryFolder = data.audioConverterTemporaryFolder;
           state.audioFilesServerStatus = "started";
@@ -305,11 +301,8 @@ function initAudioFilesServer(set: AppStoreSet) {
     window.api.handleOnce<ErrorObject>(ServerEventChannel.AUDIO_FILES_SERVER_ERROR, (err) => {
       console.error("[AudioFilesServerSlice] Failed to start audio files server", err);
       set((state) => {
-        notifications.show({
-          title: "Audio files server failed to start",
-          message: state.audioFilesRootFolder,
-          color: "red",
-          icon: <IoClose />,
+        toast.error("Audio files server failed to start", {
+          description: state.audioFilesRootFolder,
         });
         state.audioFilesServerStatus = "failed";
       });

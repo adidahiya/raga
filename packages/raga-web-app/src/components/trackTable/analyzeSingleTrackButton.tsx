@@ -1,9 +1,11 @@
+import { Button } from "@adahiya/raga-design-system";
 import type { TrackDefinition } from "@adahiya/raga-types";
-import { Button, Tooltip } from "@mantine/core";
+import classNames from "classnames";
 
 import { useOperationCallback } from "../../hooks";
 import { useIsTrackReadyForAnalysis } from "../../hooks/useIsTrackReadyForAnalysis";
 import { appStore } from "../../store/appStore";
+import SimpleTooltip from "../common/SimpleTooltip";
 import styles from "./trackTable.module.scss";
 
 export default function AnalyzeSingleTrackButton({ trackDef }: { trackDef: TrackDefinition }) {
@@ -36,19 +38,17 @@ export default function AnalyzeSingleTrackButton({ trackDef }: { trackDef: Track
       : undefined;
 
   return (
-    <Tooltip label={tooltipText} disabled={!buttonDisabled} position="top">
+    <SimpleTooltip label={tooltipText} disabled={!buttonDisabled} side="top">
       <Button
-        className={styles.smallOutlinedButton}
+        className={classNames("w-full", styles.smallOutlinedButton)}
         disabled={buttonDisabled}
-        variant="light"
-        color="gray"
-        size="compact-sm"
-        fullWidth={true}
+        variant="secondary"
+        size="sm"
         onClick={handleAnalyzeBPM}
       >
         Analyze
       </Button>
-    </Tooltip>
+    </SimpleTooltip>
   );
 }
 AnalyzeSingleTrackButton.displayName = "AnalyzeSingleTrackButton";

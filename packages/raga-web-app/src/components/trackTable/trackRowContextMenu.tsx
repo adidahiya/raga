@@ -1,5 +1,6 @@
+import { Button, Separator } from "@adahiya/raga-design-system";
 import { ClientEventChannel, type TrackDefinition } from "@adahiya/raga-types";
-import { Button, Divider, Group, Stack, Text } from "@mantine/core";
+import classNames from "classnames";
 import { useCallback } from "react";
 import { IoFolderOpen } from "react-icons/io5";
 import { Roarr as log } from "roarr";
@@ -30,13 +31,6 @@ export default function TrackRowContextMenu({
     close();
   };
 
-  // TODO: check if autofocus still works with Mantine context menu
-  // we manually implement autoFocus here ContextMenuPopover does not support the `autoFocus` prop
-  // const containerElement = useRef<HTMLUListElement>(null);
-  // useEffect(() => {
-  //   containerElement.current?.focus();
-  // });
-
   if (track === undefined || libraryPlaylists === undefined) {
     return undefined;
   }
@@ -46,12 +40,12 @@ export default function TrackRowContextMenu({
     playlistsContainingThisTrack === undefined ||
     playlistsContainingThisTrack.size === 0 ? undefined : (
       <>
-        <Divider orientation="horizontal" />
-        <Text component="span" className={styles.trackName} truncate={true}>
+        <Separator orientation="horizontal" />
+        <span className={classNames("truncate text-caption text-text-muted", styles.trackName)}>
           Show in playlist
-        </Text>
-        <Group className={styles.playlistLinksMenuSection}>
-          <Stack component="ul" gap={0} className={styles.playlistLinksList}>
+        </span>
+        <div className={classNames("flex items-center", styles.playlistLinksMenuSection)}>
+          <ul className={classNames("flex flex-col gap-0", styles.playlistLinksList)}>
             {/* TODO: nest playlists according to depth */}
             {[...playlistsContainingThisTrack]
               .filter((playlistID) => playlistID !== selectedPlaylistId)
@@ -62,33 +56,25 @@ export default function TrackRowContextMenu({
                   close={close}
                 />
               ))}
-          </Stack>
-        </Group>
+          </ul>
+        </div>
       </>
     );
 
   return (
-    <Stack tabIndex={0} gap={0}>
-      <Text component="span" className={styles.trackName} truncate={true}>
+    <div role="menu" className="flex flex-col gap-0">
+      <span className={classNames("truncate text-body-sm text-text-primary", styles.trackName)}>
         <em>{track.Artist}</em>
         {"  "}&ndash;{"  "}
         <em>{track.Name}</em>
-      </Text>
-      <Divider orientation="horizontal" />
-      <Button
-        size="compact-sm"
-        variant="subtle"
-        justify="flex-start"
-        color="gray"
-        m={5}
-        leftSection={<IoFolderOpen />}
-        onClick={handleOpenFile}
-        classNames={{ label: styles.buttonLabel }}
-      >
-        Reveal in Finder
+      </span>
+      <Separator orientation="horizontal" />
+      <Button size="sm" variant="ghost" className="m-1 justify-start" onClick={handleOpenFile}>
+        <IoFolderOpen />
+        <span className={styles.buttonLabel}>Reveal in Finder</span>
       </Button>
       {showInPlaylistItems}
-    </Stack>
+    </div>
   );
 }
 
@@ -109,8 +95,24 @@ function ShowTrackInPlaylistMenuItem({ playlistID, close }: ShowTrackInPlaylistM
     // TODO: consider selecting this track in the newly selected playlist?
   }, [playlistID, setSelectedPlaylistId, close]);
 
+  const handleKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLLIElement>) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        handleClick();
+      }
+    },
+    [handleClick],
+  );
+
   return (
-    <li onClick={handleClick} className={styles.playlistLinkListItem}>
+    <li
+      role="menuitem"
+      tabIndex={0}
+      onClick={handleClick}
+      onKeyDown={handleKeyDown}
+      className={styles.playlistLinkListItem}
+    >
       {playlist?.Name}
     </li>
   );

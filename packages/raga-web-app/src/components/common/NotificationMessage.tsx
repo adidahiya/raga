@@ -1,4 +1,4 @@
-import { Button, type MantineColor, Stack, Text } from "@mantine/core";
+import { Button, type ButtonProps } from "@adahiya/raga-design-system";
 import * as React from "react";
 
 interface NotificationMessageProps {
@@ -7,22 +7,20 @@ interface NotificationMessageProps {
     icon: React.JSX.Element;
     text: string;
     onClick: () => void;
-    color?: MantineColor;
+    variant?: ButtonProps["variant"];
   };
 }
 
 export default function NotificationMessage({ message, action }: NotificationMessageProps) {
   return (
-    <Stack gap={5}>
-      <Text>{message}</Text>
-      <Button
-        size="compact-sm"
-        leftSection={action.icon}
-        onClick={action.onClick}
-        color={action.color}
-      >
-        {action.text}
-      </Button>
-    </Stack>
+    <div className="flex flex-col gap-1.5">
+      <span>{message}</span>
+      <div>
+        <Button size="sm" variant={action.variant ?? "secondary"} onClick={action.onClick}>
+          {action.icon}
+          {action.text}
+        </Button>
+      </div>
+    </div>
   );
 }

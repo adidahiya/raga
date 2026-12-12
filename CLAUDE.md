@@ -13,15 +13,16 @@ UI, a core Node.js library, and a standalone CLI.
 This is a Yarn v4 workspace monorepo managed with Nx (task orchestration) and Lerna
 (versioning). All packages live under `packages/`.
 
-| Package        | Purpose                                                             | Published |
-| -------------- | ------------------------------------------------------------------- | --------- |
-| `raga-types`   | Shared TypeScript interfaces + IPC event channel definitions        | No        |
-| `raga-lib`     | Core data-transformation library (plist parsing, FFmpeg conversion) | Yes (npm) |
-| `raga-web-app` | React/Vite UI — runs standalone in browser or embedded in Electron  | No        |
-| `raga-app`     | Electron desktop app — wraps raga-web-app, adds IPC + file I/O      | No        |
-| `raga-cli`     | CLI tool for Swinsian → Rekordbox batch conversion                  | No        |
+| Package              | Purpose                                                             | Published |
+| -------------------- | ------------------------------------------------------------------- | --------- |
+| `raga-types`         | Shared TypeScript interfaces + IPC event channel definitions        | No        |
+| `raga-design-system` | Token-driven UI primitives and hooks (Radix UI + Tailwind CSS v4)   | No        |
+| `raga-lib`           | Core data-transformation library (plist parsing, FFmpeg conversion) | Yes (npm) |
+| `raga-web-app`       | React/Vite UI — runs standalone in browser or embedded in Electron  | No        |
+| `raga-app`           | Electron desktop app — wraps raga-web-app, adds IPC + file I/O      | No        |
+| `raga-cli`           | CLI tool for Swinsian → Rekordbox batch conversion                  | No        |
 
-**Dependency order:** `raga-types` ← `raga-lib` ← `raga-app` / `raga-cli`; `raga-web-app` uses `raga-types`.
+**Dependency order:** `raga-types` ← `raga-lib` ← `raga-app` / `raga-cli`; `raga-web-app` uses `raga-types` and `raga-design-system`.
 
 ---
 
@@ -169,9 +170,13 @@ These are enforced by ESLint + Prettier; the CI will catch violations.
 ### React / UI
 
 - Use **early returns** to reduce nesting.
-- Style with **CSS modules using Sass syntax** (`.module.scss` files); never write plain
-  inline styles or non-module CSS.
-- Use the `classNames` package for conditional class names.
+- Use primitives and hooks from `@adahiya/raga-design-system` (built on Radix UI + Tailwind CSS v4).
+  Design tokens live in `packages/raga-design-system/src/tokens/tokens.ts`; regenerate CSS variables
+  with `yarn workspace @adahiya/raga-design-system run gen:tokens` after editing tokens.
+- Style with **Tailwind CSS v4 utilities** (mapped to design tokens via `@theme inline`) and
+  **CSS modules using Sass syntax** (`.module.scss` files) for component-specific layout rules;
+  avoid raw inline styles.
+- Use `cn` inside `raga-design-system` and `classNames` in `raga-web-app` for conditional class names.
 - Name event handlers with the `handle` prefix: `handleClick`, `handleKeyDown`.
 - Add accessibility attributes on interactive elements: `tabIndex`, `aria-label`,
   `onKeyDown` alongside `onClick`.

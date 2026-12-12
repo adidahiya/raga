@@ -1,4 +1,4 @@
-import { Progress, useMantineTheme } from "@mantine/core";
+import { Progress } from "@adahiya/raga-design-system";
 import { useEffect, useRef, useState } from "react";
 import { useBoolean } from "usehooks-ts";
 import WaveSurfer from "wavesurfer.js";
@@ -10,6 +10,12 @@ import styles from "./audioWaveform.module.scss";
 
 export interface AudioWaveformProps {
   mediaURL: string | undefined;
+}
+
+function getWaveColor(): string {
+  if (typeof window === "undefined") return "#5b6cff";
+  const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent-500").trim();
+  return accent !== "" ? accent : "#5b6cff";
 }
 
 /** It's recommended to lazy-load this component to defer loading the wavesurfer.js library. */
@@ -26,8 +32,6 @@ export default function AudioWaveform({ mediaURL }: AudioWaveformProps) {
     setFalse: resetWaveformReady,
   } = useBoolean(false);
 
-  const theme = useMantineTheme();
-
   // initialize a new WaveSurfer instance when the selected track or audio server status changes
   useEffect(() => {
     if (isAudioFilesServerReady && waveformElement.current != null && mediaURL != undefined) {
@@ -36,7 +40,7 @@ export default function AudioWaveform({ mediaURL }: AudioWaveformProps) {
         container: waveformElement.current,
         height,
         url: mediaURL,
-        waveColor: theme.colors.blue[5],
+        waveColor: getWaveColor(),
       });
       setWaveSurfer(inst);
 
@@ -56,7 +60,6 @@ export default function AudioWaveform({ mediaURL }: AudioWaveformProps) {
     resetWaveformReady,
     setWaveSurfer,
     waveformElement,
-    theme,
   ]);
 
   const showLoadingOverlay = audioFilesConverterIsBusy || !isWaveformReady;
@@ -74,7 +77,7 @@ export default function AudioWaveform({ mediaURL }: AudioWaveformProps) {
             <Progress
               className={styles.progressBar}
               size="sm"
-              color="blue"
+              color="accent"
               value={audioFilesConverterIsBusy ? 100 : loadingPercentage}
               animated={true}
             />

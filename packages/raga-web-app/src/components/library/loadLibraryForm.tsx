@@ -1,4 +1,4 @@
-import { Box, Button, Divider, Fieldset, FileInput, Stack } from "@mantine/core";
+import { Button, FileInput, Separator } from "@adahiya/raga-design-system";
 import classNames from "classnames";
 import { useCallback, useRef } from "react";
 import { useDropzone } from "react-dropzone";
@@ -10,17 +10,13 @@ import { truncateFilePath } from "../../common/stringUtils";
 import { appStore } from "../../store/appStore";
 import styles from "./loadLibraryForm.module.scss";
 
-const XML_INPUT_PROPS = {
-  accept: ".xml",
-};
-
 export default function LoadLibraryForm() {
   const setLibraryInputFilepath = appStore.use.setLibraryInputFilepath();
 
-  const handleInputChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      if (event.target.files?.length) {
-        const filePath = window.api.getFilePath(event.target.files[0]);
+  const handleFileChange = useCallback(
+    (file: File | null) => {
+      if (file !== null) {
+        const filePath = window.api.getFilePath(file);
         setLibraryInputFilepath(filePath);
       }
     },
@@ -51,24 +47,34 @@ export default function LoadLibraryForm() {
   });
 
   return (
-    <Stack gap="xs" ref={ref}>
+    <div className="flex flex-col gap-2" ref={ref}>
       <FileInput
         className={styles.fileInput}
         placeholder="Select XML file"
-        fileInputProps={{ ...XML_INPUT_PROPS, onChange: handleInputChange }}
-        rightSection={<Button size="compact-sm">Browse</Button>}
-        rightSectionWidth={70}
+        accept=".xml"
+        fullWidth={true}
+        onChange={handleFileChange}
       />
-      <Divider orientation="horizontal" label="or" />
-      <Box
+      <LabeledDivider label="or" />
+      <div
         className={classNames(styles.dropzone, { [styles.active]: isDragActive })}
         {...getRootProps()}
       >
         <input {...getInputProps()} />
         {isDragActive ? <span>Drop XML file here...</span> : <span>Drag and drop XML file</span>}
-      </Box>
+      </div>
       <MaybeRecentlyUsedLibrariesSection formWidth={width} />
-    </Stack>
+    </div>
+  );
+}
+
+function LabeledDivider({ label }: { label: string }) {
+  return (
+    <div className="flex items-center gap-2">
+      <Separator orientation="horizontal" className="flex-1" />
+      <span className="text-caption text-text-muted">{label}</span>
+      <Separator orientation="horizontal" className="flex-1" />
+    </div>
   );
 }
 
@@ -85,35 +91,44 @@ function MaybeRecentlyUsedLibrariesSection({ formWidth }: { formWidth: number })
 
   return (
     <>
-      <Divider orientation="horizontal" label="or" />
-      <Fieldset className={styles.recentLibrariesForm} legend="Use a recent library">
-        <Stack gap={0} align="center">
+      <LabeledDivider label="or" />
+      <fieldset
+        className={classNames(
+          "rounded-md border border-border-default p-3",
+          styles.recentLibrariesForm,
+        )}
+      >
+        <legend className="px-1 text-caption font-medium text-text-muted">
+          Use a recent library
+        </legend>
+        <div className="flex flex-col items-center gap-0">
           {Array.from(previouslyUsedLibaries).map(({ filePath }) => (
             <Button
               key={filePath}
-              variant="subtle"
+              variant="ghost"
+              size="sm"
               onClick={() => {
                 setLibraryInputFilepath(filePath);
               }}
-              leftSection={<IoDocument size={14} />}
               title={filePath}
             >
+              <IoDocument size={14} />
               {truncateFilePath(filePath, maxFilePathLength)}
             </Button>
           ))}
-          <Box mt="xs">
+          <div className="mt-2">
             <Button
-              size="compact-sm"
-              color="red"
-              variant="subtle"
+              size="sm"
+              variant="ghost"
+              className="text-danger hover:text-danger"
               onClick={clearPreviouslyUsedLibraries}
-              rightSection={<IoClose size={14} />}
             >
               Clear all recent libraries
+              <IoClose size={14} />
             </Button>
-          </Box>
-        </Stack>
-      </Fieldset>
+          </div>
+        </div>
+      </fieldset>
     </>
   );
 }
@@ -126,8 +141,8 @@ export function LoadMockLibraryForm() {
   }, [setLibraryInputFilepath]);
 
   return (
-    <Stack gap="xs">
+    <div className="flex flex-col gap-2">
       <Button onClick={handleClick}>Load Mock Library</Button>
-    </Stack>
+    </div>
   );
 }

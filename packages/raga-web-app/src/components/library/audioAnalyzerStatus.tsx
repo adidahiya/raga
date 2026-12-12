@@ -1,4 +1,4 @@
-import { Badge, Group, Text } from "@mantine/core";
+import { Badge } from "@adahiya/raga-design-system";
 import { IoCheckmark, IoReload } from "react-icons/io5";
 
 import { appStore } from "../../store/appStore";
@@ -7,20 +7,16 @@ export default function AudioAnalyzerStatus() {
   const status = appStore.use.analyzerStatus();
 
   return (
-    <Group gap="xs" align="center" justify="space-between">
-      <Text component="span" c="dimmed" size="sm">
-        Analyzer
-      </Text>
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-body-sm text-text-muted">Analyzer</span>
       <Badge
-        size="sm"
-        variant="light"
-        color={status === "busy" ? "blue" : "green"}
-        leftSection={status === "busy" ? <IoReload /> : <IoCheckmark />}
-        radius="sm"
+        variant={status === "busy" ? "accent" : "neutral"}
+        className={status === "busy" ? undefined : "text-success border-success/30 bg-success/10"}
       >
+        {status === "busy" ? <IoReload /> : <IoCheckmark />}
         {status === "busy" ? "Busy…" : "Ready"}
       </Badge>
-    </Group>
+    </div>
   );
 }
 AudioAnalyzerStatus.displayName = "AudioAnalyzerStatus";

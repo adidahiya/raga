@@ -1,4 +1,11 @@
-import { ActionIcon, Collapse, Divider, Group, Text, TextInput } from "@mantine/core";
+import {
+  Collapsible,
+  CollapsibleContent,
+  IconButton,
+  Input,
+  Separator,
+} from "@adahiya/raga-design-system";
+import classNames from "classnames";
 import { memo, useCallback, useEffect, useRef } from "react";
 import { IoChevronUp } from "react-icons/io5";
 
@@ -37,26 +44,30 @@ export const TrackTableFilterBar = memo(
     );
 
     return (
-      <Collapse in={isVisible}>
-        <Group gap={8} justify="flex-end" py={4} px={8}>
-          <Text size="sm">Filter table</Text>
-          <TextInput
-            className={styles.filterInput}
-            w={300}
-            size="compact-sm"
-            radius="xl"
-            ref={inputElement}
-            type="search"
-            placeholder="Search track names, artists, albums..."
-            value={query}
-            onChange={handleInputChange}
-          />
-          <ActionIcon onClick={hideTableFilterBar} size="compact-sm" color="gray" variant="subtle">
-            <IoChevronUp />
-          </ActionIcon>
-        </Group>
-        <Divider orientation="horizontal" />
-      </Collapse>
+      <Collapsible open={isVisible}>
+        <CollapsibleContent>
+          <div className="flex items-center justify-end gap-2 px-2 py-1">
+            <span className="text-body-sm text-text-secondary">Filter table</span>
+            <Input
+              className={classNames("h-control-sm w-[300px] rounded-pill", styles.filterInput)}
+              ref={inputElement}
+              type="search"
+              placeholder="Search track names, artists, albums..."
+              value={query}
+              onChange={handleInputChange}
+            />
+            <IconButton
+              onClick={hideTableFilterBar}
+              size="sm"
+              variant="ghost"
+              aria-label="Hide filter bar"
+            >
+              <IoChevronUp />
+            </IconButton>
+          </div>
+          <Separator orientation="horizontal" />
+        </CollapsibleContent>
+      </Collapsible>
     );
   },
 );

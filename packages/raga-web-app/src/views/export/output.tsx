@@ -1,5 +1,5 @@
-import { Button, FileInput } from "@mantine/core";
-import React, { useCallback, useRef, useState } from "react";
+import { Button, FileInput, Spinner } from "@adahiya/raga-design-system";
+import { useCallback, useRef, useState } from "react";
 import { IoCheckmark, IoSave } from "react-icons/io5";
 
 import { useOperationCallback } from "../../hooks";
@@ -15,10 +15,10 @@ export function Output() {
   const isCompletingRef = useRef(false);
   const [isExportComplete, setIsExportComplete] = useState(false);
 
-  const handleOutputFilepathInputChange = useCallback(
-    (event: React.ChangeEvent<HTMLInputElement>) => {
-      if (event.target.files?.length) {
-        const filePath = window.api.getFilePath(event.target.files[0]);
+  const handleOutputFileChange = useCallback(
+    (file: File | null) => {
+      if (file !== null) {
+        const filePath = window.api.getFilePath(file);
         setLibraryOutputFilepath(filePath);
         setIsExportComplete(false);
       }
@@ -43,26 +43,25 @@ export function Output() {
     [writeModifiedLibrary],
   );
 
+  const isBusy = libraryWriteState === "busy";
+
   return (
     <>
       <FileInput
         label="Location of the Music.app/Rekordbox compatible XML file"
         placeholder={libraryOutputFilepath}
-        fileInputProps={{ onChange: handleOutputFilepathInputChange }}
-        rightSection={<Button size="compact-sm">Browse</Button>}
-        rightSectionWidth={70}
+        fullWidth={true}
+        onChange={handleOutputFileChange}
       />
 
       {isExportComplete ? (
-        <Button leftSection={<IoCheckmark size={16} />} color="green" disabled={true}>
+        <Button variant="secondary" className="text-success" disabled={true}>
+          <IoCheckmark size={16} />
           Export complete
         </Button>
       ) : (
-        <Button
-          leftSection={<IoSave size={16} />}
-          onClick={handleWriteModifiedLibrary}
-          loading={libraryWriteState === "busy"}
-        >
+        <Button onClick={handleWriteModifiedLibrary} disabled={isBusy}>
+          {isBusy ? <Spinner size="xs" /> : <IoSave size={16} />}
           Export library for Rekordbox
         </Button>
       )}

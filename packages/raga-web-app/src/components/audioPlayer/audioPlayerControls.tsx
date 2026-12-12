@@ -1,4 +1,4 @@
-import { ActionIcon, ButtonGroup, Group, Slider } from "@mantine/core";
+import { IconButton, Slider } from "@adahiya/raga-design-system";
 import { useCallback, useState } from "react";
 import { IoPause, IoPlay, IoVolumeHigh, IoVolumeLow } from "react-icons/io5";
 
@@ -16,7 +16,7 @@ export function AudioPlayerControls() {
   const handlePlay = useOperationCallback(play, [play]);
   const handlePause = pause;
   const handleVolumeChange = useCallback(
-    (value: number) => {
+    ([value]: number[]) => {
       setVolume(value);
       setVolumeSliderValue(value);
     },
@@ -32,35 +32,35 @@ export function AudioPlayerControls() {
   }, [setVolume, setVolumeSliderValue]);
 
   return (
-    <Group gap={5} align="center">
-      <ButtonGroup>
+    <div className="flex items-center gap-1">
+      <div className="inline-flex items-center">
         {isPlaying ? (
-          <ActionIcon variant="subtle" color="gray" onClick={handlePause}>
+          <IconButton variant="ghost" size="sm" aria-label="Pause" onClick={handlePause}>
             <IoPause size={16} />
-          </ActionIcon>
+          </IconButton>
         ) : (
-          <ActionIcon variant="subtle" color="gray" onClick={handlePlay}>
+          <IconButton variant="ghost" size="sm" aria-label="Play" onClick={handlePlay}>
             <IoPlay size={16} />
-          </ActionIcon>
+          </IconButton>
         )}
-      </ButtonGroup>
-      <ActionIcon variant="subtle" color="gray" onClick={handleVolumeOff}>
+      </div>
+      <IconButton variant="ghost" size="sm" aria-label="Mute volume" onClick={handleVolumeOff}>
         <IoVolumeLow size={16} />
-      </ActionIcon>
+      </IconButton>
       <div className={styles.volumeSlider}>
         <Slider
-          value={volumeSliderValue}
-          onChange={handleVolumeChange}
+          aria-label="Volume"
+          value={[volumeSliderValue]}
+          onValueChange={handleVolumeChange}
           min={0}
           max={1}
           step={0.01}
-          label={null}
         />
       </div>
-      <ActionIcon variant="subtle" color="gray" onClick={handleVolumeFull}>
+      <IconButton variant="ghost" size="sm" aria-label="Full volume" onClick={handleVolumeFull}>
         <IoVolumeHigh size={16} />
-      </ActionIcon>
-    </Group>
+      </IconButton>
+    </div>
   );
 }
 AudioPlayerControls.displayName = "AudioPlayerControls";
