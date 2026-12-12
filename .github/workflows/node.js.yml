@@ -24,8 +24,8 @@ jobs:
           cache: "yarn"
       - name: Enable Corepack
         run: |
-          command -v corepack >/dev/null || npm install -g corepack
-          corepack enable
+          command -v corepack >/dev/null || npm install -g --force corepack
+          corepack enable yarn
       - run: yarn install --immutable
       - run: yarn build
       - run: yarn lint

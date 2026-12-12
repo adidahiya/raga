@@ -26,13 +26,13 @@ aliases:
 
 commands:
   enable-corepack:
-    description: Install Corepack (removed from Node 25+ distributions) and enable it
+    description: Install Corepack (removed from Node 25+ distributions) and enable Yarn
     steps:
       - run:
           name: Enable Corepack
           command: |
-            command -v corepack >/dev/null || sudo npm install -g corepack
-            sudo corepack enable
+            command -v corepack >/dev/null || sudo npm install -g --force corepack
+            sudo corepack enable yarn
 
 jobs:
   checkout-code:
