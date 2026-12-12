@@ -6,7 +6,7 @@
 
 Requirements:
 
-- [Node.js](https://nodejs.org/en) v20.x (see version specified in `.nvmrc`)
+- [Node.js](https://nodejs.org/en) v26.x (see version specified in `.nvmrc`)
 - (To use audio file conversion APIs) `ffmpeg` must be installed and available on the system path.
   See installation docs for [macOS](https://github.com/fluent-ffmpeg/node-fluent-ffmpeg/wiki/Installing-ffmpeg-on-Mac-OS-X)
   and [Debian](https://github.com/fluent-ffmpeg/node-fluent-ffmpeg/wiki/Installing-ffmpeg-on-Debian).
