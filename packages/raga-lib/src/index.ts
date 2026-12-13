@@ -12,4 +12,9 @@ export {
   loadSwinsianLibrary,
   serializeLibraryPlist,
 } from "./convert-swinsian-to-itunes-xml-library/index.js";
+export {
+  buildMusicAppLibraryPlist,
+  serializeNativeLibraryToRekordboxXml,
+} from "./native-library/exportNativeLibraryToMusicAppPlist.js";
+export * from "./native-library/pathUtils.js";
 export * from "./utils/index.js";

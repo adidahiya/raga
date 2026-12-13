@@ -1,0 +1,494 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Major Version</key><integer>1</integer>
+	<key>Minor Version</key><integer>1</integer>
+	<key>Date</key><date>2026-12-12T12:00:00Z</date>
+	<key>Application Version</key><string>3.0</string>
+	<key>Features</key><integer>5</integer>
+	<key>Show Content Ratings</key><true/>
+	<key>Music Folder</key><string>file:///Volumes/DJ_SSD/Music/</string>
+	<key>Library Persistent ID</key><string>A1B2C3D4E5F60718</string>
+	<key>Tracks</key>
+	<dict>
+		<key>101</key>
+		<dict>
+			<key>Track ID</key><integer>101</integer>
+			<key>Persistent ID</key><string>11259375</string>
+			<key>Name</key><string>Café Midnight</string>
+			<key>Artist</key><string>DJ Étoile</string>
+			<key>Album</key><string>Nuit No. 1</string>
+			<key>Album Artist</key><string>Various Artists</string>
+			<key>Genre</key><string>Deep House, Minimal</string>
+			<key>Grouping</key><string>Warmup</string>
+			<key>Comments</key><string>Vinyl rip, crisp highs</string>
+			<key>Composer</key><string>Unlisted Swinsian Key</string>
+			<key>Year</key><integer>2023</integer>
+			<key>Track Number</key><integer>1</integer>
+			<key>BPM</key><integer>122</integer>
+			<key>Rating</key><integer>80</integer>
+			<key>Play Count</key><integer>14</integer>
+			<key>Total Time</key><integer>392000</integer>
+			<key>Bit Rate</key><integer>1411</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>69148800</integer>
+			<key>Volume Adjustment</key><integer>0</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-01-10T08:00:00Z</date>
+			<key>Date Modified</key><date>2025-01-12T09:30:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Bandcamp/Cafe%CC%81%20&amp;%20Club%20%231.aiff</string>
+		</dict>
+		<key>102</key>
+		<dict>
+			<key>Track ID</key><integer>102</integer>
+			<key>Persistent ID</key><string>3735928559</string>
+			<key>Name</key><string>Édit #2 (Dub)</string>
+			<key>Artist</key><string>Marek &amp; Co</string>
+			<key>Album</key><string>Warehouse Tools</string>
+			<key>Genre</key><string>Techno</string>
+			<key>Year</key><integer>2024</integer>
+			<key>Track Number</key><integer>2</integer>
+			<key>BPM</key><integer>132</integer>
+			<key>Rating</key><integer>100</integer>
+			<key>Play Count</key><integer>22</integer>
+			<key>Total Time</key><integer>410000</integer>
+			<key>Bit Rate</key><integer>320</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>16400000</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-02-01T10:00:00Z</date>
+			<key>Date Modified</key><date>2025-02-01T10:00:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Soulseek/E%CC%81dit%20%232%20&amp;%20Dub.mp3</string>
+		</dict>
+		<key>103</key>
+		<dict>
+			<key>Track ID</key><integer>103</integer>
+			<key>Persistent ID</key><string>9007199254740993</string>
+			<key>Name</key><string>Large Persistent ID Track</string>
+			<key>Artist</key><string>Precision Test</string>
+			<key>Album</key><string>64-Bit EP</string>
+			<key>Genre</key><string>Electro</string>
+			<key>BPM</key><integer>128</integer>
+			<key>Rating</key><integer>60</integer>
+			<key>Play Count</key><integer>3</integer>
+			<key>Total Time</key><integer>315000</integer>
+			<key>Bit Rate</key><integer>950</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>37406250</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-02-15T11:00:00Z</date>
+			<key>Date Modified</key><date>2025-02-15T11:00:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Bandcamp/Precision%2064bit.flac</string>
+		</dict>
+		<key>104</key>
+		<dict>
+			<key>Track ID</key><integer>104</integer>
+			<key>Persistent ID</key><string>2882400001</string>
+			<key>Name</key><string>Stray Unconverted WAV</string>
+			<key>Artist</key><string>Raw Breaks</string>
+			<key>Album</key><string>Studio Bounces</string>
+			<key>Genre</key><string>Breakbeat</string>
+			<key>BPM</key><integer>130</integer>
+			<key>Rating</key><integer>40</integer>
+			<key>Play Count</key><integer>1</integer>
+			<key>Total Time</key><integer>360000</integer>
+			<key>Bit Rate</key><integer>1411</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>63495000</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-03-01T12:00:00Z</date>
+			<key>Date Modified</key><date>2025-03-01T12:00:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Soulseek/Stray%20Bounce.wav</string>
+		</dict>
+		<key>105</key>
+		<dict>
+			<key>Track ID</key><integer>105</integer>
+			<key>Persistent ID</key><string>305419896</string>
+			<key>Name</key><string>Short AIF Extension</string>
+			<key>Artist</key><string>Analog Lab</string>
+			<key>Album</key><string>Tape Loops</string>
+			<key>Genre</key><string>House</string>
+			<key>BPM</key><integer>124</integer>
+			<key>Rating</key><integer>80</integer>
+			<key>Play Count</key><integer>7</integer>
+			<key>Total Time</key><integer>330000</integer>
+			<key>Bit Rate</key><integer>1411</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>58203750</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-03-05T13:00:00Z</date>
+			<key>Date Modified</key><date>2025-03-05T13:00:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Bandcamp/Tape%20Loop.aif</string>
+		</dict>
+		<key>106</key>
+		<dict>
+			<key>Track ID</key><integer>106</integer>
+			<key>Persistent ID</key><string>1000006</string>
+			<key>Name</key><string>Sunset Terrace</string>
+			<key>Artist</key><string>Solstice</string>
+			<key>Album</key><string>Balearic Vol 1</string>
+			<key>Genre</key><string>Disco, House</string>
+			<key>Year</key><integer>2022</integer>
+			<key>BPM</key><integer>118</integer>
+			<key>Rating</key><integer>80</integer>
+			<key>Play Count</key><integer>9</integer>
+			<key>Total Time</key><integer>345000</integer>
+			<key>Bit Rate</key><integer>320</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>13800000</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-03-10T14:00:00Z</date>
+			<key>Date Modified</key><date>2025-03-10T14:00:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Bandcamp/Sunset%20Terrace.mp3</string>
+		</dict>
+		<key>107</key>
+		<dict>
+			<key>Track ID</key><integer>107</integer>
+			<key>Persistent ID</key><string>1000007</string>
+			<key>Name</key><string>Acid Rain</string>
+			<key>Artist</key><string>TB Unit</string>
+			<key>Album</key><string>303 Sessions</string>
+			<key>Genre</key><string>Acid House</string>
+			<key>BPM</key><integer>129</integer>
+			<key>Rating</key><integer>100</integer>
+			<key>Play Count</key><integer>19</integer>
+			<key>Total Time</key><integer>402000</integer>
+			<key>Bit Rate</key><integer>1411</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>70902750</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-03-11T15:00:00Z</date>
+			<key>Date Modified</key><date>2025-03-11T15:00:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Bandcamp/Acid%20Rain.aiff</string>
+		</dict>
+		<key>108</key>
+		<dict>
+			<key>Track ID</key><integer>108</integer>
+			<key>Persistent ID</key><string>1000008</string>
+			<key>Name</key><string>Velvet Groove</string>
+			<key>Artist</key><string>Klara</string>
+			<key>Album</key><string>Afterhours</string>
+			<key>Genre</key><string>Deep House</string>
+			<key>BPM</key><integer>123</integer>
+			<key>Rating</key><integer>60</integer>
+			<key>Play Count</key><integer>4</integer>
+			<key>Total Time</key><integer>378000</integer>
+			<key>Bit Rate</key><integer>320</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>15120000</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-03-12T16:00:00Z</date>
+			<key>Date Modified</key><date>2025-03-12T16:00:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Soulseek/Velvet%20Groove.mp3</string>
+		</dict>
+		<key>109</key>
+		<dict>
+			<key>Track ID</key><integer>109</integer>
+			<key>Persistent ID</key><string>1000009</string>
+			<key>Name</key><string>Submerged</string>
+			<key>Artist</key><string>Depths</string>
+			<key>Album</key><string>Dub Techno Vol 2</string>
+			<key>Genre</key><string>Dub Techno</string>
+			<key>BPM</key><integer>120</integer>
+			<key>Rating</key><integer>80</integer>
+			<key>Play Count</key><integer>11</integer>
+			<key>Total Time</key><integer>465000</integer>
+			<key>Bit Rate</key><integer>980</integer>
+			<key>Sample Rate</key><integer>48000</integer>
+			<key>Size</key><integer>56962500</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-03-13T17:00:00Z</date>
+			<key>Date Modified</key><date>2025-03-13T17:00:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Bandcamp/Submerged.flac</string>
+		</dict>
+		<key>110</key>
+		<dict>
+			<key>Track ID</key><integer>110</integer>
+			<key>Persistent ID</key><string>1000010</string>
+			<key>Name</key><string>Neon Pulse</string>
+			<key>Artist</key><string>Synthwave Collective</string>
+			<key>Album</key><string>Night Drive</string>
+			<key>Genre</key><string>Italo Disco</string>
+			<key>BPM</key><integer>116</integer>
+			<key>Rating</key><integer>60</integer>
+			<key>Play Count</key><integer>2</integer>
+			<key>Total Time</key><integer>295000</integer>
+			<key>Bit Rate</key><integer>256</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>9440000</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-03-14T18:00:00Z</date>
+			<key>Date Modified</key><date>2025-03-14T18:00:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Bandcamp/Neon%20Pulse.mp3</string>
+		</dict>
+		<key>111</key>
+		<dict>
+			<key>Track ID</key><integer>111</integer>
+			<key>Persistent ID</key><string>1000011</string>
+			<key>Name</key><string>Concrete Echo</string>
+			<key>Artist</key><string>Bunker 9</string>
+			<key>Album</key><string>Industrial Cuts</string>
+			<key>Genre</key><string>Techno</string>
+			<key>BPM</key><integer>136</integer>
+			<key>Rating</key><integer>100</integer>
+			<key>Play Count</key><integer>25</integer>
+			<key>Total Time</key><integer>388000</integer>
+			<key>Bit Rate</key><integer>1411</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>68433500</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-03-15T19:00:00Z</date>
+			<key>Date Modified</key><date>2025-03-15T19:00:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Bandcamp/Concrete%20Echo.aiff</string>
+		</dict>
+		<key>112</key>
+		<dict>
+			<key>Track ID</key><integer>112</integer>
+			<key>Persistent ID</key><string>1000012</string>
+			<key>Name</key><string>Morning Dew</string>
+			<key>Artist</key><string>Aurelia</string>
+			<key>Album</key><string>Ambient Works</string>
+			<key>Genre</key><string>Ambient</string>
+			<key>BPM</key><integer>96</integer>
+			<key>Rating</key><integer>80</integer>
+			<key>Play Count</key><integer>6</integer>
+			<key>Total Time</key><integer>510000</integer>
+			<key>Bit Rate</key><integer>900</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>57375000</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-03-16T20:00:00Z</date>
+			<key>Date Modified</key><date>2025-03-16T20:00:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Bandcamp/Morning%20Dew.flac</string>
+		</dict>
+		<key>113</key>
+		<dict>
+			<key>Track ID</key><integer>113</integer>
+			<key>Persistent ID</key><string>1000013</string>
+			<key>Name</key><string>Basement Bassline</string>
+			<key>Artist</key><string>UKG Squad</string>
+			<key>Album</key><string>2-Step Classics</string>
+			<key>Genre</key><string>UK Garage</string>
+			<key>BPM</key><integer>131</integer>
+			<key>Rating</key><integer>80</integer>
+			<key>Play Count</key><integer>12</integer>
+			<key>Total Time</key><integer>318000</integer>
+			<key>Bit Rate</key><integer>320</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>12720000</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-03-17T21:00:00Z</date>
+			<key>Date Modified</key><date>2025-03-17T21:00:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Soulseek/Basement%20Bassline.mp3</string>
+		</dict>
+		<key>114</key>
+		<dict>
+			<key>Track ID</key><integer>114</integer>
+			<key>Persistent ID</key><string>1000014</string>
+			<key>Name</key><string>Solar Flare</string>
+			<key>Artist</key><string>Orbit</string>
+			<key>Album</key><string>Cosmic</string>
+			<key>Genre</key><string>Trance, Progressive</string>
+			<key>BPM</key><integer>134</integer>
+			<key>Rating</key><integer>60</integer>
+			<key>Play Count</key><integer>5</integer>
+			<key>Total Time</key><integer>440000</integer>
+			<key>Bit Rate</key><integer>1411</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>77605000</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-03-18T22:00:00Z</date>
+			<key>Date Modified</key><date>2025-03-18T22:00:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Bandcamp/Solar%20Flare.aiff</string>
+		</dict>
+		<key>115</key>
+		<dict>
+			<key>Track ID</key><integer>115</integer>
+			<key>Persistent ID</key><string>1000015</string>
+			<key>Name</key><string>Second WAV Alert</string>
+			<key>Artist</key><string>Promo Pool</string>
+			<key>Album</key><string>White Labels</string>
+			<key>Genre</key><string>House</string>
+			<key>BPM</key><integer>126</integer>
+			<key>Rating</key><integer>20</integer>
+			<key>Play Count</key><integer>0</integer>
+			<key>Total Time</key><integer>350000</integer>
+			<key>Bit Rate</key><integer>1411</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>61731250</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-03-19T23:00:00Z</date>
+			<key>Date Modified</key><date>2025-03-19T23:00:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Soulseek/White%20Label%2001.wav</string>
+		</dict>
+		<key>116</key>
+		<dict>
+			<key>Track ID</key><integer>116</integer>
+			<key>Persistent ID</key><string>1000016</string>
+			<key>Name</key><string>Rhythm Section</string>
+			<key>Artist</key><string>Percussionist</string>
+			<key>Album</key><string>Tribal Cuts</string>
+			<key>Genre</key><string>Afro House</string>
+			<key>BPM</key><integer>121</integer>
+			<key>Rating</key><integer>80</integer>
+			<key>Play Count</key><integer>8</integer>
+			<key>Total Time</key><integer>395000</integer>
+			<key>Bit Rate</key><integer>320</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>15800000</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-03-20T08:00:00Z</date>
+			<key>Date Modified</key><date>2025-03-20T08:00:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Bandcamp/Rhythm%20Section.mp3</string>
+		</dict>
+		<key>117</key>
+		<dict>
+			<key>Track ID</key><integer>117</integer>
+			<key>Persistent ID</key><string>1000017</string>
+			<key>Name</key><string>Glass Skyline</string>
+			<key>Artist</key><string>Metropolis</string>
+			<key>Album</key><string>City Lights</string>
+			<key>Genre</key><string>Minimal</string>
+			<key>BPM</key><integer>127</integer>
+			<key>Rating</key><integer>60</integer>
+			<key>Play Count</key><integer>3</integer>
+			<key>Total Time</key><integer>412000</integer>
+			<key>Bit Rate</key><integer>1411</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>72666500</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-03-21T09:00:00Z</date>
+			<key>Date Modified</key><date>2025-03-21T09:00:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Bandcamp/Glass%20Skyline.aiff</string>
+		</dict>
+		<key>118</key>
+		<dict>
+			<key>Track ID</key><integer>118</integer>
+			<key>Persistent ID</key><string>1000018</string>
+			<key>Name</key><string>Local SSD Track</string>
+			<key>Artist</key><string>Internal Test</string>
+			<key>Album</key><string>MacBook Local</string>
+			<key>Genre</key><string>Breaks</string>
+			<key>BPM</key><integer>125</integer>
+			<key>Rating</key><integer>40</integer>
+			<key>Play Count</key><integer>1</integer>
+			<key>Total Time</key><integer>280000</integer>
+			<key>Bit Rate</key><integer>320</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>11200000</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-03-22T10:00:00Z</date>
+			<key>Date Modified</key><date>2025-03-22T10:00:00Z</date>
+			<key>Location</key><string>file:///Users/adi/Music/Local%20Track.mp3</string>
+		</dict>
+		<key>119</key>
+		<dict>
+			<key>Track ID</key><integer>119</integer>
+			<key>Persistent ID</key><string>1000019</string>
+			<key>Name</key><string>Closing Chords</string>
+			<key>Artist</key><string>Dawn Patrol</string>
+			<key>Album</key><string>5AM</string>
+			<key>Genre</key><string>Deep House</string>
+			<key>BPM</key><integer>119</integer>
+			<key>Rating</key><integer>100</integer>
+			<key>Play Count</key><integer>17</integer>
+			<key>Total Time</key><integer>425000</integer>
+			<key>Bit Rate</key><integer>1411</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>74959375</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-03-23T11:00:00Z</date>
+			<key>Date Modified</key><date>2025-03-23T11:00:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Bandcamp/Closing%20Chords.aiff</string>
+		</dict>
+		<key>120</key>
+		<dict>
+			<key>Track ID</key><integer>120</integer>
+			<key>Persistent ID</key><string>1000020</string>
+			<key>Name</key><string>Unassigned Gem</string>
+			<key>Artist</key><string>Solo Release</string>
+			<key>Album</key><string>Singles 2025</string>
+			<key>Genre</key><string>House</string>
+			<key>BPM</key><integer>124</integer>
+			<key>Rating</key><integer>0</integer>
+			<key>Play Count</key><integer>0</integer>
+			<key>Total Time</key><integer>305000</integer>
+			<key>Bit Rate</key><integer>320</integer>
+			<key>Sample Rate</key><integer>44100</integer>
+			<key>Size</key><integer>12200000</integer>
+			<key>Track Type</key><string>File</string>
+			<key>Date Added</key><date>2025-03-24T12:00:00Z</date>
+			<key>Date Modified</key><date>2025-03-24T12:00:00Z</date>
+			<key>Location</key><string>file:///Volumes/DJ_SSD/Bandcamp/Unassigned%20Gem.mp3</string>
+		</dict>
+	</dict>
+	<key>Playlists</key>
+	<array>
+		<dict>
+			<key>Master</key><true/>
+			<key>Name</key><string>Music</string>
+			<key>Playlist ID</key><string>1</string>
+			<key>Playlist Persistent ID</key><string>MASTER0000000001</string>
+			<key>Visible</key><false/>
+			<key>All Items</key><true/>
+			<key>Playlist Items</key>
+			<array>
+				<dict><key>Track ID</key><integer>101</integer></dict>
+				<dict><key>Track ID</key><integer>102</integer></dict>
+			</array>
+		</dict>
+		<dict>
+			<key>Name</key><string>Club Sets</string>
+			<key>Folder</key><true/>
+			<key>Playlist ID</key><string>10</string>
+			<key>Playlist Persistent ID</key><string>FOLDER-CLUB-0001</string>
+			<key>All Items</key><true/>
+			<key>Playlist Items</key>
+			<array/>
+		</dict>
+		<dict>
+			<key>Name</key><string>Peak Hour</string>
+			<key>Folder</key><true/>
+			<key>Parent Persistent ID</key><string>FOLDER-CLUB-0001</string>
+			<key>Playlist ID</key><string>11</string>
+			<key>Playlist Persistent ID</key><string>FOLDER-PEAK-0002</string>
+			<key>All Items</key><true/>
+			<key>Playlist Items</key>
+			<array/>
+		</dict>
+		<dict>
+			<key>Name</key><string>Warehouse 128+</string>
+			<key>Description</key><string>Peak energy cuts</string>
+			<key>Parent Persistent ID</key><string>FOLDER-PEAK-0002</string>
+			<key>Playlist ID</key><string>12</string>
+			<key>Playlist Persistent ID</key><string>PLAYLIST-WAREHOUSE-0003</string>
+			<key>All Items</key><true/>
+			<key>Playlist Items</key>
+			<array>
+				<dict><key>Track ID</key><integer>102</integer></dict>
+				<dict><key>Track ID</key><integer>103</integer></dict>
+				<dict><key>Track ID</key><integer>102</integer></dict>
+				<dict><key>Track ID</key><integer>107</integer></dict>
+				<dict><key>Track ID</key><integer>111</integer></dict>
+				<dict><key>Track ID</key><integer>9999</integer></dict>
+			</array>
+		</dict>
+		<dict>
+			<key>Name</key><string>Warmup &amp; Deep</string>
+			<key>Parent Persistent ID</key><string>FOLDER-CLUB-0001</string>
+			<key>Playlist ID</key><string>13</string>
+			<key>Playlist Persistent ID</key><string>PLAYLIST-WARMUP-0004</string>
+			<key>All Items</key><true/>
+			<key>Playlist Items</key>
+			<array>
+				<dict><key>Track ID</key><integer>101</integer></dict>
+				<dict><key>Track ID</key><integer>105</integer></dict>
+				<dict><key>Track ID</key><integer>106</integer></dict>
+				<dict><key>Track ID</key><integer>108</integer></dict>
+				<dict><key>Track ID</key><integer>119</integer></dict>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>
