@@ -20,6 +20,11 @@ import {
   createAudioPlayerSlice,
 } from "./slices/audioPlayerSlice";
 import {
+  createDiscogsGenreSlice,
+  type DiscogsGenreActions,
+  type DiscogsGenreState,
+} from "./slices/discogsGenreSlice";
+import {
   createExporterSlice,
   type ExporterActions,
   type ExporterState,
@@ -48,6 +53,7 @@ export type AppState = AudioFilesServerState &
   LibraryState &
   AudioAnalyzerState &
   AudioPlayerState &
+  DiscogsGenreState &
   SidebarState &
   TrackTableState &
   UserSettingsState &
@@ -58,6 +64,7 @@ export type AppActions = AudioFilesServerActions &
   LibraryActions &
   AudioAnalyzerActions &
   AudioPlayerActions &
+  DiscogsGenreActions &
   SidebarActions &
   TrackTableActions &
   UserSettingsActions &
@@ -75,6 +82,7 @@ export const useAppStore = create<AppStore>()(
       ...createLibrarySlice(...args),
       ...createAudioAnalyzerSlice(...args),
       ...createAudioPlayerSlice(...args),
+      ...createDiscogsGenreSlice(...args),
       ...createSidebarSlice(...args),
       ...createTrackTableSlice(...args),
       ...createUserSettingsSlice(...args),

@@ -56,6 +56,7 @@ export interface AudioFilesServerStartOptions {
 export type SupportedTagName = "BPM" | "Rating" | "Title" | "Artist" | "Album" | "Genre";
 
 export interface WriteAudioFileTagOptions {
+  requestId: string;
   fileLocation: string;
   tagName: SupportedTagName;
   userEmail: string | undefined;

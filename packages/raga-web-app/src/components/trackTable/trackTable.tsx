@@ -482,6 +482,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
 
   const audioFilesServerStatus = appStore.use.audioFilesServerStatus();
   const enqueueTracksForAnalysis = appStore.use.enqueueTracksForAnalysis();
+  const enqueueTracksForGenreFetch = appStore.use.enqueueTracksForGenreFetch();
   const handleAnalyzeSelected = useCallback(() => {
     if (audioFilesServerStatus !== "started" || selectedTrackIds.length === 0) {
       return;
@@ -489,12 +490,20 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
     enqueueTracksForAnalysis(selectedTrackIds);
   }, [audioFilesServerStatus, enqueueTracksForAnalysis, selectedTrackIds]);
 
+  const handleFetchGenresSelected = useCallback(() => {
+    if (audioFilesServerStatus !== "started" || selectedTrackIds.length === 0) {
+      return;
+    }
+    enqueueTracksForGenreFetch(selectedTrackIds);
+  }, [audioFilesServerStatus, enqueueTracksForGenreFetch, selectedTrackIds]);
+
   useTrackTableHotkeys({
     containerElement,
     sortedTrackIds,
     selectedTrackIds,
     onSelectAll: selectAll,
     onAnalyzeSelected: handleAnalyzeSelected,
+    onFetchGenresSelected: handleFetchGenresSelected,
   });
   const { handleContextMenu, isContextMenuOpen, contextMenuElement } = useTrackTableContextMenu({
     containerElement,
@@ -504,7 +513,11 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
   // Column definitions
   const columns = useColumns(numTracksInPlaylist);
 
-  const hasNoDiscogsGenres = appStore.use.getLibraryTrackHasNoDiscogsGenres();
+  const trackIdsWithoutDiscogsGenres = appStore.use.libraryTrackIdsWithoutDiscogsGenres();
+  const trackIdsWithoutDiscogsGenresSet = useMemo(
+    () => new Set(trackIdsWithoutDiscogsGenres),
+    [trackIdsWithoutDiscogsGenres],
+  );
 
   // Get cell content
   const getCellContent = useCallback(
@@ -551,15 +564,15 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
           };
         case 4: {
           // Genre
-          // TODO: Add back Discogs genre fetching button for tracks with no genre
-          // Previously had a FetchDiscogsGenreButton component that appeared when genre was empty
-          const hasNoGenres = hasNoDiscogsGenres(track["Track ID"]);
+          const genre = track.Genre?.trim();
+          const hasNoGenres = trackIdsWithoutDiscogsGenresSet.has(track["Track ID"]);
+          const displayGenre = genre && genre.length > 0 ? genre : hasNoGenres ? "--" : "";
           return {
             kind: GridCellKind.Text,
-            data: track.Genre ?? (hasNoGenres ? "--" : "Fetch"),
-            displayData: track.Genre ?? (hasNoGenres ? "--" : "Fetch"),
+            data: displayGenre,
+            displayData: displayGenre,
             allowOverlay: true,
-            readonly: hasNoGenres,
+            readonly: hasNoGenres && !genre,
           };
         }
         case 5: {
@@ -622,7 +635,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
           };
       }
     },
-    [sortedTrackDefs, hasNoDiscogsGenres],
+    [sortedTrackDefs, trackIdsWithoutDiscogsGenresSet],
   );
 
   // Provide React component editors for custom cells
@@ -764,6 +777,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
         selectedTrackIds={selectedTrackIds}
         onClearSelection={clearSelection}
         onAnalyzeSelected={handleAnalyzeSelected}
+        onFetchGenresSelected={handleFetchGenresSelected}
       />
       {contextMenuElement}
     </div>

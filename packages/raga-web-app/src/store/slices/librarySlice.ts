@@ -68,6 +68,7 @@ export interface LibraryActions {
   clearPendingScrollToSelectedTrack: () => void;
   setTrackRating: (trackId: number, rating: number) => Operation<void>;
   setLibraryTrackHasNoDiscogsGenre: (trackId: number) => void;
+  clearLibraryTrackHasNoDiscogsGenre: (trackId: number) => void;
 }
 
 export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActions> = (
@@ -112,7 +113,8 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
     set({ selectedPlaylistId });
   },
   setLibraryPlist: (libraryPlist) => {
-    set({ library: libraryPlist });
+    get().cancelGenreFetchQueue();
+    set({ library: libraryPlist, libraryTrackIdsWithoutDiscogsGenres: [] });
   },
   setLibraryInputFilepath: (newInputFilepath) => {
     set((state) => {
@@ -196,13 +198,24 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
   },
   setLibraryTrackHasNoDiscogsGenre: (trackId: number) => {
     set((state) => {
-      state.libraryTrackIdsWithoutDiscogsGenres.push(trackId);
+      if (!state.libraryTrackIdsWithoutDiscogsGenres.includes(trackId)) {
+        state.libraryTrackIdsWithoutDiscogsGenres.push(trackId);
+      }
+    });
+  },
+  clearLibraryTrackHasNoDiscogsGenre: (trackId: number) => {
+    set((state) => {
+      const idx = state.libraryTrackIdsWithoutDiscogsGenres.indexOf(trackId);
+      if (idx !== -1) {
+        state.libraryTrackIdsWithoutDiscogsGenres.splice(idx, 1);
+      }
     });
   },
 
   // complex actions
   loadSwinsianLibrary: function* (options: LoadSwinsianLibraryOptions): Operation<void> {
-    set({ libraryLoadingState: "loading" });
+    get().cancelGenreFetchQueue();
+    set({ libraryLoadingState: "loading", libraryTrackIdsWithoutDiscogsGenres: [] });
 
     try {
       let data: LoadedSwinsianLibraryEventPayload;
@@ -339,8 +352,10 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
 
   unloadSwinsianLibrary: () => {
     get().cancelAnalysisQueue();
+    get().cancelGenreFetchQueue();
     set({
       library: undefined,
+      libraryTrackIdsWithoutDiscogsGenres: [],
       libraryInputFilepath: undefined,
       libraryOutputFilepath: undefined,
       libraryPlaylists: undefined,

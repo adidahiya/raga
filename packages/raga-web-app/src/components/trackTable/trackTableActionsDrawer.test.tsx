@@ -33,6 +33,7 @@ const mockStorage = vi.hoisted(() => {
 
 import { appStore } from "../../store/appStore";
 import { createEmptyAnalysisQueue } from "../../store/slices/audioAnalyzerSlice";
+import { createEmptyGenreFetchQueue } from "../../store/slices/discogsGenreSlice";
 import { TrackTableActionsDrawer } from "./trackTableActionsDrawer";
 
 function makeTrack(id: number, artist: string, name: string): SwinsianTrackDefinition {
@@ -74,11 +75,13 @@ function makeLibrary(tracks: SwinsianTrackDefinition[]): SwinsianLibraryPlist {
 
 describe("TrackTableActionsDrawer", () => {
   const originalCancel = appStore.getState().cancelAnalysisQueue;
+  const originalCancelGenreFetch = appStore.getState().cancelGenreFetchQueue;
   let container: HTMLDivElement;
   let root: Root;
 
   beforeEach(() => {
     mockStorage.clear();
+    Object.defineProperty(window, "api", { value: { platform: "darwin" }, configurable: true });
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -93,6 +96,7 @@ describe("TrackTableActionsDrawer", () => {
       audioFilesServerStatus: "started",
       analyzerStatus: "ready",
       analysisQueue: createEmptyAnalysisQueue(),
+      genreFetchQueue: createEmptyGenreFetchQueue(),
     });
   });
 
@@ -106,11 +110,13 @@ describe("TrackTableActionsDrawer", () => {
       audioFilesServerStatus: "stopped",
       analyzerStatus: "ready",
       analysisQueue: createEmptyAnalysisQueue(),
+      genreFetchQueue: createEmptyGenreFetchQueue(),
       cancelAnalysisQueue: originalCancel,
+      cancelGenreFetchQueue: originalCancelGenreFetch,
     });
   });
 
-  it("stays hidden when no tracks are selected and the analysis queue is idle", () => {
+  it("stays hidden when no tracks are selected and both queues are idle", () => {
     act(() => {
       root.render(
         <TooltipProvider>
@@ -118,6 +124,7 @@ describe("TrackTableActionsDrawer", () => {
             selectedTrackIds={[]}
             onClearSelection={vi.fn()}
             onAnalyzeSelected={vi.fn()}
+            onFetchGenresSelected={vi.fn()}
           />
         </TooltipProvider>,
       );
@@ -126,9 +133,10 @@ describe("TrackTableActionsDrawer", () => {
     expect(container.querySelector('[role="region"][aria-label="Track actions"]')).toBeNull();
   });
 
-  it("shows selection count, clear selection button, and Analyze button when tracks are selected", () => {
+  it("shows selection count, clear selection button, Analyze button, and Fetch genres button when tracks are selected", () => {
     const onClearSelection = vi.fn();
     const onAnalyzeSelected = vi.fn();
+    const onFetchGenresSelected = vi.fn();
 
     act(() => {
       root.render(
@@ -137,6 +145,7 @@ describe("TrackTableActionsDrawer", () => {
             selectedTrackIds={[1, 2, 3]}
             onClearSelection={onClearSelection}
             onAnalyzeSelected={onAnalyzeSelected}
+            onFetchGenresSelected={onFetchGenresSelected}
           />
         </TooltipProvider>,
       );
@@ -147,6 +156,8 @@ describe("TrackTableActionsDrawer", () => {
     expect(region?.textContent).toContain("3 tracks selected");
     expect(region?.textContent).toContain("Analyze");
     expect(region?.textContent).toContain("⇧A");
+    expect(region?.textContent).toContain("Fetch genres");
+    expect(region?.textContent).toContain("⇧G");
 
     const clearBtn = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Clear selection"]',
@@ -164,9 +175,18 @@ describe("TrackTableActionsDrawer", () => {
       analyzeBtn.click();
     });
     expect(onAnalyzeSelected).toHaveBeenCalledTimes(1);
+
+    const fetchGenresBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent.includes("Fetch genres"),
+    )!;
+    expect(fetchGenresBtn.disabled).toBe(false);
+    act(() => {
+      fetchGenresBtn.click();
+    });
+    expect(onFetchGenresSelected).toHaveBeenCalledTimes(1);
   });
 
-  it("disables Analyze button when audio files server is not started", () => {
+  it("disables Analyze and Fetch genres buttons when audio files server is not started", () => {
     appStore.setState({ audioFilesServerStatus: "stopped" });
 
     act(() => {
@@ -176,6 +196,7 @@ describe("TrackTableActionsDrawer", () => {
             selectedTrackIds={[1]}
             onClearSelection={vi.fn()}
             onAnalyzeSelected={vi.fn()}
+            onFetchGenresSelected={vi.fn()}
           />
         </TooltipProvider>,
       );
@@ -185,7 +206,11 @@ describe("TrackTableActionsDrawer", () => {
     const analyzeBtn = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent.includes("Analyze"),
     )!;
+    const fetchGenresBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent.includes("Fetch genres"),
+    )!;
     expect(analyzeBtn.disabled).toBe(true);
+    expect(fetchGenresBtn.disabled).toBe(true);
   });
 
   it("remains visible with live progress, current track info, failed count, and Cancel button while queue runs", () => {
@@ -210,6 +235,7 @@ describe("TrackTableActionsDrawer", () => {
             selectedTrackIds={[]}
             onClearSelection={vi.fn()}
             onAnalyzeSelected={vi.fn()}
+            onFetchGenresSelected={vi.fn()}
           />
         </TooltipProvider>,
       );
@@ -235,6 +261,61 @@ describe("TrackTableActionsDrawer", () => {
     expect(cancelSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("shows live genre fetch queue progress, rate-limited badge, not found/failed counts, and Cancel button", () => {
+    const cancelGenreSpy = vi.fn();
+    appStore.setState({
+      cancelGenreFetchQueue: cancelGenreSpy,
+      genreFetchQueue: {
+        pendingTrackIds: [3],
+        currentTrackId: 2,
+        completedCount: 1,
+        notFoundCount: 1,
+        failedCount: 1,
+        totalCount: 6,
+        isRateLimited: true,
+      },
+    });
+
+    act(() => {
+      root.render(
+        <TooltipProvider>
+          <TrackTableActionsDrawer
+            selectedTrackIds={[2, 3]}
+            onClearSelection={vi.fn()}
+            onAnalyzeSelected={vi.fn()}
+            onFetchGenresSelected={vi.fn()}
+          />
+        </TooltipProvider>,
+      );
+    });
+
+    const region = container.querySelector('[role="region"][aria-label="Track actions"]');
+    expect(region).not.toBeNull();
+    expect(region?.textContent).toContain("Fetching genres 4 of 6 tracks");
+    expect(region?.textContent).toContain("3/6");
+    expect(region?.textContent).toContain("Rate limited");
+    expect(region?.textContent).toContain("1 not found");
+    expect(region?.textContent).toContain("1 failed");
+    expect(region?.textContent).toContain("Boards of Canada \u2013 Roygbiv");
+
+    const progress = container.querySelector('[aria-label="Genre fetch progress"]');
+    expect(progress).not.toBeNull();
+    expect(progress?.getAttribute("aria-valuenow")).toBe("50");
+
+    const fetchGenresBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent.includes("Fetch genres"),
+    )!;
+    expect(fetchGenresBtn.disabled).toBe(true);
+
+    const cancelBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Cancel genre fetch queue"]',
+    )!;
+    act(() => {
+      cancelBtn.click();
+    });
+    expect(cancelGenreSpy).toHaveBeenCalledTimes(1);
+  });
+
   it("shows Add N to queue when additional unqueued tracks are selected during active analysis", () => {
     appStore.setState({
       analyzerStatus: "busy",
@@ -255,6 +336,7 @@ describe("TrackTableActionsDrawer", () => {
             selectedTrackIds={[1, 3]}
             onClearSelection={vi.fn()}
             onAnalyzeSelected={vi.fn()}
+            onFetchGenresSelected={vi.fn()}
           />
         </TooltipProvider>,
       );
@@ -270,6 +352,7 @@ describe("TrackTableActionsDrawer", () => {
             selectedTrackIds={[1, 2]}
             onClearSelection={vi.fn()}
             onAnalyzeSelected={vi.fn()}
+            onFetchGenresSelected={vi.fn()}
           />
         </TooltipProvider>,
       );

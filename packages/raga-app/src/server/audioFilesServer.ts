@@ -19,6 +19,9 @@ import { ServerErrors } from "../common/errorMessages";
 import ffmpeg from "./common/ffmpeg";
 import { log } from "./common/serverLogger";
 import { getConvertToMP3RequestHandler } from "./handlers/convertToMP3Handler";
+import { getDiscogsGenresRequestHandler } from "./handlers/discogsGenresHandler";
+
+const DISCOGS_USER_AGENT = "Raga/0.5.1 +https://github.com/adidahiya/raga";
 
 let audioFilesServer: AudioFilesServer | undefined;
 
@@ -74,7 +77,7 @@ function* createAudioFileConverterAndInitServer(
   const converter = new AudioFileConverter({ ffmpeg });
   const discogs =
     process.env.DISCOGS_CONSUMER_KEY && process.env.DISCOGS_CONSUMER_SECRET
-      ? new Discogs({
+      ? new Discogs(DISCOGS_USER_AGENT, {
           consumerKey: process.env.DISCOGS_CONSUMER_KEY,
           consumerSecret: process.env.DISCOGS_CONSUMER_SECRET,
         })
@@ -142,51 +145,12 @@ function initServerApp(
     res.status(200).json(allConvertedMP3s);
   }
 
-  function handleGetGenreTags(req: Request, res: Response) {
-    let { artist, track } = req.query;
-
-    if (!artist || !track) {
-      res.status(400).json({ error: "Artist and track are required" });
-      return;
-    }
-
-    if (!discogs) {
-      res.status(500).json({ error: "Discogs client not initialized" });
-      return;
-    }
-
-    if (Array.isArray(artist)) {
-      log.warn(`Received artist array: [${artist.join(", ")}], picking the first one`);
-      artist = artist[0];
-    }
-
-    if (Array.isArray(track)) {
-      log.warn(`Received track array: [${track.join(", ")}], picking the first one`);
-      track = track[0];
-    }
-
-    discogs
-      .database()
-      .search({ artist, track, type: "release" })
-      .then((results) => {
-        if (results.results.length > 0) {
-          const genres = results.results[0].genre;
-          res.json({ genres });
-        } else {
-          res.status(404).json({ error: "No results found" });
-        }
-      })
-      .catch((err: unknown) => {
-        res.status(500).json({ error: (err as Error).message });
-      });
-  }
-
   return app
     .get(ServerRoutes.GET_PING, handlePingRequest)
     .get(`${ServerRoutes.GET_CONVERTED_MP3}/:filepath`, handleGetConvertedMP3FileRequest)
     .get(ServerRoutes.GET_ALL_CONVERTED_MP3S, handleGetAllConvertedMP3s)
     .post(ServerRoutes.POST_CONVERT_TO_MP3, getConvertToMP3RequestHandler(converter))
-    .get(ServerRoutes.GET_DISCOGS_GENRES, handleGetGenreTags)
+    .get(ServerRoutes.GET_DISCOGS_GENRES, getDiscogsGenresRequestHandler(discogs))
     .use(staticServerMiddleware);
 }
 

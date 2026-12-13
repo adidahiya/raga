@@ -60,6 +60,9 @@ export default function GlobalHotkeysDialog() {
             <ShortcutKeys keys={["Shift", "A"]} />
             <span>Analyze selected tracks</span>
 
+            <ShortcutKeys keys={["Shift", "G"]} />
+            <span>Fetch genres for selected tracks</span>
+
             <ShortcutKeys keys={["Space"]} />
             <span>Play/pause</span>
 

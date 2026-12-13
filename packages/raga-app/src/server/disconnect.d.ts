@@ -1,18 +1,24 @@
 declare module "disconnect" {
-  export class Client {
-    database(): Database;
-    constructor(options: { consumerKey: string; consumerSecret: string });
+  export interface DiscogsClientOptions {
+    consumerKey: string;
+    consumerSecret: string;
   }
 
-  interface Database {
+  export class Client {
+    database(): Database;
+    constructor(options: DiscogsClientOptions);
+    constructor(userAgent: string, options: DiscogsClientOptions);
+  }
+
+  export interface Database {
     search(options: { artist: string; track: string; type: "release" }): Promise<SearchResults>;
   }
 
-  interface SearchResults {
+  export interface SearchResults {
     results: SearchResult[];
   }
 
-  interface SearchResult {
-    genre: string[];
+  export interface SearchResult {
+    genre?: string[];
   }
 }

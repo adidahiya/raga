@@ -48,17 +48,26 @@ const contextBridgeApi: ContextBridgeApi = {
   },
 
   waitForResponse:
-    <T extends object>(channel: ServerEventChannel, timeoutMs = 0) =>
+    <T extends object>(channel: ServerEventChannel, timeoutMs = 0, requestId?: string) =>
     () => {
       log.debug(`waiting for '${channel}' event with timeout ${timeoutMs.toString()}ms`);
       return new Promise<T | undefined>((resolve, reject) => {
         const timeout = setTimeout(() => {
+          contextBridgeApi.removeHandler(channel, handleResponse);
           reject(new Error(`timed out waiting for ${channel} response`));
         }, timeoutMs);
-        contextBridgeApi.handleOnce<T>(channel, (_event, data) => {
+        const handleResponse = (_event: IpcRendererEvent, data?: T) => {
+          if (
+            requestId !== undefined &&
+            (data === undefined || !("requestId" in data) || data.requestId !== requestId)
+          ) {
+            return;
+          }
           clearTimeout(timeout);
+          contextBridgeApi.removeHandler(channel, handleResponse);
           resolve(data);
-        });
+        };
+        contextBridgeApi.handle<T>(channel, handleResponse);
       });
     },
 

@@ -6,6 +6,7 @@ import {
   ServerEventChannel,
   type SupportedTagName,
   type TrackDefinition,
+  type WriteAudioFileTagCompleteEventPayload,
   type WriteAudioFileTagOptions,
 } from "@adahiya/raga-types";
 import { call, type Operation, run } from "effection";
@@ -209,21 +210,35 @@ export const createAudioFilesServerSlice: AppStoreSliceCreator<
     writeAudioFileTag: function* (trackDef, tagName, newValue): Operation<void> {
       const { userEmail } = get();
       const trackID = trackDef["Track ID"];
-
-      window.api.send(ClientEventChannel.WRITE_AUDIO_FILE_TAG, {
+      const library = get().library;
+      const requestId = crypto.randomUUID();
+      const options = {
+        requestId,
         fileLocation: trackDef.Location,
         tagName,
         userEmail,
         value: newValue,
-      } satisfies WriteAudioFileTagOptions);
+      } satisfies WriteAudioFileTagOptions;
 
       try {
-        yield* call(
-          window.api.waitForResponse(
+        const response = yield* call(() => {
+          const pendingResponse = window.api.waitForResponse<WriteAudioFileTagCompleteEventPayload>(
             ServerEventChannel.WRITE_AUDIO_FILE_TAG_COMPLETE,
             WRITE_AUDIO_FILE_TAG_TIMEOUT,
-          ),
-        );
+            requestId,
+          )();
+          window.api.send(ClientEventChannel.WRITE_AUDIO_FILE_TAG, options);
+          return pendingResponse;
+        });
+        if (response.error !== undefined) {
+          throw new Error(response.error.message ?? "Failed to write audio file tag");
+        }
+        if (get().library !== library) {
+          const currentTrack = get().getTrackDef(trackID);
+          if (currentTrack?.Location !== trackDef.Location) {
+            return;
+          }
+        }
 
         log.info(`[client] completed updating '${tagName}' tag for track ${trackID.toString()}`);
 
@@ -246,6 +261,12 @@ export const createAudioFilesServerSlice: AppStoreSliceCreator<
               break;
             case "Genre":
               state.library!.Tracks[trackID].Genre = newValue as string | undefined;
+              if (typeof newValue === "string" && newValue.trim().length > 0) {
+                const idx = state.libraryTrackIdsWithoutDiscogsGenres.indexOf(trackID);
+                if (idx !== -1) {
+                  state.libraryTrackIdsWithoutDiscogsGenres.splice(idx, 1);
+                }
+              }
               break;
             default:
               return;
@@ -266,8 +287,14 @@ export const createAudioFilesServerSlice: AppStoreSliceCreator<
       }
 
       log.debug(`[client] getting Discogs genres for ${trackDef.Artist} - ${trackDef.Name}`);
-      const genres = yield* getDiscogsGenreTagsRequest(serverBaseURL, trackDef);
-      return genres;
+      const result = yield* getDiscogsGenreTagsRequest(serverBaseURL, trackDef);
+      if (result.status === "found") {
+        return result.genres;
+      }
+      if (result.status === "not_found") {
+        return [];
+      }
+      return undefined;
     },
   };
 };

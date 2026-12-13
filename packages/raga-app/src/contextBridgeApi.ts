@@ -46,6 +46,7 @@ export interface ContextBridgeApi {
   waitForResponse: <T extends object = object>(
     channel: ServerEventChannel,
     timeoutMs?: number,
+    requestId?: string,
   ) => () => Promise<T | undefined>;
 
   /** Get the full path for a File object */

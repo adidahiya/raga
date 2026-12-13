@@ -14,6 +14,7 @@ export interface WebContextBridgeApi {
   waitForResponse: <T = unknown>(
     channel: ServerEventChannel,
     timeoutMs?: number,
+    requestId?: string,
   ) => () => Promise<T>;
 
   // File operations

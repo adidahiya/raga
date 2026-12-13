@@ -15,6 +15,7 @@ import {
   type MusicAppLibraryPlist,
   ServerEventChannel,
   type SwinsianLibraryPlist,
+  type WriteAudioFileTagCompleteEventPayload,
   type WriteAudioFileTagOptions,
   type WriteModifiedLibraryOptions,
 } from "@adahiya/raga-types";
@@ -86,12 +87,18 @@ function handleLoadSwinsianLibrary({ filepath, reloadFromDisk }: LoadSwinsianLib
 }
 
 function handleWriteAudioFileTag(options: WriteAudioFileTagOptions) {
-  writeAudioFileTag(options);
-  log.debug(
-    `Wrote ${options.tagName}: ${options.value?.toString() ?? "undefined"} tag to ${options.fileLocation}`,
-  );
+  const data: WriteAudioFileTagCompleteEventPayload = { requestId: options.requestId };
+  try {
+    writeAudioFileTag(options);
+    log.debug(
+      `Wrote ${options.tagName}: ${options.value?.toString() ?? "undefined"} tag to ${options.fileLocation}`,
+    );
+  } catch (err) {
+    data.error = serializeError(err instanceof Error ? err : new Error(String(err)));
+  }
   process.parentPort.postMessage({
     channel: ServerEventChannel.WRITE_AUDIO_FILE_TAG_COMPLETE,
+    data,
   });
 }
 
