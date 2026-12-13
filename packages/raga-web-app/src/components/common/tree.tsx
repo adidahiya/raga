@@ -262,7 +262,7 @@ function ControlledTree<T extends object>({
             />
           )}
 
-          {hasChildren && (
+          {hasChildren ? (
             <IconButton
               variant="ghost"
               size="sm"
@@ -276,6 +276,8 @@ function ControlledTree<T extends object>({
             >
               {expanded ? <IoChevronDown /> : <IoChevronForward />}
             </IconButton>
+          ) : (
+            <span aria-hidden="true" className={styles.expandIconSpacer} />
           )}
 
           <div className={styles.labelContainer}>
