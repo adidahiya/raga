@@ -381,6 +381,70 @@ class MockLibraryBackend {
         } as unknown as UtilityRpcResponseMap[C]);
       }
 
+      case UtilityRpcChannel.SMART_PLAYLISTS_PREVIEW: {
+        // Deterministic fixture subset in web mode (spec §1.4: no parallel JS Smart Playlist evaluator)
+        const sampleTrackIds = this.tracks
+          .filter((t) => t.rating >= 80)
+          .slice(0, 12)
+          .map((t) => t.id);
+        return Promise.resolve({
+          count: sampleTrackIds.length,
+          sampleTrackIds,
+        } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.DUPLICATES_SCAN: {
+        const buckets = new Map<string, NativeTrack[]>();
+        for (const t of this.tracks) {
+          const key = `${t.artist.toLowerCase().trim()}::${t.title.toLowerCase().trim()}`;
+          const list = buckets.get(key) ?? [];
+          list.push(t);
+          buckets.set(key, list);
+        }
+        const groups = Array.from(buckets.entries())
+          .filter(([, list]) => list.length >= 2)
+          .map(([key, list]) => ({
+            key,
+            recommendedKeepTrackId: list[0].id,
+            trackIds: list.map((t) => t.id),
+          }));
+        // If seed library has no natural duplicates, expose first two tracks as a synthetic demo group when >= 2 tracks exist
+        if (groups.length === 0 && this.tracks.length >= 2) {
+          groups.push({
+            key: "demo-duplicate-group",
+            recommendedKeepTrackId: this.tracks[0].id,
+            trackIds: [this.tracks[0].id, this.tracks[1].id],
+          });
+        }
+        return Promise.resolve({ groups } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.DUPLICATES_MERGE: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.DUPLICATES_MERGE];
+        const dropSet = new Set(req.dropTrackIds);
+        const removed: number[] = [];
+        const droppedFilePaths: string[] = [];
+        const remaining: NativeTrack[] = [];
+        for (const t of this.tracks) {
+          if (dropSet.has(t.id)) {
+            this.removedTracks.push({ ...t });
+            removed.push(t.id);
+            droppedFilePaths.push(t.location);
+          } else {
+            remaining.push(t);
+          }
+        }
+        this.tracks = remaining;
+        if (removed.length > 0) {
+          this.emitPush(ServerEventChannel.LIBRARY_TRACKS_REMOVED, {
+            ...this.nextRev(),
+            trackIds: removed,
+            excludedTracksCount: this.removedTracks.length,
+          });
+        }
+        return Promise.resolve({ droppedFilePaths } as unknown as UtilityRpcResponseMap[C]);
+      }
+
       case UtilityRpcChannel.SMART_PLAYLISTS_COUNTS: {
         const countsByPlaylistId: Record<number, number> = {};
         for (const p of this.playlists) {

@@ -16,6 +16,8 @@ import {
 } from "react-icons/io5";
 
 import { appStore } from "../../store/appStore";
+import { DuplicateFinderModal } from "../duplicates/duplicateFinderModal";
+import { SmartPlaylistEditorModal } from "../smartPlaylists/smartPlaylistEditorModal";
 
 const VIRTUAL_VIEWS: { id: VirtualViewId; label: string }[] = [
   { id: "virtual:all", label: "All Tracks" },
@@ -40,6 +42,8 @@ export const NativeSidebarSection: React.FC = () => {
 
   const [newPlaylistName, setNewPlaylistName] = useState("");
   const [isCreating, setIsCreating] = useState(false);
+  const [isSmartEditorOpen, setIsSmartEditorOpen] = useState(false);
+  const [isDuplicateFinderOpen, setIsDuplicateFinderOpen] = useState(false);
 
   const counts = useMemo(() => {
     const tracks = Object.values(tracksById);
@@ -164,9 +168,33 @@ export const NativeSidebarSection: React.FC = () => {
       <Separator orientation="horizontal" />
 
       <div className="flex flex-col gap-1.5">
-        <span className="text-xs font-semibold uppercase tracking-wide text-text-muted">
-          Native Playlists
-        </span>
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold uppercase tracking-wide text-text-muted">
+            Native Playlists
+          </span>
+          <div className="flex items-center gap-1">
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="New Smart Playlist"
+              onClick={() => {
+                setIsSmartEditorOpen(true);
+              }}
+            >
+              + Smart
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="Find Duplicates"
+              onClick={() => {
+                setIsDuplicateFinderOpen(true);
+              }}
+            >
+              Dupes
+            </Button>
+          </div>
+        </div>
         <div className="flex items-center gap-1">
           <Input
             value={newPlaylistName}
@@ -239,6 +267,19 @@ export const NativeSidebarSection: React.FC = () => {
           })}
         </div>
       </div>
+
+      <SmartPlaylistEditorModal
+        open={isSmartEditorOpen}
+        onClose={() => {
+          setIsSmartEditorOpen(false);
+        }}
+      />
+      <DuplicateFinderModal
+        open={isDuplicateFinderOpen}
+        onClose={() => {
+          setIsDuplicateFinderOpen(false);
+        }}
+      />
     </div>
   );
 };
