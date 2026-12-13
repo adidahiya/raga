@@ -1,0 +1,443 @@
+import { existsSync, statSync } from "node:fs";
+
+import {
+  canonicalizeGenre,
+  normalizeSearchText,
+  resolveVolumePath,
+  toLocationKey,
+} from "@adahiya/raga-lib";
+import type { TrackTagPatch, TrackTagWriteError } from "@adahiya/raga-types";
+import {
+  File as TaglibFile,
+  Id3v2FrameClassType,
+  Id3v2PopularimeterFrame,
+  type Id3v2Tag,
+  TagTypes,
+} from "node-taglib-sharp";
+
+import { DEFAULT_ID3_TAG_USER_EMAIL } from "../../common/constants.js";
+import type { NativeLibraryStore, TrackRow } from "../db/libraryStore.js";
+import type { VolumeStatusMonitor } from "../volumeStatus.js";
+
+export type FileTagWriter = (
+  filePath: string,
+  patch: TrackTagPatch,
+  userEmail?: string,
+) => Promise<void> | void;
+
+export function writeTrackTagsToDisk(
+  filePath: string,
+  patch: TrackTagPatch,
+  userEmail = DEFAULT_ID3_TAG_USER_EMAIL,
+): void {
+  if (!existsSync(filePath)) {
+    throw new Error(`Audio file not found at ${filePath}`);
+  }
+
+  const file = TaglibFile.createFromPath(filePath);
+  try {
+    if (patch.title !== undefined) {
+      file.tag.title = patch.title;
+    }
+    if (patch.artist !== undefined) {
+      file.tag.performers = patch.artist.length > 0 ? [patch.artist] : [];
+    }
+    if (patch.album !== undefined) {
+      file.tag.album = patch.album;
+    }
+    if (patch.albumArtist !== undefined) {
+      file.tag.albumArtists = patch.albumArtist.length > 0 ? [patch.albumArtist] : [];
+    }
+    if (patch.genre !== undefined) {
+      file.tag.genres =
+        patch.genre.trim().length > 0
+          ? patch.genre
+              .split(",")
+              .map((g) => g.trim())
+              .filter(Boolean)
+          : [];
+    }
+    if (patch.grouping !== undefined) {
+      file.tag.grouping = patch.grouping;
+    }
+    if (patch.comments !== undefined) {
+      file.tag.comment = patch.comments;
+    }
+    if (patch.year !== undefined) {
+      file.tag.year = patch.year ?? 0;
+    }
+    if (patch.trackNumber !== undefined) {
+      file.tag.track = patch.trackNumber ?? 0;
+    }
+    if (patch.bpm !== undefined) {
+      file.tag.beatsPerMinute = patch.bpm === null ? 0 : Math.round(patch.bpm);
+    }
+    if (patch.rating !== undefined) {
+      const id3v2Tag = file.getTag(TagTypes.Id3v2, true) as Id3v2Tag;
+      let popm = id3v2Tag
+        .getFramesByClassType<Id3v2PopularimeterFrame>(Id3v2FrameClassType.PopularimeterFrame)
+        .shift();
+      if (popm === undefined) {
+        popm = Id3v2PopularimeterFrame.fromUser(userEmail);
+        id3v2Tag.addFrame(popm);
+      }
+      popm.rating = Math.min(255, Math.max(0, Math.ceil((patch.rating / 100) * 255)));
+    }
+    file.save();
+  } finally {
+    file.dispose();
+  }
+}
+
+function buildFullPatchFromRow(row: TrackRow, overlay?: TrackTagPatch): TrackTagPatch {
+  return {
+    title: overlay?.title ?? row.title,
+    artist: overlay?.artist ?? row.artist,
+    album: overlay?.album ?? row.album,
+    albumArtist: overlay?.albumArtist ?? row.album_artist,
+    genre: overlay?.genre ?? row.genre,
+    grouping: overlay?.grouping ?? row.grouping,
+    comments: overlay?.comments ?? row.comments,
+    year: overlay?.year === undefined ? row.year : overlay.year,
+    trackNumber: overlay?.trackNumber === undefined ? row.track_number : overlay.trackNumber,
+    bpm: overlay?.bpm === undefined ? row.bpm : overlay.bpm,
+    rating: overlay?.rating ?? row.rating,
+  };
+}
+
+function computeNormalizedColumns(fields: {
+  title: string;
+  artist: string;
+  album: string;
+  albumArtist: string;
+  genre: string;
+  grouping: string;
+  comments: string;
+}) {
+  return {
+    normTitle: normalizeSearchText(fields.title),
+    normArtist: normalizeSearchText(fields.artist),
+    normAlbum: normalizeSearchText(fields.album),
+    normAlbumArtist: normalizeSearchText(fields.albumArtist),
+    normGenre: canonicalizeGenre(fields.genre).normalized,
+    normGrouping: normalizeSearchText(fields.grouping),
+    normComments: normalizeSearchText(fields.comments),
+  };
+}
+
+function yieldEventLoop(): Promise<void> {
+  return new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+}
+
+export interface UpdateTrackTagsOptions {
+  trackIds: number[];
+  patch: TrackTagPatch;
+  userEmail?: string;
+  fileTagWriter?: FileTagWriter;
+  onTrackCommitted?: (trackId: number) => void;
+  onProgress?: (progress: { completed: number; total: number; failed: number }) => void;
+}
+
+/**
+ * Per-track tag editor supporting single & batch edits and offline queueing:
+ * - Online volume: writes to disk (full tag set if row was already `tags_dirty = 1`, else `patch`),
+ *   commits SQLite row with `tags_dirty = 0`, updates `file_mtime_ms` & `date_modified`, and invokes `onTrackCommitted`.
+ * - Offline volume: updates SQLite row with `tags_dirty = 1` and invokes `onTrackCommitted` so the edit
+ *   is immediately visible in Raga and queued for automatic reconnect flush.
+ */
+export async function updateTrackTags(
+  store: NativeLibraryStore,
+  volumeStatus: VolumeStatusMonitor,
+  options: UpdateTrackTagsOptions,
+): Promise<{ errors: TrackTagWriteError[] }> {
+  const writer = options.fileTagWriter ?? writeTrackTagsToDisk;
+  const errors: TrackTagWriteError[] = [];
+  const total = options.trackIds.length;
+  let completed = 0;
+
+  for (const trackId of options.trackIds) {
+    const row = store.getTrackRowById(trackId);
+    if (row === undefined || row.excluded === 1) {
+      errors.push({ trackId, message: "Track not found" });
+      completed += 1;
+      options.onProgress?.({ completed, total, failed: errors.length });
+      continue;
+    }
+
+    const merged = buildFullPatchFromRow(row, options.patch);
+    const now = new Date().toISOString();
+    const isOnline = volumeStatus.isVolumeOnline(row.volume_path);
+    const nextGenre = merged.genre ?? "";
+    const norm = computeNormalizedColumns({
+      title: merged.title ?? "",
+      artist: merged.artist ?? "",
+      album: merged.album ?? "",
+      albumArtist: merged.albumArtist ?? "",
+      genre: nextGenre,
+      grouping: merged.grouping ?? "",
+      comments: merged.comments ?? "",
+    });
+
+    if (!isOnline) {
+      store.db
+        .prepare(
+          `UPDATE tracks
+           SET title = ?, artist = ?, album = ?, album_artist = ?, genre = ?,
+               grouping = ?, comments = ?, year = ?, track_number = ?, bpm = ?, rating = ?,
+               tags_dirty = 1,
+               norm_title = ?, norm_artist = ?, norm_album = ?, norm_album_artist = ?,
+               norm_genre = ?, norm_grouping = ?, norm_comments = ?,
+               date_modified = ?
+           WHERE id = ?`,
+        )
+        .run(
+          merged.title ?? "",
+          merged.artist ?? "",
+          merged.album ?? "",
+          merged.albumArtist ?? "",
+          nextGenre,
+          merged.grouping ?? "",
+          merged.comments ?? "",
+          merged.year ?? null,
+          merged.trackNumber ?? null,
+          merged.bpm ?? null,
+          merged.rating ?? 0,
+          norm.normTitle,
+          norm.normArtist,
+          norm.normAlbum,
+          norm.normAlbumArtist,
+          norm.normGenre,
+          norm.normGrouping,
+          norm.normComments,
+          now,
+          trackId,
+        );
+      options.onTrackCommitted?.(trackId);
+      completed += 1;
+      options.onProgress?.({ completed, total, failed: errors.length });
+      if (total > 1) {
+        await yieldEventLoop();
+      }
+      continue;
+    }
+
+    // Online: if row was previously dirty, flush the full tag set; otherwise write only the patch
+    const patchToWrite = row.tags_dirty === 1 ? merged : options.patch;
+    try {
+      await writer(row.location, patchToWrite, options.userEmail);
+      const mtimeMs = existsSync(row.location)
+        ? Math.trunc(statSync(row.location).mtimeMs)
+        : row.file_mtime_ms;
+
+      store.db
+        .prepare(
+          `UPDATE tracks
+           SET title = ?, artist = ?, album = ?, album_artist = ?, genre = ?,
+               grouping = ?, comments = ?, year = ?, track_number = ?, bpm = ?, rating = ?,
+               tags_dirty = 0, file_mtime_ms = ?,
+               norm_title = ?, norm_artist = ?, norm_album = ?, norm_album_artist = ?,
+               norm_genre = ?, norm_grouping = ?, norm_comments = ?,
+               date_modified = ?
+           WHERE id = ?`,
+        )
+        .run(
+          merged.title ?? "",
+          merged.artist ?? "",
+          merged.album ?? "",
+          merged.albumArtist ?? "",
+          nextGenre,
+          merged.grouping ?? "",
+          merged.comments ?? "",
+          merged.year ?? null,
+          merged.trackNumber ?? null,
+          merged.bpm ?? null,
+          merged.rating ?? 0,
+          mtimeMs,
+          norm.normTitle,
+          norm.normArtist,
+          norm.normAlbum,
+          norm.normAlbumArtist,
+          norm.normGenre,
+          norm.normGrouping,
+          norm.normComments,
+          now,
+          trackId,
+        );
+      options.onTrackCommitted?.(trackId);
+    } catch (err) {
+      errors.push({
+        trackId,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    completed += 1;
+    options.onProgress?.({ completed, total, failed: errors.length });
+    if (total > 1) {
+      await yieldEventLoop();
+    }
+  }
+
+  return { errors };
+}
+
+/**
+ * Flushes all `tags_dirty = 1` active tracks belonging to the given online volumes.
+ */
+export async function flushDirtyTagsForVolumes(
+  store: NativeLibraryStore,
+  volumeStatus: VolumeStatusMonitor,
+  volumePaths: string[],
+  options: {
+    userEmail?: string;
+    fileTagWriter?: FileTagWriter;
+    onTrackCommitted?: (trackId: number) => void;
+  } = {},
+): Promise<{ flushedCount: number; errors: TrackTagWriteError[] }> {
+  const writer = options.fileTagWriter ?? writeTrackTagsToDisk;
+  const errors: TrackTagWriteError[] = [];
+  let flushedCount = 0;
+
+  const dirtyRows = store.db
+    .prepare<TrackRow>("SELECT * FROM tracks WHERE excluded = 0 AND tags_dirty = 1")
+    .all()
+    .filter(
+      (row) =>
+        volumePaths.includes(row.volume_path) && volumeStatus.isVolumeOnline(row.volume_path),
+    );
+
+  for (const row of dirtyRows) {
+    try {
+      const fullPatch = buildFullPatchFromRow(row);
+      await writer(row.location, fullPatch, options.userEmail);
+      const mtimeMs = existsSync(row.location)
+        ? Math.trunc(statSync(row.location).mtimeMs)
+        : row.file_mtime_ms;
+      store.db
+        .prepare("UPDATE tracks SET tags_dirty = 0, file_mtime_ms = ? WHERE id = ?")
+        .run(mtimeMs, row.id);
+      flushedCount += 1;
+      options.onTrackCommitted?.(row.id);
+    } catch (err) {
+      errors.push({
+        trackId: row.id,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
+    await yieldEventLoop();
+  }
+
+  return { flushedCount, errors };
+}
+
+/**
+ * Tombstones tracks (`excluded = 1`) and removes them from all manual playlists.
+ * Never deletes files on disk.
+ */
+export function removeTracksFromLibrary(
+  store: NativeLibraryStore,
+  trackIds: number[],
+): { removedCount: number; affectedPlaylistIds: number[] } {
+  let removedCount = 0;
+  const affectedPlaylistIds = new Set<number>();
+
+  store.db.transaction(() => {
+    const findPlaylistsStmt = store.db.prepare<{ playlist_id: number }>(
+      "SELECT DISTINCT playlist_id FROM playlist_tracks WHERE track_id = ?",
+    );
+    const deletePlaylistMembershipStmt = store.db.prepare(
+      "DELETE FROM playlist_tracks WHERE track_id = ?",
+    );
+    const tombstoneStmt = store.db.prepare(
+      "UPDATE tracks SET excluded = 1 WHERE id = ? AND excluded = 0",
+    );
+
+    for (const trackId of trackIds) {
+      for (const row of findPlaylistsStmt.all(trackId)) {
+        affectedPlaylistIds.add(row.playlist_id);
+      }
+      deletePlaylistMembershipStmt.run(trackId);
+      const res = tombstoneStmt.run(trackId);
+      removedCount += Number(res.changes);
+    }
+  });
+
+  return { removedCount, affectedPlaylistIds: Array.from(affectedPlaylistIds) };
+}
+
+/**
+ * Un-excludes tombstoned tracks (`excluded = 0`). Playlist memberships are intentionally NOT restored.
+ */
+export function restoreTracksToLibrary(
+  store: NativeLibraryStore,
+  trackIds: number[],
+): { restoredCount: number } {
+  let restoredCount = 0;
+  store.db.transaction(() => {
+    const restoreStmt = store.db.prepare(
+      "UPDATE tracks SET excluded = 0 WHERE id = ? AND excluded = 1",
+    );
+    for (const trackId of trackIds) {
+      const res = restoreStmt.run(trackId);
+      restoredCount += Number(res.changes);
+    }
+  });
+  return { restoredCount };
+}
+
+/**
+ * Relinks a missing track to a new file path, clearing `swinsian_location_url` and
+ * immediately flushing `tags_dirty` if set.
+ */
+export async function relinkTrackFile(
+  store: NativeLibraryStore,
+  volumeStatus: VolumeStatusMonitor,
+  options: {
+    trackId: number;
+    newFilepath: string;
+    userEmail?: string;
+    fileTagWriter?: FileTagWriter;
+  },
+): Promise<void> {
+  const row = store.getTrackRowById(options.trackId);
+  if (row === undefined || row.excluded === 1) {
+    throw new Error(`Track ${String(options.trackId)} not found`);
+  }
+
+  const locationKey = toLocationKey(options.newFilepath);
+  const volumePath = resolveVolumePath(options.newFilepath);
+  const stats = existsSync(options.newFilepath) ? statSync(options.newFilepath) : null;
+  const now = new Date().toISOString();
+
+  store.db
+    .prepare(
+      `UPDATE tracks
+       SET location = ?, location_key = ?, volume_path = ?, swinsian_location_url = NULL,
+           file_status = 'ok', file_size = COALESCE(?, file_size),
+           file_mtime_ms = COALESCE(?, file_mtime_ms), date_modified = ?
+       WHERE id = ?`,
+    )
+    .run(
+      options.newFilepath,
+      locationKey,
+      volumePath,
+      stats?.size ?? null,
+      stats !== null ? Math.trunc(stats.mtimeMs) : null,
+      now,
+      options.trackId,
+    );
+
+  if (row.tags_dirty === 1 && volumeStatus.isVolumeOnline(volumePath)) {
+    const writer = options.fileTagWriter ?? writeTrackTagsToDisk;
+    const updatedRow = store.getTrackRowById(options.trackId)!;
+    await writer(options.newFilepath, buildFullPatchFromRow(updatedRow), options.userEmail);
+    const afterStats = existsSync(options.newFilepath) ? statSync(options.newFilepath) : null;
+    store.db
+      .prepare(
+        "UPDATE tracks SET tags_dirty = 0, file_mtime_ms = COALESCE(?, file_mtime_ms) WHERE id = ?",
+      )
+      .run(afterStats !== null ? Math.trunc(afterStats.mtimeMs) : null, options.trackId);
+  }
+}

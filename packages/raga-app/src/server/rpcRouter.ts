@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 
 import {
   type LibrarySnapshot,
+  type NativePlaylist,
   type RpcRequestEnvelope,
   type RpcResponseEnvelope,
   type SerializedRpcError,
@@ -14,9 +15,24 @@ import {
 } from "@adahiya/raga-types";
 import { serializeError } from "serialize-error";
 
+import { replaceTrackArtwork } from "./artwork/artworkPipeline.js";
 import type { NativeLibraryStore } from "./db/libraryStore.js";
 import { exportRekordboxXml } from "./export/exportRekordboxXml.js";
 import { importSwinsianXml } from "./import/importSwinsianXml.js";
+import {
+  addTracksToPlaylist,
+  createPlaylist,
+  deletePlaylist,
+  removeTracksFromPlaylist,
+  reorderPlaylistTracks,
+  updatePlaylist,
+} from "./playlists/playlistOperations.js";
+import {
+  relinkTrackFile,
+  removeTracksFromLibrary,
+  restoreTracksToLibrary,
+  updateTrackTags,
+} from "./tags/tagService.js";
 import type { VolumeStatusMonitor } from "./volumeStatus.js";
 
 export type PushEventEmitter = <C extends ServerEventChannel>(
@@ -28,6 +44,7 @@ export interface UtilityRpcRouterOptions {
   store: NativeLibraryStore;
   volumeStatus: VolumeStatusMonitor;
   emitPush: PushEventEmitter;
+  artworkDir?: string;
 }
 
 /**
@@ -41,12 +58,14 @@ export class UtilityRpcRouter {
   private readonly store: NativeLibraryStore;
   private readonly volumeStatus: VolumeStatusMonitor;
   private readonly emitPush: PushEventEmitter;
+  private readonly artworkDir: string;
 
   constructor(options: UtilityRpcRouterOptions) {
     this.epoch = crypto.randomUUID();
     this.store = options.store;
     this.volumeStatus = options.volumeStatus;
     this.emitPush = options.emitPush;
+    this.artworkDir = options.artworkDir ?? "";
   }
 
   getRevision(): number {
@@ -112,6 +131,22 @@ export class UtilityRpcRouter {
       ...rev,
       trackIds,
       excludedTracksCount: this.store.getExcludedTracksCount(),
+    });
+  }
+
+  emitPlaylistUpdated(playlist: NativePlaylist): void {
+    const rev = this.nextRevision();
+    this.emitPush(ServerEventChannel.LIBRARY_PLAYLIST_UPDATED, {
+      ...rev,
+      playlist,
+    });
+  }
+
+  emitPlaylistsDeleted(playlistIds: number[]): void {
+    const rev = this.nextRevision();
+    this.emitPush(ServerEventChannel.LIBRARY_PLAYLISTS_DELETED, {
+      ...rev,
+      playlistIds,
     });
   }
 
@@ -215,6 +250,139 @@ export class UtilityRpcRouter {
         return {
           tracks: this.store.getRemovedTracks(),
         } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.TRACKS_LIST_REMOVED];
+
+      case UtilityRpcChannel.TRACKS_UPDATE_TAGS: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.TRACKS_UPDATE_TAGS];
+        return updateTrackTags(this.store, this.volumeStatus, {
+          trackIds: req.trackIds,
+          patch: req.patch,
+          onTrackCommitted: (trackId) => {
+            this.emitTracksUpserted([trackId]);
+          },
+          onProgress: (progress) => {
+            this.emitPush(ServerEventChannel.TRACKS_TAG_WRITE_PROGRESS, progress);
+          },
+        });
+      }
+
+      case UtilityRpcChannel.TRACKS_REPLACE_ARTWORK: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.TRACKS_REPLACE_ARTWORK];
+        return replaceTrackArtwork(this.store, this.volumeStatus, {
+          trackId: req.trackId,
+          imageBytes: Buffer.from(req.imageBytesBase64, "base64"),
+          mimeType: req.mimeType,
+          artworkDir: this.artworkDir,
+        }).then((res) => {
+          this.emitTracksUpserted([req.trackId]);
+          return res;
+        });
+      }
+
+      case UtilityRpcChannel.TRACKS_REMOVE_FROM_LIBRARY: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.TRACKS_REMOVE_FROM_LIBRARY];
+        const { removedCount } = removeTracksFromLibrary(this.store, req.trackIds);
+        if (removedCount > 0) {
+          this.emitTracksRemoved(req.trackIds);
+        }
+        return {
+          removedCount,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.TRACKS_REMOVE_FROM_LIBRARY];
+      }
+
+      case UtilityRpcChannel.TRACKS_RESTORE_TO_LIBRARY: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.TRACKS_RESTORE_TO_LIBRARY];
+        const { restoredCount } = restoreTracksToLibrary(this.store, req.trackIds);
+        if (restoredCount > 0) {
+          this.emitTracksUpserted(req.trackIds);
+        }
+        return {
+          restoredCount,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.TRACKS_RESTORE_TO_LIBRARY];
+      }
+
+      case UtilityRpcChannel.TRACKS_RELINK_FILE: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.TRACKS_RELINK_FILE];
+        return relinkTrackFile(this.store, this.volumeStatus, {
+          trackId: req.trackId,
+          newFilepath: req.newFilepath,
+        }).then(() => {
+          this.emitTracksUpserted([req.trackId]);
+          return {
+            ok: true,
+          } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.TRACKS_RELINK_FILE];
+        });
+      }
+
+      case UtilityRpcChannel.PLAYLISTS_CREATE: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.PLAYLISTS_CREATE];
+        const { playlistId, playlist } = createPlaylist(this.store, req);
+        this.emitPlaylistUpdated(playlist);
+        return {
+          playlistId,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.PLAYLISTS_CREATE];
+      }
+
+      case UtilityRpcChannel.PLAYLISTS_UPDATE: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.PLAYLISTS_UPDATE];
+        const playlist = updatePlaylist(this.store, req);
+        this.emitPlaylistUpdated(playlist);
+        return {
+          ok: true,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.PLAYLISTS_UPDATE];
+      }
+
+      case UtilityRpcChannel.PLAYLISTS_DELETE: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.PLAYLISTS_DELETE];
+        const { deletedPlaylistIds } = deletePlaylist(this.store, req.playlistId);
+        this.emitPlaylistsDeleted(deletedPlaylistIds);
+        return {
+          deletedPlaylistIds,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.PLAYLISTS_DELETE];
+      }
+
+      case UtilityRpcChannel.PLAYLISTS_ADD_TRACKS: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.PLAYLISTS_ADD_TRACKS];
+        const { addedCount, playlist } = addTracksToPlaylist(
+          this.store,
+          req.playlistId,
+          req.trackIds,
+        );
+        if (addedCount > 0) {
+          this.emitPlaylistUpdated(playlist);
+        }
+        return {
+          addedCount,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.PLAYLISTS_ADD_TRACKS];
+      }
+
+      case UtilityRpcChannel.PLAYLISTS_REMOVE_TRACKS: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.PLAYLISTS_REMOVE_TRACKS];
+        const { removedCount, playlist } = removeTracksFromPlaylist(
+          this.store,
+          req.playlistId,
+          req.trackIds,
+        );
+        if (removedCount > 0) {
+          this.emitPlaylistUpdated(playlist);
+        }
+        return {
+          removedCount,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.PLAYLISTS_REMOVE_TRACKS];
+      }
+
+      case UtilityRpcChannel.PLAYLISTS_REORDER_TRACKS: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.PLAYLISTS_REORDER_TRACKS];
+        const playlist = reorderPlaylistTracks(this.store, req.playlistId, req.trackIds);
+        this.emitPlaylistUpdated(playlist);
+        return {
+          ok: true,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.PLAYLISTS_REORDER_TRACKS];
+      }
 
       default:
         throw new Error(`RPC channel '${channel}' is not yet implemented`);

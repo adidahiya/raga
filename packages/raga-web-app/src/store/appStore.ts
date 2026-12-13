@@ -29,6 +29,11 @@ import {
   type ExporterActions,
   type ExporterState,
 } from "./slices/exporterSlice";
+import {
+  createInspectorSlice,
+  type InspectorActions,
+  type InspectorState,
+} from "./slices/inspectorSlice";
 import { createLibrarySlice, type LibraryActions, type LibraryState } from "./slices/librarySlice";
 import {
   createNativeLibrarySlice,
@@ -63,6 +68,7 @@ export type AppState = AudioFilesServerState &
   LibraryState &
   NativeLibraryState &
   WatchedFoldersState &
+  InspectorState &
   AudioAnalyzerState &
   AudioPlayerState &
   DiscogsGenreState &
@@ -76,6 +82,7 @@ export type AppActions = AudioFilesServerActions &
   LibraryActions &
   NativeLibraryActions &
   WatchedFoldersActions &
+  InspectorActions &
   AudioAnalyzerActions &
   AudioPlayerActions &
   DiscogsGenreActions &
@@ -96,6 +103,7 @@ export const useAppStore = create<AppStore>()(
       ...createLibrarySlice(...args),
       ...createNativeLibrarySlice(...args),
       ...createWatchedFoldersSlice(...args),
+      ...createInspectorSlice(...args),
       ...createAudioAnalyzerSlice(...args),
       ...createAudioPlayerSlice(...args),
       ...createDiscogsGenreSlice(...args),

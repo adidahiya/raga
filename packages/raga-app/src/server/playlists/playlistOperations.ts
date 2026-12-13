@@ -1,0 +1,309 @@
+import crypto from "node:crypto";
+
+import type {
+  NativePlaylist,
+  SmartPlaylistRuleGroup,
+  SmartPlaylistSortField,
+} from "@adahiya/raga-types";
+
+import type { NativeLibraryStore } from "../db/libraryStore.js";
+
+export interface CreatePlaylistInput {
+  name: string;
+  kind: "manual" | "folder" | "smart";
+  parentId?: number | null;
+  description?: string;
+  smartRules?: SmartPlaylistRuleGroup;
+  smartSortBy?: SmartPlaylistSortField | null;
+  smartSortDir?: "asc" | "desc" | null;
+  smartLimit?: number | null;
+}
+
+export interface UpdatePlaylistInput {
+  playlistId: number;
+  name?: string;
+  parentId?: number | null;
+  sortOrder?: number;
+  description?: string;
+  smartRules?: SmartPlaylistRuleGroup;
+  smartSortBy?: SmartPlaylistSortField | null;
+  smartSortDir?: "asc" | "desc" | null;
+  smartLimit?: number | null;
+}
+
+function generatePersistentIdHex(): string {
+  return crypto.randomBytes(8).toString("hex");
+}
+
+function getPlaylistByIdOrThrow(store: NativeLibraryStore, playlistId: number): NativePlaylist {
+  const all = store.getAllPlaylists();
+  const found = all.find((p) => p.id === playlistId);
+  if (found === undefined) {
+    throw new Error(`Playlist ${String(playlistId)} not found`);
+  }
+  return found;
+}
+
+function assertNoParentCycle(
+  store: NativeLibraryStore,
+  playlistId: number,
+  newParentId: number | null,
+): void {
+  if (newParentId === null) {
+    return;
+  }
+  if (newParentId === playlistId) {
+    throw new Error("Playlist cannot be its own parent");
+  }
+  const byId = new Map<number, NativePlaylist>();
+  for (const p of store.getAllPlaylists()) {
+    byId.set(p.id, p);
+  }
+  let cursor: number | null = newParentId;
+  const visited = new Set<number>([playlistId]);
+  while (cursor !== null) {
+    if (visited.has(cursor)) {
+      throw new Error("Moving playlist would create a folder cycle");
+    }
+    visited.add(cursor);
+    cursor = byId.get(cursor)?.parentId ?? null;
+  }
+}
+
+export function createPlaylist(
+  store: NativeLibraryStore,
+  input: CreatePlaylistInput,
+): { playlistId: number; playlist: NativePlaylist } {
+  const now = new Date().toISOString();
+  const parentId = input.parentId ?? null;
+  const maxOrderRow = store.db
+    .prepare<{
+      max_order: number | null;
+    }>(`SELECT MAX(sort_order) AS max_order FROM playlists WHERE parent_id IS ?`)
+    .get(parentId);
+  const sortOrder = (maxOrderRow?.max_order ?? -1) + 1;
+
+  const result = store.db
+    .prepare(
+      `INSERT INTO playlists (
+        persistent_id, name, kind, origin, parent_id, sort_order, description,
+        smart_rules_json, smart_sort_by, smart_sort_dir, smart_limit,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, 'raga', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      generatePersistentIdHex(),
+      input.name.trim(),
+      input.kind,
+      parentId,
+      sortOrder,
+      input.description ?? "",
+      input.smartRules !== undefined ? JSON.stringify(input.smartRules) : null,
+      input.smartSortBy ?? null,
+      input.smartSortDir ?? null,
+      input.smartLimit ?? null,
+      now,
+      now,
+    );
+
+  const playlistId = Number(result.lastInsertRowid);
+  return { playlistId, playlist: getPlaylistByIdOrThrow(store, playlistId) };
+}
+
+export function updatePlaylist(
+  store: NativeLibraryStore,
+  input: UpdatePlaylistInput,
+): NativePlaylist {
+  const existing = getPlaylistByIdOrThrow(store, input.playlistId);
+  const nextParentId = input.parentId === undefined ? existing.parentId : input.parentId;
+  assertNoParentCycle(store, input.playlistId, nextParentId);
+
+  const now = new Date().toISOString();
+  store.db
+    .prepare(
+      `UPDATE playlists
+       SET name = ?, parent_id = ?, sort_order = ?, description = ?,
+           smart_rules_json = ?, smart_sort_by = ?, smart_sort_dir = ?, smart_limit = ?,
+           updated_at = ?
+       WHERE id = ?`,
+    )
+    .run(
+      input.name !== undefined ? input.name.trim() : existing.name,
+      nextParentId,
+      input.sortOrder ?? existing.sortOrder,
+      input.description ?? existing.description,
+      input.smartRules !== undefined
+        ? JSON.stringify(input.smartRules)
+        : existing.smartRules !== undefined
+          ? JSON.stringify(existing.smartRules)
+          : null,
+      input.smartSortBy === undefined ? (existing.smartSortBy ?? null) : input.smartSortBy,
+      input.smartSortDir === undefined ? (existing.smartSortDir ?? null) : input.smartSortDir,
+      input.smartLimit === undefined ? (existing.smartLimit ?? null) : input.smartLimit,
+      now,
+      input.playlistId,
+    );
+
+  return getPlaylistByIdOrThrow(store, input.playlistId);
+}
+
+export function deletePlaylist(
+  store: NativeLibraryStore,
+  playlistId: number,
+): { deletedPlaylistIds: number[] } {
+  const all = store.getAllPlaylists();
+  const childrenByParent = new Map<number, number[]>();
+  for (const p of all) {
+    if (p.parentId !== null) {
+      const list = childrenByParent.get(p.parentId) ?? [];
+      list.push(p.id);
+      childrenByParent.set(p.parentId, list);
+    }
+  }
+
+  const deletedPlaylistIds: number[] = [];
+  const stack = [playlistId];
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    deletedPlaylistIds.push(id);
+    const children = childrenByParent.get(id);
+    if (children !== undefined) {
+      stack.push(...children);
+    }
+  }
+
+  store.db.transaction(() => {
+    store.db.prepare("DELETE FROM playlists WHERE id = ?").run(playlistId);
+  });
+
+  return { deletedPlaylistIds };
+}
+
+export function addTracksToPlaylist(
+  store: NativeLibraryStore,
+  playlistId: number,
+  trackIds: number[],
+): { addedCount: number; playlist: NativePlaylist } {
+  const existing = getPlaylistByIdOrThrow(store, playlistId);
+  if (existing.kind !== "manual") {
+    throw new Error(`Cannot add tracks to non-manual playlist ${String(playlistId)}`);
+  }
+
+  let addedCount = 0;
+  const now = new Date().toISOString();
+
+  store.db.transaction(() => {
+    const maxPosRow = store.db
+      .prepare<{
+        max_pos: number | null;
+      }>("SELECT MAX(position) AS max_pos FROM playlist_tracks WHERE playlist_id = ?")
+      .get(playlistId);
+    let nextPosition = (maxPosRow?.max_pos ?? -1) + 1;
+
+    const insertStmt = store.db.prepare(
+      "INSERT OR IGNORE INTO playlist_tracks (playlist_id, track_id, position, added_at) VALUES (?, ?, ?, ?)",
+    );
+
+    for (const trackId of trackIds) {
+      const res = insertStmt.run(playlistId, trackId, nextPosition, now);
+      if (res.changes > 0) {
+        addedCount += 1;
+        nextPosition += 1;
+      }
+    }
+
+    if (addedCount > 0) {
+      store.db.prepare("UPDATE playlists SET updated_at = ? WHERE id = ?").run(now, playlistId);
+    }
+  });
+
+  return { addedCount, playlist: getPlaylistByIdOrThrow(store, playlistId) };
+}
+
+export function removeTracksFromPlaylist(
+  store: NativeLibraryStore,
+  playlistId: number,
+  trackIds: number[],
+): { removedCount: number; playlist: NativePlaylist } {
+  const existing = getPlaylistByIdOrThrow(store, playlistId);
+  if (existing.kind !== "manual") {
+    throw new Error(`Cannot remove tracks from non-manual playlist ${String(playlistId)}`);
+  }
+
+  let removedCount = 0;
+  const now = new Date().toISOString();
+
+  store.db.transaction(() => {
+    const deleteStmt = store.db.prepare(
+      "DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?",
+    );
+    for (const trackId of trackIds) {
+      const res = deleteStmt.run(playlistId, trackId);
+      removedCount += Number(res.changes);
+    }
+
+    // Re-compact dense 0..N-1 positions
+    const remaining = store.db
+      .prepare<{
+        track_id: number;
+      }>("SELECT track_id FROM playlist_tracks WHERE playlist_id = ? ORDER BY position ASC")
+      .all(playlistId);
+    const updatePosStmt = store.db.prepare(
+      "UPDATE playlist_tracks SET position = ? WHERE playlist_id = ? AND track_id = ?",
+    );
+    remaining.forEach((row, idx) => {
+      updatePosStmt.run(idx, playlistId, row.track_id);
+    });
+
+    if (removedCount > 0) {
+      store.db.prepare("UPDATE playlists SET updated_at = ? WHERE id = ?").run(now, playlistId);
+    }
+  });
+
+  return { removedCount, playlist: getPlaylistByIdOrThrow(store, playlistId) };
+}
+
+/**
+ * Persists a new manual track order (`position = 0..N-1`).
+ * Validates that `trackIds` is an EXACT permutation of current playlist membership;
+ * throws an Error with `code = "PLAYLIST_MEMBERSHIP_CHANGED"` on any mismatch.
+ */
+export function reorderPlaylistTracks(
+  store: NativeLibraryStore,
+  playlistId: number,
+  trackIds: number[],
+): NativePlaylist {
+  const existing = getPlaylistByIdOrThrow(store, playlistId);
+  if (existing.kind !== "manual") {
+    throw new Error(`Cannot reorder non-manual playlist ${String(playlistId)}`);
+  }
+
+  const currentSet = new Set(existing.trackIds);
+  const incomingSet = new Set(trackIds);
+
+  const isExactPermutation =
+    trackIds.length === existing.trackIds.length &&
+    incomingSet.size === currentSet.size &&
+    trackIds.every((id) => currentSet.has(id));
+
+  if (!isExactPermutation) {
+    const err = new Error(
+      `Cannot reorder playlist ${String(playlistId)}: membership changed`,
+    ) as Error & { code: string };
+    err.code = "PLAYLIST_MEMBERSHIP_CHANGED";
+    throw err;
+  }
+
+  const now = new Date().toISOString();
+  store.db.transaction(() => {
+    const updateStmt = store.db.prepare(
+      "UPDATE playlist_tracks SET position = ? WHERE playlist_id = ? AND track_id = ?",
+    );
+    trackIds.forEach((trackId, index) => {
+      updateStmt.run(index, playlistId, trackId);
+    });
+    store.db.prepare("UPDATE playlists SET updated_at = ? WHERE id = ?").run(now, playlistId);
+  });
+
+  return getPlaylistByIdOrThrow(store, playlistId);
+}

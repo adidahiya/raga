@@ -1,6 +1,6 @@
 import { Card, Separator } from "@adahiya/raga-design-system";
 import classNames from "classnames";
-import { memo, useCallback } from "react";
+import { memo, useCallback, useEffect } from "react";
 import { IoList } from "react-icons/io5";
 import { Panel, PanelGroup } from "react-resizable-panels";
 
@@ -10,8 +10,10 @@ import { AudioPlayerControls } from "../components/audioPlayer/audioPlayerContro
 import { AudioPlayerNowPlaying } from "../components/audioPlayer/audioPlayerNowPlaying";
 import { ResizeHandle } from "../components/common";
 import EmptyState from "../components/common/emptyState";
+import { TrackInspectorPanel } from "../components/inspector/trackInspectorPanel";
 import AudioAnalyzerStatus from "../components/library/audioAnalyzerStatus";
 import AudioFilesServerControls from "../components/library/audioFilesServerControls";
+import { NativeSidebarSection } from "../components/nativeLibrary/nativeSidebarSection";
 import PlaylistTable from "../components/playlistTable/playlistTable";
 import TrackTable from "../components/trackTable/trackTable";
 import { useMasterPlaylist } from "../hooks";
@@ -21,6 +23,20 @@ import styles from "./libraryView.module.scss";
 
 export default function LibraryView() {
   const setSelectedPlaylistId = appStore.use.setSelectedPlaylistId();
+  const toggleInspector = appStore.use.toggleInspector();
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        toggleInspector();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [toggleInspector]);
 
   const handlePlaylistSelect = useCallback(
     (playlistIds: string[]) => {
@@ -40,20 +56,25 @@ export default function LibraryView() {
         <Separator orientation="horizontal" />
         <AudioPlayer />
         <Separator orientation="horizontal" />
-        <PanelGroup direction="horizontal">
-          <Panel className={styles.librarySidebar} defaultSize={20} minSize={20} maxSize={40}>
-            <PlaylistTable
-              selectionMode="single"
-              onSelect={handlePlaylistSelect}
-              className="min-h-0 flex-1"
-            />
-            <LibrarySidebarFooter />
-          </Panel>
-          <ResizeHandle />
-          <Panel minSize={30}>
-            <LibraryTrackTablePanel />
-          </Panel>
-        </PanelGroup>
+        <div className="flex min-h-0 flex-1">
+          <PanelGroup direction="horizontal" className="min-w-0 flex-1">
+            <Panel className={styles.librarySidebar} defaultSize={22} minSize={18} maxSize={40}>
+              <NativeSidebarSection />
+              <Separator orientation="horizontal" />
+              <PlaylistTable
+                selectionMode="single"
+                onSelect={handlePlaylistSelect}
+                className="min-h-0 flex-1"
+              />
+              <LibrarySidebarFooter />
+            </Panel>
+            <ResizeHandle />
+            <Panel minSize={30}>
+              <LibraryTrackTablePanel />
+            </Panel>
+          </PanelGroup>
+          <TrackInspectorPanel />
+        </div>
       </div>
     </Card>
   );
