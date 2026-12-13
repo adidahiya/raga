@@ -141,12 +141,16 @@ export const TrackTableActionsDrawer = memo(function TrackTableActionsDrawer({
       ? "Selected tracks are already queued for analysis"
       : undefined;
 
-  const fetchGenresButtonDisabled = !isServerReady || !hasSelection || unqueuedGenreCount === 0;
-  const fetchGenresTooltip = !isServerReady
-    ? "Disconnected from audio files server"
-    : hasSelection && unqueuedGenreCount === 0
-      ? "Selected tracks are already queued for genre fetch"
-      : undefined;
+  const isWebMode = window.api.platform === "web";
+  const fetchGenresButtonDisabled =
+    isWebMode || !isServerReady || !hasSelection || unqueuedGenreCount === 0;
+  const fetchGenresTooltip = isWebMode
+    ? "Genre fetching requires the desktop app"
+    : !isServerReady
+      ? "Disconnected from audio files server"
+      : hasSelection && unqueuedGenreCount === 0
+        ? "Selected tracks are already queued for genre fetch"
+        : undefined;
 
   const handleAnalyzeClick = useCallback(() => {
     onAnalyzeSelected();

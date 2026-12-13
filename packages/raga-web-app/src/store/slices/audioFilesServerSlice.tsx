@@ -6,6 +6,7 @@ import {
   ServerEventChannel,
   type SupportedTagName,
   type TrackDefinition,
+  type WriteAudioFileTagCompleteEventPayload,
   type WriteAudioFileTagOptions,
 } from "@adahiya/raga-types";
 import { call, type Operation, run } from "effection";
@@ -209,21 +210,35 @@ export const createAudioFilesServerSlice: AppStoreSliceCreator<
     writeAudioFileTag: function* (trackDef, tagName, newValue): Operation<void> {
       const { userEmail } = get();
       const trackID = trackDef["Track ID"];
-
-      window.api.send(ClientEventChannel.WRITE_AUDIO_FILE_TAG, {
+      const library = get().library;
+      const requestId = crypto.randomUUID();
+      const options = {
+        requestId,
         fileLocation: trackDef.Location,
         tagName,
         userEmail,
         value: newValue,
-      } satisfies WriteAudioFileTagOptions);
+      } satisfies WriteAudioFileTagOptions;
 
       try {
-        yield* call(
-          window.api.waitForResponse(
+        const response = yield* call(() => {
+          const pendingResponse = window.api.waitForResponse<WriteAudioFileTagCompleteEventPayload>(
             ServerEventChannel.WRITE_AUDIO_FILE_TAG_COMPLETE,
             WRITE_AUDIO_FILE_TAG_TIMEOUT,
-          ),
-        );
+            requestId,
+          )();
+          window.api.send(ClientEventChannel.WRITE_AUDIO_FILE_TAG, options);
+          return pendingResponse;
+        });
+        if (response.error !== undefined) {
+          throw new Error(response.error.message ?? "Failed to write audio file tag");
+        }
+        if (get().library !== library) {
+          const currentTrack = get().getTrackDef(trackID);
+          if (currentTrack?.Location !== trackDef.Location) {
+            return;
+          }
+        }
 
         log.info(`[client] completed updating '${tagName}' tag for track ${trackID.toString()}`);
 

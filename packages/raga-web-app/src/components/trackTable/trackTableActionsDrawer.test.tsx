@@ -81,6 +81,7 @@ describe("TrackTableActionsDrawer", () => {
 
   beforeEach(() => {
     mockStorage.clear();
+    Object.defineProperty(window, "api", { value: { platform: "darwin" }, configurable: true });
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     container = document.createElement("div");
     document.body.appendChild(container);

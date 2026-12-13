@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import type { SwinsianLibraryPlist, SwinsianTrackDefinition } from "@adahiya/raga-types";
-import { call, type Operation } from "effection";
+import { call, type Operation, run } from "effection";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockStorage = vi.hoisted(() => {
@@ -172,7 +172,10 @@ describe("discogsGenreSlice", () => {
     );
 
     appStore.getState().cancelGenreFetchQueue();
+    vi.stubGlobal("window", { api: { platform: "darwin" } });
     appStore.setState({
+      audioFilesServerStatus: "started",
+      libraryWriteState: "none",
       library: makeLibrary([makeTrack(1), makeTrack(2), makeTrack(3)]),
       libraryTrackIdsWithoutDiscogsGenres: [],
       genreFetchQueue: createEmptyGenreFetchQueue(),
@@ -182,6 +185,7 @@ describe("discogsGenreSlice", () => {
 
   afterEach(() => {
     appStore.getState().cancelGenreFetchQueue();
+    vi.unstubAllGlobals();
     Object.assign(discogsGenreQueueTiming, DEFAULT_DISCOGS_GENRE_QUEUE_TIMING);
     appStore.setState({
       library: undefined,
@@ -393,6 +397,62 @@ describe("discogsGenreSlice", () => {
     expect("genreFetchQueue" in persisted).toBe(false);
   });
 
+  it("does not count a failed tag write as a completed genre fetch", async () => {
+    writeAudioFileTagMock.mockImplementation(() => returnOp(undefined));
+    mockGetDiscogsGenreTagsRequest.mockImplementation(() =>
+      returnOp<GetDiscogsGenresResult>({ status: "found", genres: ["House"] }),
+    );
+    appStore.getState().enqueueTracksForGenreFetch([1, 2]);
+    await waitForGenreQueueIdle();
+    expect(appStore.getState().genreFetchQueue.completedCount).toBe(0);
+    expect(appStore.getState().genreFetchQueue.failedCount).toBe(1);
+    expect(appStore.getState().libraryTrackIdsWithoutDiscogsGenres).toEqual([]);
+    expect(mockToastError).toHaveBeenCalledWith(
+      "Could not save fetched genres",
+      expect.any(Object),
+    );
+    expect(mockGetDiscogsGenreTagsRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("matches concurrent Genre and BPM writes to separate response IDs", async () => {
+    const responses = new Map<string, Deferred<{ requestId: string }>>();
+    const waitForResponse = vi.fn((_channel: string, _timeout: number, requestId: string) => () => {
+      const deferred = createDeferred<{ requestId: string }>();
+      responses.set(requestId, deferred);
+      return deferred.promise;
+    });
+    const sent: { requestId: string; tagName: string }[] = [];
+    const send = vi.fn((_channel: string, data: { requestId: string; tagName: string }) => {
+      sent.push(data);
+    });
+    vi.stubGlobal("window", { api: { platform: "darwin", waitForResponse, send } });
+    const track = appStore.getState().getTrackDef(1)!;
+    const genreWrite = run(() => originalWriteTag(track, "Genre", "House"));
+    const bpmWrite = run(() => originalWriteTag(track, "BPM", 125));
+    expect(sent).toHaveLength(2);
+    expect(sent[0].requestId).not.toBe(sent[1].requestId);
+    responses.get(sent[0].requestId)!.resolve({ requestId: sent[0].requestId });
+    await genreWrite;
+    expect(appStore.getState().getTrackDef(1)?.Genre).toBe("House");
+    expect(appStore.getState().getTrackDef(1)?.BPM).toBeUndefined();
+    responses.get(sent[1].requestId)!.resolve({ requestId: sent[1].requestId });
+    await bpmWrite;
+    expect(appStore.getState().getTrackDef(1)?.BPM).toBe(125);
+  });
+
+  it("does not update the library when the server rejects a file write", async () => {
+    vi.stubGlobal("window", {
+      api: {
+        platform: "darwin",
+        send: vi.fn(),
+        waitForResponse: () => () => Promise.resolve({ error: { message: "File not writable" } }),
+      },
+    });
+    await run(() => originalWriteTag(appStore.getState().getTrackDef(1)!, "Genre", "House"));
+    expect(appStore.getState().getTrackDef(1)?.Genre).toBeUndefined();
+    expect(appStore.getState().libraryWriteState).not.toBe("ready");
+  });
+
   it("computes exponential retry delays with caps and jitter", () => {
     const timing = {
       ...DEFAULT_DISCOGS_GENRE_QUEUE_TIMING,
@@ -407,7 +467,7 @@ describe("discogsGenreSlice", () => {
         timing,
         () => 0.5,
       ),
-    ).toBe(1_100);
+    ).toBe(1_250);
     expect(
       computeRetryDelayMs({ status: "error", message: "err", retryable: true }, 1, timing, () => 0),
     ).toBe(2_000);
@@ -426,6 +486,6 @@ describe("discogsGenreSlice", () => {
         timing,
         () => 0,
       ),
-    ).toBe(60_000);
+    ).toBe(120_000);
   });
 });

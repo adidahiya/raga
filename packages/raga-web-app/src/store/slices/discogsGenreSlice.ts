@@ -112,16 +112,16 @@ export function computeRetryDelayMs(
 ): number {
   if (result.status === "rate_limited") {
     const expDelay = timing.rateLimitBaseDelayMs * 2 ** attempt;
-    const baseDelay = Math.min(
-      timing.rateLimitMaxDelayMs,
-      Math.max(result.retryAfterMs ?? 0, expDelay),
+    const baseDelay = Math.max(
+      result.retryAfterMs ?? 0,
+      Math.min(timing.rateLimitMaxDelayMs, expDelay),
     );
     const jitter =
       timing.rateLimitJitterMaxMs > 0 ? Math.round(random() * timing.rateLimitJitterMaxMs) : 0;
     return baseDelay + jitter;
   }
 
-  const baseDelay = timing.retryBaseDelayMs * 2 ** attempt;
+  const baseDelay = Math.max(timing.minRequestIntervalMs, timing.retryBaseDelayMs * 2 ** attempt);
   const jitter = timing.retryJitterMaxMs > 0 ? Math.round(random() * timing.retryJitterMaxMs) : 0;
   return baseDelay + jitter;
 }
@@ -297,11 +297,21 @@ export const createDiscogsGenreSlice: AppStoreSliceCreator<
           }
 
           if (result.status === "found") {
-            consecutiveErrors = 0;
-            yield* writeAudioFileTag(trackDef, "Genre", result.genres.join(", "));
+            const genre = result.genres.join(", ");
+            yield* writeAudioFileTag(trackDef, "Genre", genre);
             if (!isRunActive(runId)) {
               break;
             }
+            if (getTrackDef(nextTrackId)?.Genre !== genre) {
+              set((state) => {
+                state.genreFetchQueue.failedCount += 1;
+              });
+              toast.error("Could not save fetched genres", {
+                description: "Check that the audio file is writable, then try again.",
+              });
+              break;
+            }
+            consecutiveErrors = 0;
             clearLibraryTrackHasNoDiscogsGenre(nextTrackId);
             set((state) => {
               state.genreFetchQueue.completedCount += 1;
@@ -390,6 +400,10 @@ export const createDiscogsGenreSlice: AppStoreSliceCreator<
       options?: EnqueueTracksForGenreFetchOptions,
     ) => {
       if (trackIds.length === 0) {
+        return;
+      }
+      if (get().audioFilesServerStatus !== "started" || window.api.platform === "web") {
+        toast.error("Genre fetching requires the desktop audio files server");
         return;
       }
 

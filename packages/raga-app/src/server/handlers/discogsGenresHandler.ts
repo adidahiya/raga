@@ -170,7 +170,7 @@ export function getDiscogsGenresRequestHandler(
         abortController.abort();
       }
     };
-    req.on("close", handleClose);
+    res.on("close", handleClose);
 
     try {
       const searchResults = await rateLimiter.schedule(
@@ -241,7 +241,7 @@ export function getDiscogsGenresRequestHandler(
         code: "UPSTREAM_ERROR",
       } satisfies GetDiscogsGenresErrorBody);
     } finally {
-      req.off("close", handleClose);
+      res.off("close", handleClose);
     }
   };
 }

@@ -23,12 +23,17 @@ export interface ServerEventPayloadMap {
   [ServerEventChannel.AUDIO_FILES_SERVER_STARTED]: AudioFilesServerStartedEventPayload;
   [ServerEventChannel.AUDIO_FILES_SERVER_READY_FOR_RESTART]: never;
   [ServerEventChannel.LOADED_SWINSIAN_LIBRARY]: unknown; // this will be properly typed in raga-app
-  [ServerEventChannel.WRITE_AUDIO_FILE_TAG_COMPLETE]: never;
+  [ServerEventChannel.WRITE_AUDIO_FILE_TAG_COMPLETE]: WriteAudioFileTagCompleteEventPayload;
   [ServerEventChannel.WRITE_MODIFIED_LIBRARY_COMPLETE]: never;
 }
 
 export interface AudioFilesServerStartedEventPayload {
   audioConverterTemporaryFolder: string;
+}
+
+export interface WriteAudioFileTagCompleteEventPayload {
+  requestId: string;
+  error?: { message?: string };
 }
 
 export interface LoadedSwinsianLibraryEventPayload {

@@ -113,7 +113,8 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
     set({ selectedPlaylistId });
   },
   setLibraryPlist: (libraryPlist) => {
-    set({ library: libraryPlist });
+    get().cancelGenreFetchQueue();
+    set({ library: libraryPlist, libraryTrackIdsWithoutDiscogsGenres: [] });
   },
   setLibraryInputFilepath: (newInputFilepath) => {
     set((state) => {
@@ -213,7 +214,8 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
 
   // complex actions
   loadSwinsianLibrary: function* (options: LoadSwinsianLibraryOptions): Operation<void> {
-    set({ libraryLoadingState: "loading" });
+    get().cancelGenreFetchQueue();
+    set({ libraryLoadingState: "loading", libraryTrackIdsWithoutDiscogsGenres: [] });
 
     try {
       let data: LoadedSwinsianLibraryEventPayload;
@@ -353,6 +355,7 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
     get().cancelGenreFetchQueue();
     set({
       library: undefined,
+      libraryTrackIdsWithoutDiscogsGenres: [],
       libraryInputFilepath: undefined,
       libraryOutputFilepath: undefined,
       libraryPlaylists: undefined,

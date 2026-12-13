@@ -62,7 +62,7 @@ describe("getDiscogsGenreTagsRequest", () => {
     expect(r2).toEqual({ status: "not_found" });
   });
 
-  it("returns not_configured on 503 NOT_CONFIGURED and legacy 500 not initialized", async () => {
+  it("distinguishes missing credentials from temporary server unavailability", async () => {
     fetchMock.mockResolvedValueOnce(
       new Response(
         JSON.stringify({ error: "Discogs client not initialized", code: "NOT_CONFIGURED" }),
@@ -70,13 +70,13 @@ describe("getDiscogsGenreTagsRequest", () => {
       ),
     );
     fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ error: "Discogs client not initialized" }), { status: 500 }),
+      new Response(JSON.stringify({ error: "Temporarily unavailable" }), { status: 503 }),
     );
 
     const r1 = await run(() => getDiscogsGenreTagsRequest("http://localhost:8457", makeTrack()));
     const r2 = await run(() => getDiscogsGenreTagsRequest("http://localhost:8457", makeTrack()));
     expect(r1.status).toBe("not_configured");
-    expect(r2.status).toBe("not_configured");
+    expect(r2).toEqual({ status: "error", message: "Temporarily unavailable", retryable: true });
   });
 
   it("returns auth_failed on 401/403", async () => {

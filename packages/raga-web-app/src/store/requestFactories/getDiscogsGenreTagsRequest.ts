@@ -88,9 +88,10 @@ export default function* getDiscogsGenreTagsRequest(
 
       if (res.ok) {
         const json = await parseJsonSafe<Partial<GetDiscogsGenresResponseBody>>(res);
-        const genres = Array.isArray(json?.genres)
-          ? json.genres.map((g) => g.trim()).filter((g) => g.length > 0)
-          : [];
+        if (!Array.isArray(json?.genres) || !json.genres.every((g) => typeof g === "string")) {
+          return { status: "error", message: "Invalid Discogs genre response", retryable: true };
+        }
+        const genres = json.genres.map((g) => g.trim()).filter((g) => g.length > 0);
 
         if (genres.length === 0) {
           log.info(`[client] No Discogs genres found for ${Artist} - ${Name}`);
@@ -110,11 +111,7 @@ export default function* getDiscogsGenreTagsRequest(
         return { status: "not_found" };
       }
 
-      if (
-        code === "NOT_CONFIGURED" ||
-        res.status === 503 ||
-        (res.status === 500 && message.toLowerCase().includes("not initialized"))
-      ) {
+      if (code === "NOT_CONFIGURED") {
         log.error(`[client] Discogs API not configured: ${message}`);
         return { status: "not_configured", message };
       }
