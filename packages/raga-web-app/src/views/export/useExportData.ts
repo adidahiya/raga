@@ -345,7 +345,7 @@ export function useExportData(): UseExportDataResult {
   const setLibraryOutputFilepath = appStore.use.setLibraryOutputFilepath();
   const writeModifiedLibrary = appStore.use.writeModifiedLibrary();
   const libraryWriteState = appStore.use.libraryWriteState();
-  const selectedPlaylistIds = appStore.use.selectedPlaylistIdsForExport();
+  const storedPlaylistIds = appStore.use.selectedPlaylistIdsForExport();
   const setSelectedPlaylistIds = appStore.use.setSelectedPlaylistIdsForExport();
 
   const isCompletingRef = useRef(false);
@@ -355,6 +355,11 @@ export function useExportData(): UseExportDataResult {
   const { playlistTree, leafPlaylists, topLevelFolders, folderCount, nodeById } = useMemo(
     () => buildPlaylistTree(library.Playlists, library.Tracks),
     [library],
+  );
+
+  const selectedPlaylistIds = useMemo(
+    () => storedPlaylistIds.filter((id) => nodeById.has(id)),
+    [storedPlaylistIds, nodeById],
   );
 
   const selectedIdSet = useMemo(
