@@ -33,10 +33,6 @@ export default function UserSettingsDropdown() {
           </div>
           <Separator orientation="horizontal" />
           <div className="px-3.5 py-3">
-            <UIFontFormGroup />
-          </div>
-          <Separator orientation="horizontal" />
-          <div className="px-3.5 py-3">
             <ThemeFormGroup />
           </div>
         </div>
@@ -94,40 +90,6 @@ function UserEmailFormGroup() {
         value={emailInputValue}
         onChange={handleEmailChange}
         trailing={trailingButton}
-      />
-    </div>
-  );
-}
-
-const FONT_WEIGHT_OPTIONS = [
-  {
-    label: "Light",
-    value: "light",
-  },
-  {
-    label: "Regular",
-    value: "regular",
-  },
-];
-
-function UIFontFormGroup() {
-  const fontWeight = appStore.use.fontWeight();
-  const setFontWeight = appStore.use.setFontWeight();
-  const handleValueChange = useCallback(
-    (value: string) => {
-      setFontWeight(value as "light" | "regular");
-    },
-    [setFontWeight],
-  );
-
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <span className="shrink-0 text-body-sm font-medium text-text-primary">UI font</span>
-      <SegmentedControl
-        size="sm"
-        onChange={handleValueChange}
-        data={FONT_WEIGHT_OPTIONS}
-        value={fontWeight}
       />
     </div>
   );

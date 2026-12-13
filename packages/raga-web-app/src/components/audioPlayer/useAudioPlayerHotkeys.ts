@@ -1,35 +1,81 @@
-import { useHotkeys } from "@adahiya/raga-design-system/hooks";
-import { useCallback } from "react";
+import { type HotkeyItem, useHotkeys } from "@adahiya/raga-design-system/hooks";
+import { useMemo } from "react";
 
 import { useOperationCallback } from "../../hooks";
-import { useAudioPlayerControls } from "../../store/selectors/useAudioPlayerControls";
+import { useAppStore } from "../../store/appStore";
+
+export interface AudioPlayerHotkeyActions {
+  getIsPlaying: () => boolean;
+  onPlay: () => void;
+  onPause: () => void;
+  onSeek: (seekMs: number) => void;
+}
+
+export function createAudioPlayerHotkeys({
+  getIsPlaying,
+  onPlay,
+  onPause,
+  onSeek,
+}: AudioPlayerHotkeyActions): HotkeyItem[] {
+  return [
+    [
+      "space",
+      (event: KeyboardEvent) => {
+        if (event.repeat) {
+          return;
+        }
+
+        if (getIsPlaying()) {
+          onPause();
+        } else {
+          onPlay();
+        }
+      },
+    ],
+    [
+      "ArrowLeft",
+      () => {
+        onSeek(-10 * 1000);
+      },
+    ],
+    [
+      "mod+ArrowLeft",
+      () => {
+        onSeek(-30 * 1000);
+      },
+    ],
+    [
+      "ArrowRight",
+      () => {
+        onSeek(10 * 1000);
+      },
+    ],
+    [
+      "mod+ArrowRight",
+      () => {
+        onSeek(30 * 1000);
+      },
+    ],
+  ];
+}
 
 export default function useAudioPlayerHotkeys() {
-  const { play, pause, isPlaying, seek } = useAudioPlayerControls();
+  const play = useAppStore((state) => state.audioPlay);
+  const pause = useAppStore((state) => state.audioPause);
+  const seek = useAppStore((state) => state.audioSeek);
 
   const handlePlay = useOperationCallback(play, [play]);
 
-  const seekBackwardTen = useCallback(() => {
-    seek(-10 * 1000);
-  }, [seek]);
+  const hotkeys = useMemo(
+    () =>
+      createAudioPlayerHotkeys({
+        getIsPlaying: () => useAppStore.getState().audioIsPlaying,
+        onPlay: handlePlay,
+        onPause: pause,
+        onSeek: seek,
+      }),
+    [handlePlay, pause, seek],
+  );
 
-  const seekBackwardThirty = useCallback(() => {
-    seek(-30 * 1000);
-  }, [seek]);
-
-  const seekForwardTen = useCallback(() => {
-    seek(10 * 1000);
-  }, [seek]);
-
-  const seekForwardThirty = useCallback(() => {
-    seek(30 * 1000);
-  }, [seek]);
-
-  useHotkeys([
-    ["space", isPlaying ? pause : handlePlay],
-    ["ArrowLeft", seekBackwardTen],
-    ["mod+ArrowLeft", seekBackwardThirty],
-    ["ArrowRight", seekForwardTen],
-    ["mod+ArrowRight", seekForwardThirty],
-  ]);
+  useHotkeys(hotkeys);
 }

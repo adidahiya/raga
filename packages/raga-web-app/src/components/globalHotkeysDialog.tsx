@@ -9,9 +9,9 @@ import { useDisclosure, useHotkeys } from "@adahiya/raga-design-system/hooks";
  * like '?', and shift+. doesn't work either, so we need to come up with a new hotkey.
  */
 export default function GlobalHotkeysDialog() {
-  const [opened, { open, close }] = useDisclosure(false);
+  const [opened, { toggle, close }] = useDisclosure(false);
 
-  useHotkeys([["mod+i", open]]);
+  useHotkeys([["mod+i", toggle]]);
 
   return (
     <Dialog

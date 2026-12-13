@@ -114,7 +114,9 @@ export const createAudioPlayerSlice: AppStoreSliceCreator<AudioPlayerState & Aud
       return;
     }
     yield* call(() => waveSurfer.play());
-    set({ audioIsPlaying: true });
+    if (get().waveSurfer === waveSurfer && waveSurfer.isPlaying()) {
+      set({ audioIsPlaying: true });
+    }
   },
 
   audioPause: () => {
@@ -128,7 +130,7 @@ export const createAudioPlayerSlice: AppStoreSliceCreator<AudioPlayerState & Aud
 
   audioSeek: (seekMs: number) => {
     const { audioCurrentTimeMs, audioDuration, waveSurfer } = get();
-    if (waveSurfer === undefined) {
+    if (waveSurfer === undefined || audioDuration <= 0) {
       return;
     }
 

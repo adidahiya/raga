@@ -7,11 +7,9 @@ import { formatAudioDuration, getAudioMinutesAndSeconds } from "../../common/for
 import { useAudioPlayerControls } from "../../store/selectors/useAudioPlayerControls";
 import TrackRatingStars from "../trackTable/trackRatingStars";
 import styles from "./audioPlayerNowPlaying.module.scss";
-import useAudioPlayerHotkeys from "./useAudioPlayerHotkeys";
 
 export function AudioPlayerNowPlaying({ selectedTrack }: { selectedTrack: TrackDefinition }) {
   const { currentTime, duration } = useAudioPlayerControls();
-  useAudioPlayerHotkeys();
 
   const { minutes, seconds } = useMemo(() => getAudioMinutesAndSeconds(currentTime), [currentTime]);
   const formattedDuration = useMemo(() => formatAudioDuration(duration), [duration]);
