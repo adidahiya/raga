@@ -5,12 +5,14 @@ import {
   IoClose,
   IoCloudOffline,
   IoDisc,
+  IoFolderOpenOutline,
   IoImageOutline,
   IoMusicalNote,
   IoSave,
 } from "react-icons/io5";
 
 import { DEFAULT_AUDIO_FILES_SERVER_PORT } from "../../common/constants";
+import { formatAudioDuration } from "../../common/format";
 import { getMockArtworkDataUrl } from "../../common/mockNativeLibrary";
 import { appStore } from "../../store/appStore";
 
@@ -136,6 +138,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
   const [draft, setDraft] = useState<DraftFields>(() => initialComputed.draft);
   const [dirtyFields, setDirtyFields] = useState<Set<keyof DraftFields>>(() => new Set());
   const [isSaving, setIsSaving] = useState(false);
+  const [saveErrors, setSaveErrors] = useState<{ trackId: number; message: string }[]>([]);
   const [isReplacingArtwork, setIsReplacingArtwork] = useState(false);
   const [isDragOverArtwork, setIsDragOverArtwork] = useState(false);
   const artworkFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -263,6 +266,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
     }
 
     setIsSaving(true);
+    setSaveErrors([]);
     try {
       const api = window.api as {
         request?: (
@@ -275,6 +279,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
           trackIds: activeTracks.map((t) => t.id),
           patch,
         });
+        setSaveErrors(res.errors);
         if (res.errors.length > 0) {
           toast.error(`Failed to write ${String(res.errors.length)} track(s)`);
         } else {
@@ -288,6 +293,17 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
       }
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleRevealInFinder = () => {
+    const api = window.api as {
+      showItemInFolder?: (filepath: string) => void;
+    };
+    if (typeof api.showItemInFolder === "function") {
+      api.showItemInFolder(primaryTrack.location);
+    } else {
+      toast.info(`File path: ${primaryTrack.location}`);
     }
   };
 
@@ -389,42 +405,71 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
       </div>
 
       <div className="flex flex-col items-center gap-2">
-        <div
-          aria-label="Album artwork dropzone"
-          data-testid="artwork-dropzone"
-          className={`flex h-40 w-40 items-center justify-center overflow-hidden rounded-md border bg-surface-2 transition-colors ${
-            isDragOverArtwork ? "border-accent-500 ring-2 ring-accent-500/40" : "border-border"
-          }`}
-          onDragOver={(e) => {
-            if (!isMultiSelect && !isOffline) {
-              e.preventDefault();
-              setIsDragOverArtwork(true);
-            }
-          }}
-          onDragLeave={() => {
-            setIsDragOverArtwork(false);
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            setIsDragOverArtwork(false);
-            if (!isMultiSelect && !isOffline) {
-              const file = e.dataTransfer.files.item(0);
-              if (file?.type.startsWith("image/") === true) {
-                void replaceArtworkWithFile(file);
+        {isMultiSelect ? (
+          <div className="flex flex-col items-center gap-2" data-testid="batch-artwork-stack">
+            <div className="relative h-32 w-36">
+              {activeTracks.slice(0, 3).map((t, idx) => {
+                const url = resolveArtworkUrl(t.artworkHash, "thumb");
+                return (
+                  <div
+                    key={t.id}
+                    className="absolute top-0 flex h-28 w-28 items-center justify-center overflow-hidden rounded-md border border-border bg-surface-2 shadow-sm"
+                    style={{ left: `${String(idx * 14)}px`, zIndex: 3 - idx }}
+                  >
+                    {url !== null ? (
+                      <img src={url} alt={t.title} className="h-full w-full object-cover" />
+                    ) : (
+                      <IoMusicalNote size={28} className="text-text-muted" />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <span
+              data-testid="batch-selection-badge"
+              className="rounded-full bg-accent-600/20 px-2.5 py-0.5 text-xs font-medium text-accent-300"
+            >
+              {String(activeTracks.length)} tracks selected
+            </span>
+          </div>
+        ) : (
+          <div
+            aria-label="Album artwork dropzone"
+            data-testid="artwork-dropzone"
+            className={`flex h-40 w-40 items-center justify-center overflow-hidden rounded-md border bg-surface-2 transition-colors ${
+              isDragOverArtwork ? "border-accent-500 ring-2 ring-accent-500/40" : "border-border"
+            }`}
+            onDragOver={(e) => {
+              if (!isOffline) {
+                e.preventDefault();
+                setIsDragOverArtwork(true);
               }
-            }
-          }}
-        >
-          {artworkUrl !== null ? (
-            <img
-              src={artworkUrl}
-              alt={`${primaryTrack.album || primaryTrack.title} artwork`}
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <IoMusicalNote size={48} className="text-text-muted" />
-          )}
-        </div>
+            }}
+            onDragLeave={() => {
+              setIsDragOverArtwork(false);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragOverArtwork(false);
+              if (!isOffline) {
+                const file = e.dataTransfer.files.item(0);
+                if (file?.type.startsWith("image/") === true) {
+                  void replaceArtworkWithFile(file);
+                }
+              }
+            }}
+          >
+            {artworkUrl !== null ? (
+              <img
+                src={artworkUrl}
+                alt={`${primaryTrack.album || primaryTrack.title} artwork`}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <IoMusicalNote size={48} className="text-text-muted" />
+            )}
+          </div>
+        )}
         {!isMultiSelect && (
           <>
             <input
@@ -455,29 +500,67 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
             </Button>
           </>
         )}
-        <div className="flex flex-wrap items-center justify-center gap-1.5 text-xs text-text-muted">
-          <span className="rounded bg-surface-2 px-1.5 py-0.5 uppercase">
-            {primaryTrack.format}
-          </span>
-          {primaryTrack.bitrate !== null && (
-            <span className="rounded bg-surface-2 px-1.5 py-0.5">
-              {String(primaryTrack.bitrate)} kbps
-            </span>
-          )}
-          {primaryTrack.sampleRate !== null && (
-            <span className="rounded bg-surface-2 px-1.5 py-0.5">
-              {(primaryTrack.sampleRate / 1000).toFixed(1)} kHz
-            </span>
-          )}
-          {isOffline && (
-            <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-300">
-              <IoCloudOffline /> Offline
-            </span>
-          )}
-          {primaryTrack.tagsDirty && (
-            <span className="rounded bg-blue-500/20 px-1.5 py-0.5 text-blue-300">Pending Sync</span>
-          )}
-        </div>
+        {!isMultiSelect && (
+          <div className="flex w-full flex-col gap-1.5 rounded border border-border bg-surface-2/60 p-2 text-xs text-text-muted">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="rounded bg-surface-2 px-1.5 py-0.5 uppercase">
+                {primaryTrack.format}
+              </span>
+              {primaryTrack.bitrate !== null && (
+                <span className="rounded bg-surface-2 px-1.5 py-0.5">
+                  {String(primaryTrack.bitrate)} kbps
+                </span>
+              )}
+              {primaryTrack.sampleRate !== null && (
+                <span className="rounded bg-surface-2 px-1.5 py-0.5">
+                  {(primaryTrack.sampleRate / 1000).toFixed(1)} kHz
+                </span>
+              )}
+              {primaryTrack.bitDepth !== null && (
+                <span className="rounded bg-surface-2 px-1.5 py-0.5">
+                  {String(primaryTrack.bitDepth)}-bit
+                </span>
+              )}
+              {primaryTrack.durationMs !== null && (
+                <span className="rounded bg-surface-2 px-1.5 py-0.5">
+                  {formatAudioDuration(primaryTrack.durationMs / 1000)}
+                </span>
+              )}
+              {primaryTrack.fileSize !== null && (
+                <span className="rounded bg-surface-2 px-1.5 py-0.5">
+                  {(primaryTrack.fileSize / (1024 * 1024)).toFixed(1)} MB
+                </span>
+              )}
+              {isOffline && (
+                <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-300">
+                  <IoCloudOffline /> Offline
+                </span>
+              )}
+              {primaryTrack.tagsDirty && (
+                <span className="rounded bg-blue-500/20 px-1.5 py-0.5 text-blue-300">
+                  Pending Sync
+                </span>
+              )}
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <span
+                className="truncate font-mono text-[11px] text-text-secondary"
+                title={primaryTrack.location}
+              >
+                {primaryTrack.location}
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label="Reveal in Finder"
+                title="Reveal in Finder"
+                onClick={handleRevealInFinder}
+              >
+                <IoFolderOpenOutline size={14} />
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
 
       <Separator orientation="horizontal" />
@@ -619,8 +702,30 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
 
         <Button type="submit" size="sm" disabled={isSaving} className="mt-1 w-full">
           <IoSave className="mr-1" />
-          {isSaving ? "Saving..." : isOffline ? "Queue Offline Save" : "Save Tags"}
+          {isSaving
+            ? `Saving ${String(activeTracks.length)} track(s)...`
+            : isOffline
+              ? "Queue Offline Save"
+              : "Save Tags"}
         </Button>
+
+        {saveErrors.length > 0 && (
+          <div
+            role="alert"
+            className="rounded border border-red-500/40 bg-red-500/10 p-2 text-xs text-red-300"
+          >
+            <div className="font-medium">
+              Failed to save {String(saveErrors.length)} of {String(activeTracks.length)} track(s):
+            </div>
+            <ul className="mt-1 list-disc pl-4">
+              {saveErrors.slice(0, 5).map((err) => (
+                <li key={err.trackId}>
+                  Track #{String(err.trackId)}: {err.message}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </form>
 
       <Separator orientation="horizontal" />
