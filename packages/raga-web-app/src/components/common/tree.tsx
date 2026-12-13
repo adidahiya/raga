@@ -88,7 +88,7 @@ function ControlledTree<T extends object>({
 
   const tree = useTree(initialTreeState);
   const treeWithoutHover = useMemo(() => withoutHoverState(tree), [tree]);
-  const { select, clearSelected, checkedState } = tree;
+  const { select, clearSelected, checkedState, selectedState } = tree;
 
   const allNodesChecked = checkedState.length === numLeafNodes;
   const someNodesChecked = checkedState.length > 0;
@@ -203,10 +203,11 @@ function ControlledTree<T extends object>({
     syncControlledSingleSelection({
       selectionMode,
       selectedMantineNodes,
+      selectedState,
       select,
       clearSelected,
     });
-  }, [selectedMantineNodes, select, clearSelected, selectionMode]);
+  }, [selectedMantineNodes, selectedState, select, clearSelected, selectionMode]);
 
   return (
     <>
@@ -228,7 +229,8 @@ function ControlledTree<T extends object>({
       <Tree
         data={mantineNodes}
         expandOnClick={false}
-        selectOnClick={selectionMode === "single"}
+        selectOnClick={false}
+        allowRangeSelection={selectionMode === "multiple"}
         tree={treeWithoutHover}
         renderNode={renderTreeNode}
       />

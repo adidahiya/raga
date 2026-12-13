@@ -170,6 +170,7 @@ export function handleSingleNodeSelection<T>({
 export interface SyncControlledSingleSelectionParams {
   selectionMode: TreeSelectionMode;
   selectedMantineNodes: TreeNodeData[];
+  selectedState: string[];
   select: (value: string) => void;
   clearSelected: () => void;
 }
@@ -177,6 +178,7 @@ export interface SyncControlledSingleSelectionParams {
 export function syncControlledSingleSelection({
   selectionMode,
   selectedMantineNodes,
+  selectedState,
   select,
   clearSelected,
 }: SyncControlledSingleSelectionParams): void {
@@ -184,11 +186,20 @@ export function syncControlledSingleSelection({
     return;
   }
 
-  clearSelected();
   const selectedNode = selectedMantineNodes.at(0);
-  if (selectedNode !== undefined) {
-    select(selectedNode.value);
+  if (selectedNode === undefined) {
+    if (selectedState.length > 0) {
+      clearSelected();
+    }
+    return;
   }
+
+  if (selectedState.length === 1 && selectedState[0] === selectedNode.value) {
+    return;
+  }
+
+  clearSelected();
+  select(selectedNode.value);
 }
 
 /**

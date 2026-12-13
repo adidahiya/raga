@@ -201,7 +201,7 @@ describe("treeUtils", () => {
   describe("syncControlledSingleSelection", () => {
     const { mantineNodesById } = mapNodesToMantineFormat(sampleNodes);
 
-    it("clears selection without throwing when no node is selected", () => {
+    it("is a no-op without throwing when both target and current selection are empty", () => {
       const select = vi.fn();
       const clearSelected = vi.fn();
 
@@ -209,22 +209,56 @@ describe("treeUtils", () => {
         syncControlledSingleSelection({
           selectionMode: "single",
           selectedMantineNodes: resolveSelectedMantineNodes([], mantineNodesById),
+          selectedState: [],
           select,
           clearSelected,
         });
       }).not.toThrow();
 
+      expect(clearSelected).not.toHaveBeenCalled();
+      expect(select).not.toHaveBeenCalled();
+    });
+
+    it("clears selection without throwing when target is empty and a node is currently selected", () => {
+      const select = vi.fn();
+      const clearSelected = vi.fn();
+
+      syncControlledSingleSelection({
+        selectionMode: "single",
+        selectedMantineNodes: resolveSelectedMantineNodes([], mantineNodesById),
+        selectedState: ["folder-1/folder-2/pl-2"],
+        select,
+        clearSelected,
+      });
+
       expect(clearSelected).toHaveBeenCalledTimes(1);
       expect(select).not.toHaveBeenCalled();
     });
 
-    it("clears and selects the first resolved Mantine node in single mode", () => {
+    it("is a no-op when selectedState already matches the target node", () => {
       const select = vi.fn();
       const clearSelected = vi.fn();
 
       syncControlledSingleSelection({
         selectionMode: "single",
         selectedMantineNodes: resolveSelectedMantineNodes(["pl-2"], mantineNodesById),
+        selectedState: ["folder-1/folder-2/pl-2"],
+        select,
+        clearSelected,
+      });
+
+      expect(clearSelected).not.toHaveBeenCalled();
+      expect(select).not.toHaveBeenCalled();
+    });
+
+    it("clears and selects the first resolved Mantine node when selection differs", () => {
+      const select = vi.fn();
+      const clearSelected = vi.fn();
+
+      syncControlledSingleSelection({
+        selectionMode: "single",
+        selectedMantineNodes: resolveSelectedMantineNodes(["pl-2"], mantineNodesById),
+        selectedState: ["pl-3"],
         select,
         clearSelected,
       });
@@ -240,6 +274,7 @@ describe("treeUtils", () => {
       syncControlledSingleSelection({
         selectionMode: "multiple",
         selectedMantineNodes: resolveSelectedMantineNodes(["pl-2"], mantineNodesById),
+        selectedState: [],
         select,
         clearSelected,
       });
