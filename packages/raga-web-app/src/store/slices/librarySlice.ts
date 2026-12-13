@@ -314,6 +314,17 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
     // lock up the analyzer while writing to disk, for simplicity's sake
     set({ analyzerStatus: "busy", libraryWriteState: "busy" });
 
+    if (get().useMockData) {
+      yield* call(
+        () =>
+          new Promise<void>((resolve) => {
+            setTimeout(resolve, 450);
+          }),
+      );
+      set({ libraryWriteState: "none", analyzerStatus: "ready" });
+      return;
+    }
+
     window.api.send(ClientEventChannel.WRITE_MODIFIED_LIBRARY, {
       library,
       inputFilepath: libraryInputFilepath,

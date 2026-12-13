@@ -1,12 +1,114 @@
-.export {
-  border-bottom-left-radius: 8px;
-  border-bottom-right-radius: 8px;
-}
-
-.exportColumn {
+.exportGrid {
+  display: grid;
+  grid-template-columns: minmax(320px, 1.3fr) minmax(340px, 1fr);
+  gap: 8px;
   width: 100%;
   height: 100%;
-  padding: 10px;
-  min-width: 250px;
-  max-width: 500px;
+  min-height: 0;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 12px;
+}
+
+.rightScroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.insetPanel {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background-color: var(--surface-2);
+}
+
+.statGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.statTile {
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background-color: var(--surface-2);
+}
+
+.histogramRow {
+  display: grid;
+  grid-template-columns: 64px 1fr 32px;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Playlist tree */
+
+.treeWrapper {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 8px;
+}
+
+.treeScroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.treeList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.treeChildren {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-left: 16px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-default);
+}
+
+.treeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 100ms ease,
+    border-color 100ms ease;
+
+  &:hover {
+    background-color: var(--overlay-white-subtle);
+  }
+}
+
+.treeRowNested {
+  padding-left: 6px;
+}
+
+.treeRowChecked {
+  background-color: color-mix(in srgb, var(--accent-500) 12%, transparent);
+  border-color: color-mix(in srgb, var(--accent-500) 32%, transparent);
+}
+
+.treeIconSpacer {
+  width: 20px;
+  flex: 0 0 20px;
 }
