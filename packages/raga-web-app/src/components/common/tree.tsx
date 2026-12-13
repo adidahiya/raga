@@ -43,6 +43,8 @@ export interface ControlledTreeProps<T> {
   onSelect?: (nodes: TreeNode<T>[]) => void;
 }
 
+const EMPTY_STRING_ARRAY: string[] = [];
+
 // COMPONENTS
 // -------------------------------------------------------------------------------------------------
 
@@ -58,6 +60,8 @@ export interface ControlledTreeProps<T> {
  * - Initial expanded/selected/checked state is computed lazily on mount
  * - Hover state updates are suppressed on the tree controller so mouseover does not re-render
  *   the tree (CSS :hover in tree.module.scss handles hover styling)
+ * - Row handlers and `renderTreeNode` depend only on stable controller actions (not the `tree`
+ *   state object) so `Tree`'s memoized rows only re-render when their own props change
  */
 function ControlledTree<T extends object>({
   nodes,
@@ -77,12 +81,15 @@ function ControlledTree<T extends object>({
   );
 
   const controlledCheckedState = useMemo(() => {
+    if (selectionMode !== "multiple") {
+      return EMPTY_STRING_ARRAY;
+    }
     const checkedValues = new Set<string>();
     for (const selectedNode of selectedMantineNodes) {
       collectLeafValues(selectedNode, checkedValues);
     }
     return Array.from(checkedValues);
-  }, [selectedMantineNodes]);
+  }, [selectionMode, selectedMantineNodes]);
 
   // Compute initial tree state lazily on mount only
   const [initialTreeState] = useState(() => ({
@@ -97,7 +104,20 @@ function ControlledTree<T extends object>({
 
   const tree = useTree(initialTreeState);
   const treeWithoutHover = useMemo(() => withoutHoverState(tree), [tree]);
-  const { select, clearSelected, checkedState, selectedState, setCheckedState } = tree;
+  const {
+    select,
+    deselect,
+    clearSelected,
+    expand,
+    collapse,
+    checkNode,
+    uncheckNode,
+    checkAllNodes,
+    uncheckAllNodes,
+    checkedState,
+    selectedState,
+    setCheckedState,
+  } = tree;
 
   const allNodesChecked = checkedState.length === numLeafNodes;
   const someNodesChecked = checkedState.length > 0;
@@ -107,6 +127,10 @@ function ControlledTree<T extends object>({
   const hasMounted = useRef(false);
 
   useEffect(() => {
+    if (selectionMode !== "multiple") {
+      return;
+    }
+
     if (areStringArraysEqual(previousControlledCheckedState.current, controlledCheckedState)) {
       return;
     }
@@ -116,7 +140,7 @@ function ControlledTree<T extends object>({
     if (!areStringArraysEqual(checkedState, controlledCheckedState)) {
       setCheckedState(controlledCheckedState);
     }
-  }, [checkedState, controlledCheckedState, setCheckedState]);
+  }, [selectionMode, checkedState, controlledCheckedState, setCheckedState]);
 
   useEffect(() => {
     if (selectionMode !== "multiple") {
@@ -138,27 +162,27 @@ function ControlledTree<T extends object>({
     onSelect?.(resolveCheckedNodes(checkedState, nodesById));
   }, [checkedState, controlledCheckedState, nodesById, onSelect, selectionMode]);
 
-  // Memoized event handlers to prevent unnecessary closures
+  // Memoized event handlers depending only on stable controller actions
   const handleCheckboxChange = useCallback(
     (nodeValue: string, nextChecked: boolean) => {
       if (nextChecked) {
-        tree.checkNode(nodeValue);
+        checkNode(nodeValue);
       } else {
-        tree.uncheckNode(nodeValue);
+        uncheckNode(nodeValue);
       }
     },
-    [tree],
+    [checkNode, uncheckNode],
   );
 
   const handleExpandClick = useCallback(
     (nodeValue: string, expanded: boolean) => {
       if (expanded) {
-        tree.collapse(nodeValue);
+        collapse(nodeValue);
       } else {
-        tree.expand(nodeValue);
+        expand(nodeValue);
       }
     },
-    [tree],
+    [collapse, expand],
   );
 
   const handleSingleSelection = useCallback(
@@ -167,30 +191,35 @@ function ControlledTree<T extends object>({
         selectionMode,
         nodeValue,
         selected,
-        tree,
+        tree: { select, deselect },
         nodesById,
         onSelect,
       });
     },
-    [selectionMode, tree, nodesById, onSelect],
+    [selectionMode, select, deselect, nodesById, onSelect],
   );
 
   const handleSelectAllChange = useCallback(
     (nextChecked: boolean) => {
       if (nextChecked) {
-        tree.checkAllNodes();
+        checkAllNodes();
       } else {
-        tree.uncheckAllNodes();
+        uncheckAllNodes();
       }
     },
-    [tree],
+    [checkAllNodes, uncheckAllNodes],
   );
 
   const renderTreeNode = useCallback(
-    ({ node, expanded, selected, hasChildren, elementProps }: RenderTreeNodePayload) => {
-      const checked = tree.isNodeChecked(node.value);
-      const indeterminate = tree.isNodeIndeterminate(node.value);
-
+    ({
+      node,
+      expanded,
+      selected,
+      checked,
+      indeterminate,
+      hasChildren,
+      elementProps,
+    }: RenderTreeNodePayload) => {
       return (
         <div
           key={node.value}
@@ -211,7 +240,7 @@ function ControlledTree<T extends object>({
               selectionMode === "multiple" &&
               (event.key === "Enter" || event.key === " ")
             ) {
-              handleCheckboxChange(node.value, !tree.isNodeChecked(node.value));
+              handleCheckboxChange(node.value, !checked);
             }
           }}
         >
@@ -255,7 +284,7 @@ function ControlledTree<T extends object>({
         </div>
       );
     },
-    [selectionMode, tree, handleCheckboxChange, handleExpandClick, handleSingleSelection],
+    [selectionMode, handleCheckboxChange, handleExpandClick, handleSingleSelection],
   );
 
   // Update tree state controlled selection changes
