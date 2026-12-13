@@ -1,5 +1,8 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, Kbd } from "@adahiya/raga-design-system";
 import { useDisclosure, useHotkeys } from "@adahiya/raga-design-system/hooks";
+import { useCallback, useMemo } from "react";
+
+import { useAppStore } from "../store/appStore";
 
 /**
  * Global hotkeys modal dialog.
@@ -9,9 +12,21 @@ import { useDisclosure, useHotkeys } from "@adahiya/raga-design-system/hooks";
  * like '?', and shift+. doesn't work either, so we need to come up with a new hotkey.
  */
 export default function GlobalHotkeysDialog() {
-  const [opened, { open, close }] = useDisclosure(false);
+  const [opened, { open, toggle, close }] = useDisclosure(false);
 
-  useHotkeys([["mod+i", open]]);
+  const handleJumpToLoadedTrackPlaylist = useCallback(() => {
+    useAppStore.getState().jumpToSelectedTrackPlaylist();
+  }, []);
+
+  const hotkeys = useMemo<Parameters<typeof useHotkeys>[0]>(
+    () => [
+      ["mod+i", toggle],
+      ["mod+l", handleJumpToLoadedTrackPlaylist],
+    ],
+    [toggle, handleJumpToLoadedTrackPlaylist],
+  );
+
+  useHotkeys(hotkeys);
 
   return (
     <Dialog
@@ -37,7 +52,7 @@ export default function GlobalHotkeysDialog() {
             <span>Find in track table</span>
 
             <ShortcutKeys keys={["⌘", "l"]} />
-            <span>Scroll to selected track</span>
+            <span>Jump to loaded track &amp; playlist</span>
 
             <ShortcutKeys keys={["⌘", "a"]} />
             <span>Select all tracks in table</span>

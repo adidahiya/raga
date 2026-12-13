@@ -10,14 +10,12 @@ export interface PreviouslyUsedLibrary {
 }
 
 export interface UserSettingsState {
-  fontWeight: "light" | "regular";
   userThemePreference: UserThemePreference;
   previouslyUsedLibraries: Set<PreviouslyUsedLibrary>;
   userEmail: string | undefined;
 }
 
 export interface UserSettingsActions {
-  setFontWeight: (fontWeight: "light" | "regular") => void;
   setUserThemePreference: (pref: UserThemePreference) => void;
   setUserEmail: (userEmail: string | undefined) => void;
   saveCurrentLibraryPath: (filePath: string) => void;
@@ -27,8 +25,6 @@ export interface UserSettingsActions {
 export const createUserSettingsSlice: AppStoreSliceCreator<
   UserSettingsState & UserSettingsActions
 > = (set, get) => ({
-  fontWeight: "light",
-
   systemThemePreference: "light",
 
   /** @default "auto" infers from system preference */
@@ -37,10 +33,6 @@ export const createUserSettingsSlice: AppStoreSliceCreator<
   previouslyUsedLibraries: new Set<PreviouslyUsedLibrary>(),
 
   userEmail: undefined,
-
-  setFontWeight: (fontWeight) => {
-    set({ fontWeight });
-  },
 
   setUserThemePreference: (pref) => {
     set({ userThemePreference: pref });

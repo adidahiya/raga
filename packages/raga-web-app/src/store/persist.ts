@@ -21,11 +21,12 @@ const OMIT_FROM_PERSISTENCE: (keyof AppState)[] = [
   "libraryLoadingState",
   "libraryWriteState",
   "library",
+  "pendingScrollToSelectedTrack",
   "waveSurfer",
 ];
 
 // Removed persisted keys stripped on rehydration so old localStorage entries do not linger
-const REMOVED_PERSISTED_KEYS = ["analyzeBPMPerTrack"] as const;
+const REMOVED_PERSISTED_KEYS = ["analyzeBPMPerTrack", "fontWeight"] as const;
 
 const MAP_PROPERTIES: (keyof AppState)[] = [
   // none for now
@@ -78,7 +79,6 @@ export const storage: PersistStorage<AppStore> = {
       // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
       delete sanitizedState[removedKey];
     }
-
     const parsedMapAndSetEntries: Record<string, Map<unknown, unknown> | Set<unknown>> = {};
 
     for (const key of MAP_PROPERTIES) {
@@ -99,7 +99,7 @@ export const storage: PersistStorage<AppStore> = {
       state: {
         ...(sanitizedState as unknown as AppStore),
         ...parsedMapAndSetEntries,
-      },
+      } as AppStore,
     };
   },
 

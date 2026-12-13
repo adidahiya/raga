@@ -1,7 +1,6 @@
 import "./tailwind.css";
 
 import { Toaster, TooltipProvider } from "@adahiya/raga-design-system";
-import classNames from "classnames";
 import React from "react";
 
 import styles from "./app.module.scss";
@@ -27,7 +26,6 @@ function resolveColorScheme(preference: "auto" | "light" | "dark"): "light" | "d
 }
 
 export default function App({ useMockData = false }: AppProps) {
-  const fontWeight = appStore.use.fontWeight();
   const userThemePreference = appStore.use.userThemePreference();
   const workspaceMode = appStore.use.workspaceMode();
   const setUseMockData = appStore.use.setUseMockData();
@@ -58,12 +56,7 @@ export default function App({ useMockData = false }: AppProps) {
   return (
     <TooltipProvider delayDuration={300}>
       <Toaster />
-      <div
-        className={classNames(styles.app, {
-          [styles.fontWeightLight]: fontWeight === "light",
-          [styles.fontWeightRegular]: fontWeight === "regular",
-        })}
-      >
+      <div className={styles.app}>
         <AppChrome />
         <LibraryLoader>
           {workspaceMode === "tracks" ? <LibraryView /> : <ExportView />}

@@ -38,6 +38,10 @@ export interface LibraryState {
   selectedPlaylistId: string | undefined;
   /** A track may be "selected" by left-clicking on it */
   selectedTrackId: number | undefined;
+  /** Playlist persistent ID from which the currently loaded track was selected */
+  selectedTrackPlaylistId: string | undefined;
+  /** Ephemeral flag requesting TrackTable to scroll the loaded track into view */
+  pendingScrollToSelectedTrack: boolean;
 }
 
 export interface LibraryActions {
@@ -60,6 +64,8 @@ export interface LibraryActions {
   setLibraryOutputFilepath: (libraryFilepath: string | undefined) => void;
   setSelectedPlaylistId: (selectedPlaylistId: string | undefined) => void;
   setSelectedTrackId: (selectedTrackId: number | undefined) => void;
+  jumpToSelectedTrackPlaylist: () => void;
+  clearPendingScrollToSelectedTrack: () => void;
   setTrackRating: (trackId: number, rating: number) => Operation<void>;
   setLibraryTrackHasNoDiscogsGenre: (trackId: number) => void;
 }
@@ -79,6 +85,8 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
   libraryTrackIdsWithoutDiscogsGenres: [],
   selectedPlaylistId: undefined,
   selectedTrackId: undefined,
+  selectedTrackPlaylistId: undefined,
+  pendingScrollToSelectedTrack: false,
 
   // simple getters
   getTrackDef: (id) => get().library?.Tracks[id],
@@ -131,7 +139,42 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
     // soon (like right here), there's a noticeable delay in UI responsiveness while the React tree
     // re-renders (I think?), but if we keep the old waveform around too long, it feels stale.
     // get().unloadWaveSurfer();
-    set({ selectedTrackId });
+    set({
+      selectedTrackId,
+      selectedTrackPlaylistId: selectedTrackId === undefined ? undefined : get().selectedPlaylistId,
+    });
+  },
+  jumpToSelectedTrackPlaylist: () => {
+    const {
+      selectedTrackId,
+      selectedTrackPlaylistId,
+      libraryPlaylists,
+      selectedPlaylistId,
+      workspaceMode,
+    } = get();
+
+    if (selectedTrackId === undefined) {
+      return;
+    }
+
+    const canSwitchToSourcePlaylist =
+      selectedTrackPlaylistId !== undefined &&
+      libraryPlaylists?.[selectedTrackPlaylistId] !== undefined;
+
+    set({
+      ...(canSwitchToSourcePlaylist && workspaceMode !== "tracks"
+        ? { workspaceMode: "tracks" as const }
+        : {}),
+      ...(canSwitchToSourcePlaylist && selectedPlaylistId !== selectedTrackPlaylistId
+        ? { selectedPlaylistId: selectedTrackPlaylistId }
+        : {}),
+      pendingScrollToSelectedTrack: true,
+    });
+  },
+  clearPendingScrollToSelectedTrack: () => {
+    if (get().pendingScrollToSelectedTrack) {
+      set({ pendingScrollToSelectedTrack: false });
+    }
   },
   setTrackRating: function* (trackID, ratingOutOf100) {
     const { getTrackDef, writeAudioFileTag } = get();
@@ -214,7 +257,8 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
       }
 
       // validate that the currently selected track ID (possibly loaded from local storage) exists in the newly loaded library
-      const { selectedTrackId } = get();
+      const { selectedTrackId, selectedTrackPlaylistId } = get();
+      const loadedPlaylists = getLibraryPlaylists(data.library);
       if (selectedTrackId != null) {
         const trackDef = data.library.Tracks[selectedTrackId];
 
@@ -223,7 +267,12 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
           log.trace(
             `[client] previous selectedTrackId '${selectedTrackId.toString()}' does not exist in current library`,
           );
-          set({ selectedTrackId: undefined });
+          set({ selectedTrackId: undefined, selectedTrackPlaylistId: undefined });
+        } else if (
+          selectedTrackPlaylistId !== undefined &&
+          !(selectedTrackPlaylistId in loadedPlaylists)
+        ) {
+          set({ selectedTrackPlaylistId: undefined });
         }
       }
 
@@ -236,7 +285,7 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
         state.startAudioFilesServer();
         state.libraryLoadingState = "loaded";
         state.library = data.library;
-        state.libraryPlaylists = getLibraryPlaylists(data.library);
+        state.libraryPlaylists = loadedPlaylists;
         state.libraryPlaylistsContainingTrack = getLibraryPlaylistsContainingTrack(data.library);
       });
     } catch (e) {
@@ -298,6 +347,8 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
       libraryLoadingState: "none",
       selectedPlaylistId: undefined,
       selectedTrackId: undefined,
+      selectedTrackPlaylistId: undefined,
+      pendingScrollToSelectedTrack: false,
     });
     get().stopAudioFilesServer();
   },
