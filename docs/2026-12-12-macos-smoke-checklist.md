@@ -42,3 +42,8 @@ Run this checklist on an Apple Silicon (`darwin-arm64`) Mac after merging or che
 ## 7. Non-Regression Gate
 
 - [ ] Verify the **Discogs genre fetch** workflow (PR #486) continues to fetch and write genre tags cleanly.
+
+## 8. Phase 2 Glide DataEditor Drag-and-Drop Spike Outcome
+
+- **Decision:** Keep `@glideapps/glide-data-grid` for TrackTable and ship deterministic manual playlist reordering via `⌥↑` / `⌥↓` keyboard shortcuts plus Actions Drawer **Move Up / Move Down** and **Add to Playlist** controls (`playlists:reorderTracks`, `playlists:addTracks`) instead of HTML5 canvas row-drag out of Glide's `<canvas>` surface.
+- **Stack note:** Approved by user to keep the follow-up Phases 1b–3 UI integration commits on top of the stack in PR #494 (`feat/phase-4-smart-playlists-dupes`).
