@@ -20,6 +20,8 @@ export const TOKENS = {
     secondary: "#c9cad0",
     muted: "#8b8d96",
     disabled: "#5a5c64",
+    accent: "#8e9aff",
+    warm: "#ffae93",
   },
   border: {
     subtle: "rgba(255,255,255,0.05)",
@@ -207,6 +209,8 @@ const LIGHT_OVERRIDES = {
     secondary: "#2c2f37",
     muted: "#5d6170",
     disabled: "#9ea1ab",
+    accent: "#3b48bf",
+    warm: "#9c4426",
   },
   border: {
     subtle: "rgba(0,0,0,0.05)",
@@ -214,7 +218,7 @@ const LIGHT_OVERRIDES = {
     strong: "rgba(0,0,0,0.18)",
   },
   semantic: {
-    success: "#16a34a",
+    success: "#15803d",
     warning: "#b45309",
     danger: "#dc2626",
     dangerHover: "#ef4444",
@@ -224,7 +228,7 @@ const LIGHT_OVERRIDES = {
   fg: {
     onAccent: "#ffffff",
     onWarm: "#2a0e05",
-    onDanger: "#1a0606",
+    onDanger: "#ffffff",
   },
   overlay: {
     whiteSubtle: "rgba(0,0,0,0.04)",

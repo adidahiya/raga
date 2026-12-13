@@ -65,7 +65,7 @@ export const SelectItem = React.forwardRef<
       "relative flex cursor-default select-none items-center gap-control-gap rounded-sm py-select-item-py pl-select-item-pl pr-select-item-pr",
       "text-body text-text-secondary outline-none",
       "data-[highlighted]:bg-overlay-white-subtle data-[highlighted]:text-text-primary",
-      "data-[state=checked]:text-accent-100",
+      "data-[state=checked]:text-text-accent data-[state=checked]:font-medium",
       className,
     )}
     {...props}

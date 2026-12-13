@@ -1,5 +1,7 @@
 .container {
-  height: calc(100vh - 40px);
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 5px;
 }
 
 .emptyState {

@@ -127,6 +127,7 @@ function UIFontFormGroup() {
     <div className="flex items-center justify-between gap-4">
       <span className="text-body-sm">UI font</span>
       <SegmentedControl
+        size="sm"
         onChange={handleValueChange}
         data={FONT_WEIGHT_OPTIONS}
         value={fontWeight}
@@ -164,6 +165,7 @@ function ThemeFormGroup() {
     <div className="flex items-center justify-between gap-4">
       <span className="text-body-sm">Theme</span>
       <SegmentedControl
+        size="sm"
         onChange={handleValueChange}
         data={THEME_OPTIONS}
         value={userThemePreference}

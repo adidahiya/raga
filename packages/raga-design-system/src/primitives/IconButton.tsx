@@ -14,10 +14,10 @@ export const iconButtonVariants = cva(
     variants: {
       variant: {
         primary: cn(
-          "bg-accent-500 text-fg-on-accent border border-accent-400",
+          "bg-accent-600 text-fg-on-accent border border-accent-500",
           "shadow-icon-pill-glow",
-          "hover:bg-accent-400 active:bg-accent-600",
-          "disabled:bg-accent-500/40 disabled:border-accent-400/40 disabled:text-fg-on-accent/70 disabled:shadow-none",
+          "hover:bg-accent-500 active:bg-accent-700",
+          "disabled:bg-accent-600/40 disabled:border-accent-500/40 disabled:text-fg-on-accent/70 disabled:shadow-none",
         ),
         secondary: cn(
           "bg-overlay-white-soft text-text-primary border border-border-default",

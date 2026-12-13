@@ -13,7 +13,7 @@ const toggleGroupVariants = cva(
     variants: {
       variant: {
         default: "",
-        segmented: cn("bg-overlay-white-soft border border-border-default rounded-md p-1 gap-0"),
+        segmented: cn("bg-overlay-white-soft border border-border-default rounded-md p-0.5 gap-0"),
       },
       size: {
         sm: "",
@@ -28,7 +28,7 @@ const toggleGroupVariants = cva(
 const toggleGroupItemVariants = cva(
   cn(
     "inline-flex items-center justify-center gap-control-gap rounded-sm",
-    "text-body text-text-secondary outline-none transition-colors select-none",
+    "font-sans font-medium text-text-secondary outline-none transition-colors select-none",
     "focus-visible:focus-ring",
     "disabled:opacity-40 disabled:pointer-events-none",
   ),
@@ -38,20 +38,25 @@ const toggleGroupItemVariants = cva(
         default: cn(
           "px-control-px bg-overlay-white-soft border border-border-default",
           "hover:bg-overlay-white-fill",
-          "data-[state=on]:bg-accent-500 data-[state=on]:text-fg-on-accent data-[state=on]:border-accent-400",
+          "data-[state=on]:bg-accent-600 data-[state=on]:text-fg-on-accent data-[state=on]:border-accent-500",
         ),
         segmented: cn(
-          "px-control-px bg-transparent border border-transparent",
+          "bg-transparent border border-transparent",
           "hover:text-text-primary",
-          "data-[state=on]:bg-surface-3 data-[state=on]:text-text-primary data-[state=on]:border-border-default data-[state=on]:shadow-sm",
+          "data-[state=on]:bg-surface-0 data-[state=on]:text-text-primary data-[state=on]:border-border-default data-[state=on]:shadow-xs",
         ),
       },
       size: {
-        sm: "h-control-sm",
-        md: "h-control-md",
-        lg: "h-control-lg",
+        sm: "h-control-sm text-body-sm",
+        md: "h-control-md text-body",
+        lg: "h-control-lg text-body",
       },
     },
+    compoundVariants: [
+      { variant: "segmented", size: "sm", className: "h-6 px-2.5" },
+      { variant: "segmented", size: "md", className: "h-7 px-3" },
+      { variant: "segmented", size: "lg", className: "h-9 px-3.5" },
+    ],
     defaultVariants: { variant: "default", size: "md" },
   },
 );

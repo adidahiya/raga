@@ -71,7 +71,7 @@ export default function AudioFilesServerControls() {
       <span className="text-body-sm text-text-muted">Audio server</span>
       <Popover>
         <PopoverTrigger asChild>
-          <button type="button" className="cursor-pointer bg-transparent p-0 border-0">
+          <button type="button" className="inline-flex cursor-pointer border-0 bg-transparent p-0">
             <Badge
               variant={status === "failed" || status === "started" ? "neutral" : "accent"}
               className={badgeToneClass}

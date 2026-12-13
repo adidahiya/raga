@@ -18,6 +18,8 @@
   --text-secondary: #c9cad0;
   --text-muted: #8b8d96;
   --text-disabled: #5a5c64;
+  --text-accent: #8e9aff;
+  --text-warm: #ffae93;
 
   /* borders */
   --border-subtle: rgba(255,255,255,0.05);
@@ -262,6 +264,8 @@
   --text-secondary: #2c2f37;
   --text-muted: #5d6170;
   --text-disabled: #9ea1ab;
+  --text-accent: #3b48bf;
+  --text-warm: #9c4426;
 
   /* borders */
   --border-subtle: rgba(0,0,0,0.05);
@@ -293,7 +297,7 @@
   --accent2-900: #6e2f17;
 
   /* semantic */
-  --semantic-success: #16a34a;
+  --semantic-success: #15803d;
   --semantic-warning: #b45309;
   --semantic-danger: #dc2626;
   --semantic-danger-hover: #ef4444;
@@ -303,7 +307,7 @@
   /* foreground on tinted surfaces */
   --fg-on-accent: #ffffff;
   --fg-on-warm: #2a0e05;
-  --fg-on-danger: #1a0606;
+  --fg-on-danger: #ffffff;
 
   /* overlays / scrims */
   --overlay-white-subtle: rgba(0,0,0,0.04);

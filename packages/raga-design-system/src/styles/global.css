@@ -28,6 +28,8 @@
   --color-text-secondary: var(--text-secondary);
   --color-text-muted: var(--text-muted);
   --color-text-disabled: var(--text-disabled);
+  --color-text-accent: var(--text-accent);
+  --color-text-warm: var(--text-warm);
 
   --color-border-subtle: var(--border-subtle);
   --color-border-default: var(--border-default);
@@ -232,4 +234,9 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-leading);
 }

@@ -65,9 +65,9 @@ function PlaylistTable({
         <>
           <div className={styles.header}>
             <div className={styles.headerContent}>
-              <span>
+              <span className="text-body font-medium text-text-primary">
                 Playlists{" "}
-                <span className="text-body-sm text-text-muted">
+                <span className="text-body-sm font-normal text-text-muted">
                   ({formatStatNumber(numTotalPlaylists)})
                 </span>
               </span>

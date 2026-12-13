@@ -304,7 +304,7 @@ function ControlledTree<T extends object>({
               handleSelectAllChange(next === true);
             }}
           />
-          <span className="pl-1.5 font-semibold">Select all</span>
+          <span className="pl-1.5 text-body font-medium text-text-primary">Select all</span>
         </div>
       )}
       <Tree

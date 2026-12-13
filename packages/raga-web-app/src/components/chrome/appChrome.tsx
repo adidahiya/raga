@@ -27,13 +27,13 @@ export default function AppChrome() {
     >
       <div
         className={classNames(
-          "flex h-[30px] flex-nowrap items-center gap-3 p-[5px]",
+          "flex flex-nowrap items-center gap-3 px-2 py-1",
           styles.appChromeGroup,
         )}
       >
         {isLibraryLoaded && <WorkspaceModeControl />}
       </div>
-      <div className={classNames("flex items-center gap-2 p-[5px]", styles.appChromeGroup)}>
+      <div className={classNames("flex items-center gap-2 px-2 py-1", styles.appChromeGroup)}>
         <LibraryControls />
         <Separator orientation="vertical" className="h-4" />
         <UserSettingsDropdown />
