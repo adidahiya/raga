@@ -17,6 +17,7 @@ const OMIT_FROM_PERSISTENCE: (keyof AppState)[] = [
   "audioPlaybackRate",
   "analyzerStatus",
   "analysisQueue",
+  "genreFetchQueue",
   "audioFilesServerStatus",
   "libraryLoadingState",
   "libraryWriteState",

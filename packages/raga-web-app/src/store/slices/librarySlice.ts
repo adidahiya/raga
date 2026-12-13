@@ -68,6 +68,7 @@ export interface LibraryActions {
   clearPendingScrollToSelectedTrack: () => void;
   setTrackRating: (trackId: number, rating: number) => Operation<void>;
   setLibraryTrackHasNoDiscogsGenre: (trackId: number) => void;
+  clearLibraryTrackHasNoDiscogsGenre: (trackId: number) => void;
 }
 
 export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActions> = (
@@ -196,7 +197,17 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
   },
   setLibraryTrackHasNoDiscogsGenre: (trackId: number) => {
     set((state) => {
-      state.libraryTrackIdsWithoutDiscogsGenres.push(trackId);
+      if (!state.libraryTrackIdsWithoutDiscogsGenres.includes(trackId)) {
+        state.libraryTrackIdsWithoutDiscogsGenres.push(trackId);
+      }
+    });
+  },
+  clearLibraryTrackHasNoDiscogsGenre: (trackId: number) => {
+    set((state) => {
+      const idx = state.libraryTrackIdsWithoutDiscogsGenres.indexOf(trackId);
+      if (idx !== -1) {
+        state.libraryTrackIdsWithoutDiscogsGenres.splice(idx, 1);
+      }
     });
   },
 
@@ -339,6 +350,7 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
 
   unloadSwinsianLibrary: () => {
     get().cancelAnalysisQueue();
+    get().cancelGenreFetchQueue();
     set({
       library: undefined,
       libraryInputFilepath: undefined,

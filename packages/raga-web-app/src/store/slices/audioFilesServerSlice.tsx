@@ -246,6 +246,12 @@ export const createAudioFilesServerSlice: AppStoreSliceCreator<
               break;
             case "Genre":
               state.library!.Tracks[trackID].Genre = newValue as string | undefined;
+              if (typeof newValue === "string" && newValue.trim().length > 0) {
+                const idx = state.libraryTrackIdsWithoutDiscogsGenres.indexOf(trackID);
+                if (idx !== -1) {
+                  state.libraryTrackIdsWithoutDiscogsGenres.splice(idx, 1);
+                }
+              }
               break;
             default:
               return;
@@ -266,8 +272,14 @@ export const createAudioFilesServerSlice: AppStoreSliceCreator<
       }
 
       log.debug(`[client] getting Discogs genres for ${trackDef.Artist} - ${trackDef.Name}`);
-      const genres = yield* getDiscogsGenreTagsRequest(serverBaseURL, trackDef);
-      return genres;
+      const result = yield* getDiscogsGenreTagsRequest(serverBaseURL, trackDef);
+      if (result.status === "found") {
+        return result.genres;
+      }
+      if (result.status === "not_found") {
+        return [];
+      }
+      return undefined;
     },
   };
 };
