@@ -1,4 +1,4 @@
-# Raga — Claude Code Guide
+# Raga — Agent Guide
 
 Raga is a music library management suite for DJs. It imports music libraries from
 [Swinsian](https://swinsian.com/), analyzes tracks (BPM, metadata), and exports
