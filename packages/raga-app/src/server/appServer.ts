@@ -1,4 +1,6 @@
 import { writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 import {
   convertSwinsianToItunesXmlLibrary,
@@ -13,6 +15,7 @@ import {
   type LoadedSwinsianLibraryEventPayload,
   type LoadSwinsianLibraryOptions,
   type MusicAppLibraryPlist,
+  type RpcRequestEnvelope,
   ServerEventChannel,
   type SwinsianLibraryPlist,
   type WriteAudioFileTagCompleteEventPayload,
@@ -24,12 +27,55 @@ import { serializeError } from "serialize-error";
 
 import { type AudioFilesServer, startAudioFilesServer } from "./audioFilesServer";
 import { log } from "./common/serverLogger";
+import { NativeLibraryStore } from "./db/libraryStore";
 import { computeLibraryMetadata } from "./libraryMeta/computeLibraryMetadata";
+import { UtilityRpcRouter } from "./rpcRouter";
+import { VolumeStatusMonitor } from "./volumeStatus";
 import { writeAudioFileTag } from "./writeAudioFileTag";
 
 let library: SwinsianLibraryPlist | undefined;
+let libraryStore: NativeLibraryStore | undefined;
+let volumeStatusMonitor: VolumeStatusMonitor | undefined;
+let rpcRouter: UtilityRpcRouter | undefined;
+
+function resolveUserDataDir(): string {
+  return process.env.RAGA_USER_DATA_DIR ?? path.join(os.homedir(), ".raga-app");
+}
 
 export function initAppServer() {
+  const userDataDir = resolveUserDataDir();
+  const dbPath = path.join(userDataDir, "raga.db");
+  const artworkDir = path.join(userDataDir, "artwork");
+
+  libraryStore = new NativeLibraryStore({ dbPath });
+  volumeStatusMonitor = new VolumeStatusMonitor({
+    store: libraryStore,
+    onStatusChanged: (volumeStatusByPath) => {
+      process.parentPort.postMessage({
+        channel: ServerEventChannel.VOLUME_STATUS_CHANGED,
+        data: { volumeStatusByPath },
+      });
+    },
+  });
+  volumeStatusMonitor.start();
+
+  rpcRouter = new UtilityRpcRouter({
+    store: libraryStore,
+    volumeStatus: volumeStatusMonitor,
+    emitPush: (channel, data) => {
+      process.parentPort.postMessage({ channel, data });
+    },
+  });
+
+  // Start always-on audio & artwork HTTP server unconditionally at utility process boot
+  void run(function* () {
+    yield* handleAudioFilesServerStart({
+      store: libraryStore,
+      volumeStatus: volumeStatusMonitor,
+      artworkDir,
+    });
+  });
+
   // N.B. this event handler must be a regular function, not an Operation, to ensure that it is run
   // and not simply defined as a generator function
   process.parentPort.on("message", function ({ data: event }: ClientMessageEvent) {
@@ -40,6 +86,18 @@ export function initAppServer() {
       case ClientEventChannel.APP_SERVER_PING:
         process.parentPort.postMessage({ channel: ServerEventChannel.APP_SERVER_READY });
         break;
+      case ClientEventChannel.RPC_REQUEST: {
+        const envelope = event.data as RpcRequestEnvelope;
+        if (rpcRouter !== undefined) {
+          void rpcRouter.handleEnvelope(envelope).then((response) => {
+            process.parentPort.postMessage({
+              channel: ServerEventChannel.RPC_RESPONSE,
+              data: response,
+            });
+          });
+        }
+        break;
+      }
       case ClientEventChannel.LOAD_SWINSIAN_LIBRARY:
         handleLoadSwinsianLibrary(event.data as ClientEventPayloadMap[typeof event.channel]);
         break;
@@ -48,9 +106,12 @@ export function initAppServer() {
         break;
       case ClientEventChannel.AUDIO_FILES_SERVER_START:
         void run(function* () {
-          yield* handleAudioFilesServerStart(
-            event.data as ClientEventPayloadMap[typeof event.channel],
-          );
+          yield* handleAudioFilesServerStart({
+            ...(event.data as AudioFilesServerStartOptions),
+            store: libraryStore,
+            volumeStatus: volumeStatusMonitor,
+            artworkDir,
+          });
         });
         break;
       case ClientEventChannel.AUDIO_FILES_SERVER_STOP:
@@ -104,7 +165,9 @@ function handleWriteAudioFileTag(options: WriteAudioFileTagOptions) {
 
 let audioFilesServer: AudioFilesServer | undefined;
 
-function* handleAudioFilesServerStart(options: AudioFilesServerStartOptions): Operation<void> {
+function* handleAudioFilesServerStart(
+  options: Parameters<typeof startAudioFilesServer>[0],
+): Operation<void> {
   audioFilesServer = yield* startAudioFilesServer({
     ...options,
     onReady: (startedInfo) => {

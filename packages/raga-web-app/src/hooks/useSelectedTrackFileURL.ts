@@ -23,11 +23,23 @@ export default function useSelectedTrackFileURL() {
   const audioFilesRootFolder = appStore.use.audioFilesRootFolder();
   const audioConvertedFileURLs = appStore.use.audioConvertedFileURLs();
   const convertTrackToMP3 = appStore.use.convertTrackToMP3();
+  const selectedTrackId = appStore.use.selectedTrackId();
+  const tracksById = appStore.use.tracksById();
+  const nativeTrack = selectedTrackId !== undefined ? tracksById[selectedTrackId] : undefined;
   const trackDef = useSelectedTrackDef();
   const [selectedFileURL, setSelectedFileURL] = useState<string | undefined>(undefined);
 
   useTaskEffect(
     function* () {
+      if (nativeTrack !== undefined) {
+        const needsMp3Transcode = !isSupportedWebAudioFileFormat(nativeTrack.location);
+        const query = needsMp3Transcode ? "?as=mp3" : "";
+        setSelectedFileURL(
+          `http://localhost:${serverPort.toString()}/audio/${nativeTrack.id.toString()}${query}`,
+        );
+        return;
+      }
+
       if (trackDef === undefined) {
         return undefined;
       }
@@ -52,7 +64,7 @@ export default function useSelectedTrackFileURL() {
         setSelectedFileURL(convertedTrackURL);
       }
     },
-    [trackDef, audioFilesRootFolder, audioConvertedFileURLs, convertTrackToMP3],
+    [nativeTrack, trackDef, audioFilesRootFolder, audioConvertedFileURLs, convertTrackToMP3],
   );
 
   return selectedFileURL;

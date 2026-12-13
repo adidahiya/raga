@@ -25,6 +25,21 @@ const OMIT_FROM_PERSISTENCE: (keyof AppState)[] = [
   "library",
   "pendingScrollToSelectedTrack",
   "waveSurfer",
+  // Native library sync cursors and server-authoritative data MUST NOT be persisted
+  "serverEpoch",
+  "lastAppliedRevision",
+  "nativeLibraryStatus",
+  "tracksById",
+  "excludedTracksCount",
+  "playlistsById",
+  "playlistIdsByTrackId",
+  "smartPlaylistTrackIdsById",
+  "smartPlaylistCountsById",
+  "dirtyTagCount",
+  "watchedFolders",
+  "volumeStatusByPath",
+  "scanProgressByFolderId",
+  "formatSwapCandidateCount",
 ];
 
 // Removed persisted keys stripped on rehydration so old localStorage entries do not linger

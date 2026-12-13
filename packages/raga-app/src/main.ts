@@ -6,12 +6,14 @@ import { platform } from "node:process";
 import {
   ClientEventChannel,
   isServerEventChannel,
+  MainInvokeChannel,
   type OpenFileLocationOptions,
 } from "@adahiya/raga-types";
 import { cyan } from "ansis";
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   screen,
   shell,
@@ -67,7 +69,56 @@ const createWindow = async () => {
   serverProcess = utilityProcess.fork(resolve(__dirname, "./server.js"), [], {
     serviceName: "server",
     stdio: "inherit",
+    env: {
+      ...process.env,
+      RAGA_USER_DATA_DIR: app.getPath("userData"),
+    },
   });
+
+  ipcMain.handle(MainInvokeChannel.DIALOG_OPEN_FOLDER, async () => {
+    const result = await dialog.showOpenDialog({
+      properties: ["openDirectory"],
+    });
+    return result.canceled ? null : (result.filePaths[0] ?? null);
+  });
+
+  ipcMain.handle(MainInvokeChannel.DIALOG_OPEN_AUDIO_FILE, async () => {
+    const result = await dialog.showOpenDialog({
+      properties: ["openFile"],
+      filters: [
+        {
+          name: "Audio Files",
+          extensions: ["mp3", "aiff", "aif", "flac", "wav", "m4a", "aac", "ogg"],
+        },
+      ],
+    });
+    return result.canceled ? null : (result.filePaths[0] ?? null);
+  });
+
+  ipcMain.handle(MainInvokeChannel.DIALOG_OPEN_SWINSIAN_XML, async () => {
+    const result = await dialog.showOpenDialog({
+      properties: ["openFile"],
+      filters: [{ name: "Swinsian XML", extensions: ["xml"] }],
+    });
+    return result.canceled ? null : (result.filePaths[0] ?? null);
+  });
+
+  ipcMain.handle(
+    MainInvokeChannel.SHELL_REVEAL_FILES,
+    (_event, payload: { filepaths?: string[] } | undefined) => {
+      const filepaths = payload?.filepaths ?? [];
+      if (filepaths.length === 0) {
+        return { revealed: 0 };
+      }
+      if (filepaths.length === 1) {
+        shell.showItemInFolder(filepaths[0]);
+        return { revealed: 1 };
+      }
+      // Reveal the first file in Finder for multi-file batches
+      shell.showItemInFolder(filepaths[0]);
+      return { revealed: filepaths.length };
+    },
+  );
 
   const clientEventsToHandleInMainProcess: ClientEventChannel[] = [
     ClientEventChannel.OPEN_FILE_LOCATION,
