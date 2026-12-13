@@ -1,4 +1,4 @@
-import type { TreeNodeData, UseTreeReturnType } from "@mantine/core";
+import type { TreeNodeData, UseTreeReturnType } from "@adahiya/raga-design-system";
 
 export type TreeSelectionMode = "single" | "multiple" | "none";
 

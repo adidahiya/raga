@@ -1,4 +1,4 @@
-import { Rating } from "@mantine/core";
+import { Rating } from "@adahiya/raga-design-system";
 
 import { useOperationCallback } from "../../hooks";
 import { appStore } from "../../store/appStore";

@@ -1,4 +1,4 @@
-import { useHotkeys } from "@mantine/hooks";
+import { useHotkeys } from "@adahiya/raga-design-system/hooks";
 import { useCallback } from "react";
 
 import { useOperationCallback } from "../../hooks";

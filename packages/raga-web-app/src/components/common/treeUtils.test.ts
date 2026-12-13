@@ -1,4 +1,4 @@
-import type { UseTreeReturnType } from "@mantine/core";
+import type { UseTreeReturnType } from "@adahiya/raga-design-system";
 import { describe, expect, it, vi } from "vitest";
 
 import {

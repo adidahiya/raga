@@ -1,3 +1,4 @@
+import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import htmlPlugin from "vite-plugin-html-config";
@@ -9,6 +10,7 @@ export default defineConfig({
       // No electron-specific scripts for the standalone web app
     }),
     react(),
+    tailwindcss(),
   ],
   publicDir: "./src/assets",
   build: {

@@ -1,15 +1,12 @@
 import {
-  ActionIcon,
   Badge,
-  Box,
-  ButtonGroup,
-  Group,
-  Menu,
-  Text,
-  TextInput,
-  Tooltip,
-  useMantineTheme,
-} from "@mantine/core";
+  IconButton,
+  Input,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Spinner,
+} from "@adahiya/raga-design-system";
 import { run } from "effection";
 import { useCallback } from "react";
 import {
@@ -25,7 +22,7 @@ import { useInterval } from "usehooks-ts";
 
 import { AUDIO_FILES_SERVER_PING_INTERVAL } from "../../common/constants";
 import { appStore } from "../../store/appStore";
-import styles from "./audioFilesServerControls.module.scss";
+import SimpleTooltip from "../common/SimpleTooltip";
 
 export default function AudioFilesServerControls() {
   const status = appStore.use.audioFilesServerStatus();
@@ -62,49 +59,40 @@ export default function AudioFilesServerControls() {
       <IoCheckmark />
     ) : undefined;
 
-  const { lineHeights } = useMantineTheme();
+  const badgeToneClass =
+    status === "failed"
+      ? "text-danger border-danger/30 bg-danger/10"
+      : status === "started"
+        ? "text-success border-success/30 bg-success/10"
+        : undefined;
 
   return (
-    <Group gap="xs" align="center" justify="space-between">
-      <Text component="span" c="dimmed" size="sm">
-        Audio server
-      </Text>
-      <Menu
-        position="bottom"
-        withArrow={true}
-        arrowSize={12}
-        offset={{ mainAxis: 10, crossAxis: 6 }}
-      >
-        <Menu.Target>
-          <Badge
-            size="sm"
-            variant="light"
-            leftSection={statusIcon}
-            rightSection={<IoChevronDown />}
-            color={status === "failed" ? "red" : status === "started" ? "green" : "blue"}
-            radius="sm"
-          >
-            {statusText}
-          </Badge>
-        </Menu.Target>
-        <Menu.Dropdown>
-          <Group grow={true} gap="xs">
-            <TextInput
-              value={rootFolder}
-              onChange={handleRootFolderInputChange}
-              color={status === "failed" ? "red" : status === "started" ? "green" : undefined}
-              className={styles.input}
-              size="sm"
-              label="Root folder"
-            />
-            {/* Account for line height of text input label */}
-            <Box mt={`${lineHeights.xl}em`}>
-              <AudioFilesServerButtons />
-            </Box>
-          </Group>
-        </Menu.Dropdown>
-      </Menu>
-    </Group>
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-body-sm text-text-muted">Audio server</span>
+      <Popover>
+        <PopoverTrigger asChild>
+          <button type="button" className="inline-flex cursor-pointer border-0 bg-transparent p-0">
+            <Badge
+              variant={status === "failed" || status === "started" ? "neutral" : "accent"}
+              className={badgeToneClass}
+            >
+              {statusIcon}
+              {statusText}
+              <IoChevronDown />
+            </Badge>
+          </button>
+        </PopoverTrigger>
+        <PopoverContent sideOffset={10} align="end" className="p-3">
+          <div className="flex items-end gap-2">
+            <label className="flex flex-col gap-1 min-w-[300px]">
+              <span className="text-body-sm font-medium text-text-primary">Root folder</span>
+              <Input value={rootFolder} onChange={handleRootFolderInputChange} />
+            </label>
+            <AudioFilesServerButtons />
+          </div>
+        </PopoverContent>
+      </Popover>
+    </div>
   );
 }
 
@@ -113,36 +101,47 @@ function AudioFilesServerButtons() {
   const startServer = appStore.use.startAudioFilesServer();
   const stopServer = appStore.use.stopAudioFilesServer();
 
+  const startTooltip =
+    status === "started"
+      ? "Restart audio files server"
+      : status === "failed"
+        ? "Failed to start audio files server, click to restart"
+        : status === "stopped"
+          ? "Start audio files server"
+          : "Starting audio files server...";
+
   return (
-    <ButtonGroup>
-      <Tooltip
-        position="top"
-        label={
-          status === "started"
-            ? "Restart audio files server"
-            : status === "failed"
-              ? "Failed to start audio files server, click to restart"
-              : status === "stopped"
-                ? "Start audio files server"
-                : "Starting audio files server..."
-        }
-      >
-        <ActionIcon
-          variant="subtle"
-          color={status === "started" ? "blue" : "gray"}
-          loading={status === "starting"}
+    <div className="inline-flex items-center gap-1">
+      <SimpleTooltip side="top" label={startTooltip}>
+        <IconButton
+          variant="ghost"
+          size="md"
+          aria-label={startTooltip}
+          disabled={status === "starting"}
           onClick={startServer}
         >
-          {status === "started" ? <IoRefresh /> : status === "failed" ? <IoRefresh /> : <IoPlay />}
-        </ActionIcon>
-      </Tooltip>
+          {status === "starting" ? (
+            <Spinner size="xs" />
+          ) : status === "started" || status === "failed" ? (
+            <IoRefresh />
+          ) : (
+            <IoPlay />
+          )}
+        </IconButton>
+      </SimpleTooltip>
       {status === "started" && (
-        <Tooltip position="top" label="Stop audio files server">
-          <ActionIcon variant="subtle" color="red" onClick={stopServer}>
+        <SimpleTooltip side="top" label="Stop audio files server">
+          <IconButton
+            variant="ghost"
+            size="md"
+            className="text-danger hover:text-danger"
+            aria-label="Stop audio files server"
+            onClick={stopServer}
+          >
             <IoStop />
-          </ActionIcon>
-        </Tooltip>
+          </IconButton>
+        </SimpleTooltip>
       )}
-    </ButtonGroup>
+    </div>
   );
 }

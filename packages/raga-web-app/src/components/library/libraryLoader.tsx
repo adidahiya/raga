@@ -1,4 +1,5 @@
-import { Progress, Stack } from "@mantine/core";
+import { Progress } from "@adahiya/raga-design-system";
+import classNames from "classnames";
 import { IoMusicalNotes, IoWarning } from "react-icons/io5";
 
 import { useTaskEffect } from "../../hooks";
@@ -23,7 +24,7 @@ export default function LibraryLoader(props: { children: React.ReactNode }) {
   );
 
   return (
-    <Stack className={styles.container} gap={0} px={5}>
+    <div className={classNames("flex flex-col gap-0 px-[5px]", styles.container)}>
       {libraryState === "none" ? (
         <EmptyState
           className={styles.emptyState}
@@ -38,7 +39,7 @@ export default function LibraryLoader(props: { children: React.ReactNode }) {
           title="Loading Swinsian library..."
           icon={<IoMusicalNotes size={48} />}
         >
-          <Progress size="sm" color="blue" animated={true} value={100} />
+          <Progress size="sm" color="accent" animated={true} value={100} className="w-64" />
         </EmptyState>
       ) : libraryState === "error" ? (
         <EmptyState
@@ -49,6 +50,6 @@ export default function LibraryLoader(props: { children: React.ReactNode }) {
       ) : (
         <div className={styles.libraryLoaded}>{props.children}</div>
       )}
-    </Stack>
+    </div>
   );
 }

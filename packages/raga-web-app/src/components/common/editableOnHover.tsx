@@ -1,5 +1,4 @@
-import { Button, Loader, TextInput } from "@mantine/core";
-import { Text } from "@mantine/core";
+import { Button, Input, Spinner } from "@adahiya/raga-design-system";
 import classNames from "classnames";
 import type { Operation } from "effection";
 import { useCallback, useRef, useState } from "react";
@@ -49,9 +48,7 @@ export default function EditableOnHover<T extends string | number>({
   );
 
   const handleInputKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter") {
-      event.currentTarget.blur();
-    } else if (event.key === "Escape") {
+    if (event.key === "Enter" || event.key === "Escape") {
       event.currentTarget.blur();
     }
   }, []);
@@ -78,14 +75,13 @@ export default function EditableOnHover<T extends string | number>({
 
   const valueAndEditableContent = (
     <>
-      <Text component="div" c={value == null ? "dimmed" : undefined} className={styles.value}>
+      <div className={classNames(styles.value, { "text-text-muted": value == null })}>
         {value ?? placeholder}
-      </Text>
+      </div>
 
       <div className={styles.editInput}>
-        <TextInput
-          size="compact-sm"
-          radius="sm"
+        <Input
+          className="h-6 text-body-sm"
           defaultValue={value === undefined ? "" : value.toString()}
           onBlur={handleInputBlur}
           onChange={handleInputChange}
@@ -95,13 +91,7 @@ export default function EditableOnHover<T extends string | number>({
       </div>
       <div className={styles.editButtonContainer}>
         {showGradient && <div className={styles.editButtonGradient} />}
-        <Button
-          className={styles.editButton}
-          size="compact-sm"
-          color="gray"
-          variant="subtle"
-          onClick={handleEditClick}
-        >
+        <Button className={styles.editButton} size="sm" variant="ghost" onClick={handleEditClick}>
           Edit
         </Button>
       </div>
@@ -118,7 +108,7 @@ export default function EditableOnHover<T extends string | number>({
         [styles.showGradient]: showGradient,
       })}
     >
-      {isLoading ? <Loader className={styles.spinner} size="xs" /> : valueAndEditableContent}
+      {isLoading ? <Spinner className={styles.spinner} size="xs" /> : valueAndEditableContent}
     </div>
   );
 }

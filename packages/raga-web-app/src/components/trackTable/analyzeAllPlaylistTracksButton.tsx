@@ -1,7 +1,9 @@
-import { Button, Tooltip } from "@mantine/core";
+import { Button, Spinner } from "@adahiya/raga-design-system";
+import classNames from "classnames";
 
 import { useOperationCallback } from "../../hooks";
 import { appStore } from "../../store/appStore";
+import SimpleTooltip from "../common/SimpleTooltip";
 import styles from "./trackTable.module.scss";
 
 export interface AnalyzeAllPlaylistTracksButtonProps {
@@ -21,24 +23,24 @@ export default function AnalyzeAllPlaylistTracksButton({
     [analyzePlaylist, playlistId],
   );
   const buttonDisabled = audioFilesServerStatus !== "started";
+  const isBusy = analyzerStatus === "busy";
 
   return (
-    <Tooltip
+    <SimpleTooltip
       label={buttonDisabled ? "Disconnected from audio files server" : undefined}
       disabled={!buttonDisabled}
-      position="top"
+      side="top"
     >
       <Button
-        className={styles.analyzeAllButton}
-        disabled={buttonDisabled}
-        variant="subtle"
-        size="compact-sm"
-        fullWidth={true}
-        loading={analyzerStatus === "busy"}
+        className={classNames("w-full", styles.analyzeAllButton)}
+        disabled={buttonDisabled || isBusy}
+        variant="ghost"
+        size="sm"
         onClick={handleAnalyzeClick}
       >
+        {isBusy && <Spinner size="xs" />}
         Analyze all
       </Button>
-    </Tooltip>
+    </SimpleTooltip>
   );
 }

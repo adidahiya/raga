@@ -1,7 +1,7 @@
+import { Popover, PopoverAnchor, PopoverContent } from "@adahiya/raga-design-system";
 import type { TrackDefinition } from "@adahiya/raga-types";
 import { type CellClickedEventArgs } from "@glideapps/glide-data-grid";
-import { useContextMenu } from "mantine-contextmenu";
-import { useCallback } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { appStore } from "../../store/appStore";
 import TrackRowContextMenu from "./trackRowContextMenu";
@@ -14,74 +14,75 @@ export interface UseTrackTableContextMenuOptions {
 export interface UseTrackTableContextMenuReturnValue {
   handleContextMenu: (args: CellClickedEventArgs) => void;
   isContextMenuOpen: boolean;
+  contextMenuElement: React.ReactNode;
 }
 
+interface ContextMenuState {
+  track: TrackDefinition;
+  clientX: number;
+  clientY: number;
+}
+
+interface VirtualAnchor {
+  getBoundingClientRect: () => DOMRect;
+}
+
+/**
+ * Anchors a Radix Popover to virtual pointer coordinates inside the main React tree,
+ * avoiding a separate createRoot() or synthetic DOM events for canvas-rendered rows.
+ */
 export default function useTrackTableContextMenu({
-  containerElement,
   sortedTrackDefs,
 }: UseTrackTableContextMenuOptions): UseTrackTableContextMenuReturnValue {
   const setActiveTrackId = appStore.use.setActiveTrackId();
-  const { showContextMenu, isContextMenuVisible } = useContextMenu();
+  const [menuState, setMenuState] = useState<ContextMenuState | undefined>(undefined);
+  const coordsRef = useRef({ x: 0, y: 0 });
+  const virtualAnchorRef = useRef<VirtualAnchor>({
+    getBoundingClientRect: () =>
+      DOMRect.fromRect({ x: coordsRef.current.x, y: coordsRef.current.y, width: 0, height: 0 }),
+  });
+
+  const handleClose = useCallback(() => {
+    setMenuState(undefined);
+  }, []);
+
+  const handleOpenChange = useCallback((nextOpen: boolean) => {
+    if (!nextOpen) {
+      setMenuState(undefined);
+    }
+  }, []);
 
   const handleContextMenu = useCallback(
     (args: CellClickedEventArgs) => {
       const [_, rowIndex] = args.location;
-
       const newActiveTrackDef = sortedTrackDefs[rowIndex] as TrackDefinition | undefined;
-
       setActiveTrackId(newActiveTrackDef?.["Track ID"]);
 
       if (newActiveTrackDef !== undefined) {
-        // Calculate viewport coordinates: bounds gives absolute cell position, localEvent gives offset within cell
         const clientX = args.bounds.x + args.localEventX;
         const clientY = args.bounds.y + args.localEventY;
-
-        const syntheticMouseEvent = {
-          clientX,
-          clientY,
-          bubbles: true,
-          cancelable: true,
-          view: window,
-          button: 2,
-          buttons: 2,
-          relatedTarget: null,
-          currentTarget: containerElement.current,
-          target: containerElement.current,
-          nativeEvent: new MouseEvent("contextmenu", {
-            clientX,
-            clientY,
-            bubbles: true,
-            cancelable: true,
-            view: window,
-            button: 2,
-            buttons: 2,
-            relatedTarget: null,
-          }),
-          isDefaultPrevented: () => false,
-          isPropagationStopped: () => false,
-          persist: () => {
-            // do nothing
-          },
-          preventDefault: () => {
-            // do nothing
-          },
-          stopPropagation: () => {
-            // do nothing
-          },
-          type: "contextmenu",
-          timeStamp: Date.now(),
-        } as unknown as React.MouseEvent;
-
-        showContextMenu((close) => <TrackRowContextMenu track={newActiveTrackDef} close={close} />)(
-          syntheticMouseEvent,
-        );
+        coordsRef.current = { x: clientX, y: clientY };
+        setMenuState({ track: newActiveTrackDef, clientX, clientY });
       }
     },
-    [containerElement, setActiveTrackId, showContextMenu, sortedTrackDefs],
+    [setActiveTrackId, sortedTrackDefs],
+  );
+
+  const isContextMenuOpen = menuState !== undefined;
+  const contextMenuElement = (
+    <Popover open={isContextMenuOpen} onOpenChange={handleOpenChange}>
+      <PopoverAnchor virtualRef={virtualAnchorRef} />
+      <PopoverContent side="bottom" align="start" sideOffset={0} className="min-w-[200px] p-1">
+        {menuState === undefined ? null : (
+          <TrackRowContextMenu track={menuState.track} close={handleClose} />
+        )}
+      </PopoverContent>
+    </Popover>
   );
 
   return {
     handleContextMenu,
-    isContextMenuOpen: isContextMenuVisible,
+    isContextMenuOpen,
+    contextMenuElement,
   };
 }

@@ -1,5 +1,6 @@
+import { Separator } from "@adahiya/raga-design-system";
 import type { PlaylistDefinition } from "@adahiya/raga-types";
-import { Box, Divider, type MantineStyleProps, Text } from "@mantine/core";
+import classNames from "classnames";
 import { memo, useCallback, useMemo } from "react";
 import { Roarr as log } from "roarr";
 
@@ -12,7 +13,7 @@ import styles from "./playlistTable.module.scss";
 // COMPONENTS
 // -------------------------------------------------------------------------------------------------
 
-interface PlaylistTableProps extends MantineStyleProps {
+interface PlaylistTableProps extends Omit<React.HTMLAttributes<HTMLDivElement>, "onSelect"> {
   /** @default true */
   showHeader?: boolean;
 
@@ -27,6 +28,7 @@ function PlaylistTable({
   showHeader = true,
   selectionMode = "none",
   onSelect,
+  className,
   ...props
 }: PlaylistTableProps) {
   const numTotalPlaylists = Object.keys(appStore.use.libraryPlaylists() ?? {}).length;
@@ -37,7 +39,7 @@ function PlaylistTable({
   const selectedNodeIds = useMemo(() => {
     return selectionMode === "none" || selectedPlaylistId === undefined ? [] : [selectedPlaylistId];
   }, [selectionMode, selectedPlaylistId]);
-  // Selects a playlist in Raga's app store only. Mantine UI selection state is handled
+  // Selects a playlist in Raga's app store only. UI selection state is handled
   // in the Tree component.
   const handleSelect = useCallback(
     (nodes: TreeNode<PlaylistDefinition>[]) => {
@@ -58,20 +60,20 @@ function PlaylistTable({
   );
 
   return (
-    <Box className={styles.playlistTableContainer} {...props}>
+    <div className={classNames(styles.playlistTableContainer, className)} {...props}>
       {showHeader && (
         <>
           <div className={styles.header}>
             <div className={styles.headerContent}>
-              <span>
+              <span className="text-body font-medium text-text-primary">
                 Playlists{" "}
-                <Text component="span" c="dimmed" size="sm">
+                <span className="text-body-sm font-normal text-text-muted">
                   ({formatStatNumber(numTotalPlaylists)})
-                </Text>
+                </span>
               </span>
             </div>
           </div>
-          <Divider orientation="horizontal" />
+          <Separator orientation="horizontal" />
         </>
       )}
       <div className={styles.body}>
@@ -82,7 +84,7 @@ function PlaylistTable({
           onSelect={handleSelect}
         />
       </div>
-    </Box>
+    </div>
   );
 }
 
@@ -93,8 +95,6 @@ export default memo(PlaylistTable);
 
 /**
  * Gets the list of playlist definitions in the music library as tree data nodes.
- *
- * TODO: we can probably just return Mantine tree nodes instead of an intermediate data structure.
  */
 function usePlaylistTreeNodes(): TreeNode<PlaylistDefinition>[] {
   const { Playlists: playlistDefs } = useLibraryOrThrow();

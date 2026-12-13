@@ -1,4 +1,5 @@
-import { Group, Paper, type PaperProps, Stack, Text } from "@mantine/core";
+import { Card, type CardProps } from "@adahiya/raga-design-system";
+import classNames from "classnames";
 import React from "react";
 
 import styles from "./exportView.module.scss";
@@ -8,14 +9,11 @@ import { Transform } from "./transform";
 
 export default function ExportView() {
   return (
-    <Group
-      w="100%"
-      h="100%"
-      gap={5}
-      align="start"
-      justify="flex-start"
-      className={styles.export}
-      wrap="nowrap"
+    <div
+      className={classNames(
+        "flex h-full w-full flex-nowrap items-start justify-start gap-[5px]",
+        styles.export,
+      )}
     >
       <ExportColumn title="Input library">
         <Input />
@@ -28,23 +26,23 @@ export default function ExportView() {
       <ExportColumn title="Export target">
         <Output />
       </ExportColumn>
-    </Group>
+    </div>
   );
 }
 ExportView.displayName = "ExportView";
 
-interface ExportColumnProps extends PaperProps {
+interface ExportColumnProps extends Omit<CardProps, "title"> {
   children: React.ReactNode;
   title?: React.ReactNode;
 }
 
-function ExportColumn({ children, title, ...props }: ExportColumnProps) {
+function ExportColumn({ children, title, className, ...props }: ExportColumnProps) {
   return (
-    <Paper shadow="sm" withBorder radius="sm" className={styles.exportColumn} {...props}>
-      <Stack h="100%">
-        {title && <Text>{title}</Text>}
+    <Card className={classNames(styles.exportColumn, className)} {...props}>
+      <div className="flex h-full flex-col gap-3">
+        {title && <span className="text-body font-medium text-text-primary">{title}</span>}
         {children}
-      </Stack>
-    </Paper>
+      </div>
+    </Card>
   );
 }

@@ -1,15 +1,14 @@
 import {
-  ActionIcon,
   Checkbox,
   getTreeExpandedState,
-  Group,
+  IconButton,
   type RenderTreeNodePayload,
-  Text,
   Tree,
+  type TreeNodeData,
   useTree,
-} from "@mantine/core";
+} from "@adahiya/raga-design-system";
 import classNames from "classnames";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IoChevronDown, IoChevronForward } from "react-icons/io5";
 
 import styles from "./tree.module.scss";
@@ -48,7 +47,7 @@ export interface ControlledTreeProps<T> {
 // -------------------------------------------------------------------------------------------------
 
 /**
- * Wrapper around Mantine's Tree component with controlled state management.
+ * Wrapper around the design-system Tree component with controlled state management.
  *
  * Notable differences from older tree implementations (like Blueprint's Tree component):
  * - Node value string represent not just the id of the current node, but the full path (delimited by
@@ -56,8 +55,8 @@ export interface ControlledTreeProps<T> {
  *
  * Performance notes:
  * - Tree node mapping is memoized solely on `nodes` and builds O(1) lookup maps
- * - Initial expanded/selected state is computed lazily on mount
- * - Hover state updates are suppressed on the Mantine controller so mouseover does not re-render
+ * - Initial expanded/selected/checked state is computed lazily on mount
+ * - Hover state updates are suppressed on the tree controller so mouseover does not re-render
  *   the tree (CSS :hover in tree.module.scss handles hover styling)
  */
 function ControlledTree<T extends object>({
@@ -66,7 +65,7 @@ function ControlledTree<T extends object>({
   selectedNodeIds,
   onSelect,
 }: ControlledTreeProps<T>) {
-  // Convert our node structure to Mantine's expected format once per `nodes` reference
+  // Convert our node structure to TreeNodeData once per `nodes` reference
   const { mantineNodes, numLeafNodes, nodesById, mantineNodesById } = useMemo(
     () => mapNodesToMantineFormat(nodes),
     [nodes],
@@ -77,34 +76,75 @@ function ControlledTree<T extends object>({
     [selectedNodeIds, mantineNodesById],
   );
 
-  // Compute initial Mantine tree state lazily on mount only
+  const controlledCheckedState = useMemo(() => {
+    const checkedValues = new Set<string>();
+    for (const selectedNode of selectedMantineNodes) {
+      collectLeafValues(selectedNode, checkedValues);
+    }
+    return Array.from(checkedValues);
+  }, [selectedMantineNodes]);
+
+  // Compute initial tree state lazily on mount only
   const [initialTreeState] = useState(() => ({
     initialExpandedState: getTreeExpandedState(
       mantineNodes,
       getPathToFirstSelectedNode(selectedNodeIds, nodesById, mantineNodesById),
     ),
     initialSelectedState: selectedMantineNodes.map((node) => node.value),
+    initialCheckedState: controlledCheckedState,
+    multiple: selectionMode === "multiple",
   }));
 
   const tree = useTree(initialTreeState);
   const treeWithoutHover = useMemo(() => withoutHoverState(tree), [tree]);
-  const { select, clearSelected, checkedState, selectedState } = tree;
+  const { select, clearSelected, checkedState, selectedState, setCheckedState } = tree;
 
   const allNodesChecked = checkedState.length === numLeafNodes;
   const someNodesChecked = checkedState.length > 0;
+
+  const previousControlledCheckedState = useRef(controlledCheckedState);
+  const pendingExternalSync = useRef(false);
+  const hasMounted = useRef(false);
+
   useEffect(() => {
-    if (selectionMode === "multiple") {
-      onSelect?.(resolveCheckedNodes(checkedState, nodesById));
+    if (areStringArraysEqual(previousControlledCheckedState.current, controlledCheckedState)) {
+      return;
     }
-  }, [checkedState, nodesById, onSelect, selectionMode]);
+
+    previousControlledCheckedState.current = controlledCheckedState;
+    pendingExternalSync.current = true;
+    if (!areStringArraysEqual(checkedState, controlledCheckedState)) {
+      setCheckedState(controlledCheckedState);
+    }
+  }, [checkedState, controlledCheckedState, setCheckedState]);
+
+  useEffect(() => {
+    if (selectionMode !== "multiple") {
+      return;
+    }
+
+    if (!hasMounted.current) {
+      hasMounted.current = true;
+      return;
+    }
+
+    // Controlled updates are synchronized above and must not echo back to the
+    // consumer. Local checkbox/keyboard changes are the only source of events.
+    if (pendingExternalSync.current || areStringArraysEqual(checkedState, controlledCheckedState)) {
+      pendingExternalSync.current = false;
+      return;
+    }
+
+    onSelect?.(resolveCheckedNodes(checkedState, nodesById));
+  }, [checkedState, controlledCheckedState, nodesById, onSelect, selectionMode]);
 
   // Memoized event handlers to prevent unnecessary closures
-  const handleCheckboxClick = useCallback(
-    (nodeValue: string, checked: boolean) => {
-      if (checked) {
-        tree.uncheckNode(nodeValue);
-      } else {
+  const handleCheckboxChange = useCallback(
+    (nodeValue: string, nextChecked: boolean) => {
+      if (nextChecked) {
         tree.checkNode(nodeValue);
+      } else {
+        tree.uncheckNode(nodeValue);
       }
     },
     [tree],
@@ -135,12 +175,12 @@ function ControlledTree<T extends object>({
     [selectionMode, tree, nodesById, onSelect],
   );
 
-  const handleSelectAllClick = useCallback(
-    (allChecked: boolean) => {
-      if (allChecked) {
-        tree.uncheckAllNodes();
-      } else {
+  const handleSelectAllChange = useCallback(
+    (nextChecked: boolean) => {
+      if (nextChecked) {
         tree.checkAllNodes();
+      } else {
+        tree.uncheckAllNodes();
       }
     },
     [tree],
@@ -160,33 +200,53 @@ function ControlledTree<T extends object>({
             [styles.selectedPath]: selected,
           })}
           onClick={(event: React.MouseEvent<HTMLDivElement>) => {
-            handleSingleSelection(node.value, selected);
             elementProps.onClick(event);
+            handleSingleSelection(node.value, selected);
+          }}
+          onKeyDown={(event) => {
+            elementProps.onKeyDown(event);
+            if (selectionMode === "single" && (event.key === "Enter" || event.key === " ")) {
+              handleSingleSelection(node.value, selected);
+            } else if (
+              selectionMode === "multiple" &&
+              (event.key === "Enter" || event.key === " ")
+            ) {
+              handleCheckboxChange(node.value, !tree.isNodeChecked(node.value));
+            }
           }}
         >
           {selectionMode === "multiple" && (
-            <Checkbox.Indicator
-              className={classNames(styles.checkbox, { [styles.filled]: checked || indeterminate })}
-              checked={checked}
-              indeterminate={indeterminate}
-              onClick={() => {
-                handleCheckboxClick(node.value, checked);
+            <Checkbox
+              className={classNames(styles.checkbox, {
+                [styles.filled]: checked || indeterminate,
+              })}
+              checked={indeterminate ? "indeterminate" : checked}
+              tabIndex={-1}
+              onCheckedChange={(next) => {
+                // Radix CheckedState is boolean | "indeterminate"; the tree
+                // treats "indeterminate" as still-checked so coerce to bool.
+                handleCheckboxChange(node.value, next === true);
+              }}
+              onClick={(event) => {
+                event.stopPropagation();
               }}
             />
           )}
 
           {hasChildren && (
-            <ActionIcon
+            <IconButton
+              variant="ghost"
+              size="sm"
+              aria-label={expanded ? "Collapse" : "Expand"}
               className={styles.expandIcon}
-              size="compact-sm"
-              color="gray"
-              variant="subtle"
-              onClick={() => {
+              tabIndex={-1}
+              onClick={(event) => {
+                event.stopPropagation();
                 handleExpandClick(node.value, expanded);
               }}
             >
               {expanded ? <IoChevronDown /> : <IoChevronForward />}
-            </ActionIcon>
+            </IconButton>
           )}
 
           <div className={styles.labelContainer}>
@@ -195,7 +255,7 @@ function ControlledTree<T extends object>({
         </div>
       );
     },
-    [selectionMode, tree, handleCheckboxClick, handleExpandClick, handleSingleSelection],
+    [selectionMode, tree, handleCheckboxChange, handleExpandClick, handleSingleSelection],
   );
 
   // Update tree state controlled selection changes
@@ -212,25 +272,21 @@ function ControlledTree<T extends object>({
   return (
     <>
       {selectionMode === "multiple" && (
-        <Group gap={5} className={classNames(styles.node)}>
-          <Checkbox.Indicator
+        <div className={classNames("flex items-center gap-1.5", styles.node)}>
+          <Checkbox
             className={classNames(styles.checkbox, { [styles.filled]: someNodesChecked })}
-            checked={allNodesChecked}
-            indeterminate={!allNodesChecked && someNodesChecked}
-            onClick={() => {
-              handleSelectAllClick(allNodesChecked);
+            checked={!allNodesChecked && someNodesChecked ? "indeterminate" : allNodesChecked}
+            onCheckedChange={(next) => {
+              handleSelectAllChange(next === true);
             }}
           />
-          <Text pl={5} fw={600}>
-            Select all
-          </Text>
-        </Group>
+          <span className="pl-1.5 text-body font-medium text-text-primary">Select all</span>
+        </div>
       )}
       <Tree
         data={mantineNodes}
         expandOnClick={false}
         selectOnClick={false}
-        allowRangeSelection={selectionMode === "multiple"}
         tree={treeWithoutHover}
         renderNode={renderTreeNode}
       />
@@ -239,3 +295,24 @@ function ControlledTree<T extends object>({
 }
 
 export default memo(ControlledTree) as typeof ControlledTree;
+
+// UTILITIES
+// -------------------------------------------------------------------------------------------------
+
+function collectLeafValues(node: TreeNodeData, values: Set<string>): void {
+  if (node.children && node.children.length > 0) {
+    for (const child of node.children) {
+      collectLeafValues(child, values);
+    }
+    return;
+  }
+  values.add(node.value);
+}
+
+function areStringArraysEqual(left: string[], right: string[]): boolean {
+  if (left.length !== right.length) {
+    return false;
+  }
+  const rightValues = new Set(right);
+  return left.every((value) => rightValues.has(value));
+}

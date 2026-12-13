@@ -1,5 +1,5 @@
+import { IconButton, Slider } from "@adahiya/raga-design-system";
 import type { TrackDefinition } from "@adahiya/raga-types";
-import { ActionIcon, Paper, Slider, Text, Tooltip } from "@mantine/core";
 import classNames from "classnames";
 import { AnimatePresence, motion } from "motion/react";
 import { debounce } from "radash";
@@ -8,6 +8,7 @@ import { IoChevronBack } from "react-icons/io5";
 import { useBoolean } from "usehooks-ts";
 
 import { appStore } from "../../store/appStore";
+import SimpleTooltip from "../common/SimpleTooltip";
 import AnalyzeSingleTrackButton from "../trackTable/analyzeSingleTrackButton";
 import styles from "./trackBPMOverlay.module.scss";
 
@@ -24,7 +25,7 @@ export function TrackBPMOverlay({ trackDef }: { trackDef: TrackDefinition }) {
   }, [setPlaybackRate]);
 
   return (
-    <Paper className={styles.bpmOverlay} radius={0}>
+    <div className={styles.bpmOverlay}>
       <motion.div
         className={classNames(styles.tempoSliderContainer, {
           [styles.open]: isTempoSliderOpen,
@@ -49,15 +50,15 @@ export function TrackBPMOverlay({ trackDef }: { trackDef: TrackDefinition }) {
           )}
         </AnimatePresence>
       </motion.div>
-      <Tooltip
+      <SimpleTooltip
         label={isTempoSliderOpen ? "Hide BPM slider" : "Show BPM adjustment slider"}
-        position="bottom"
+        side="bottom"
       >
-        <ActionIcon
+        <IconButton
           className={styles.tempoSliderToggleButton}
-          variant="light"
-          color="gray"
+          variant="secondary"
           size="sm"
+          aria-label={isTempoSliderOpen ? "Hide BPM slider" : "Show BPM adjustment slider"}
           onClick={toggleTempoSlider}
         >
           <motion.div
@@ -66,11 +67,9 @@ export function TrackBPMOverlay({ trackDef }: { trackDef: TrackDefinition }) {
           >
             <IoChevronBack size={16} />
           </motion.div>
-        </ActionIcon>
-      </Tooltip>
-      <Text component="span" c="dimmed">
-        BPM:{" "}
-      </Text>
+        </IconButton>
+      </SimpleTooltip>
+      <span className="text-text-muted">BPM: </span>
       {trackDef.BPM !== undefined ? (
         <span
           className={classNames(styles.bpmValue, {
@@ -82,41 +81,39 @@ export function TrackBPMOverlay({ trackDef }: { trackDef: TrackDefinition }) {
       ) : (
         <AnalyzeSingleTrackButton trackDef={trackDef} />
       )}
-    </Paper>
+    </div>
   );
 }
 TrackBPMOverlay.displayName = "TrackBPMOverlay";
 
 function TrackTempoSlider() {
   const playbackRate = appStore.use.audioPlaybackRate();
-  const setPlaybackRate = debounce({ delay: 5 }, appStore.use.setAudioPlaybackRate());
+  const setAudioPlaybackRate = appStore.use.setAudioPlaybackRate();
 
   const tempoSliderValue = roundToNearestTenth(playbackRate * 100 - 100);
-  const handleTempoSliderChange = useCallback(
-    (value: number) => {
-      const roundedValue = roundToNearestTenth(value);
-      const playbackRate = (roundedValue + 100) / 100;
-      setPlaybackRate(playbackRate);
-    },
-    [setPlaybackRate],
-  );
+  const handleTempoSliderChange = ([value]: number[]) => {
+    const roundedValue = roundToNearestTenth(value);
+    const nextRate = (roundedValue + 100) / 100;
+    debounce({ delay: 5 }, setAudioPlaybackRate)(nextRate);
+  };
 
   return (
-    <Slider
-      classNames={{ root: styles.tempoSlider }}
-      min={-10}
-      max={10}
-      step={0.1}
-      label={renderTempoSliderLabel}
-      marks={[
-        { value: -10, label: "-10%" },
-        { value: 0, label: "0%" },
-        { value: 10, label: "10%" },
-      ]}
-      value={tempoSliderValue}
-      onChange={handleTempoSliderChange}
-      color="gray"
-    />
+    <div className="flex flex-col gap-1">
+      <Slider
+        aria-label="Tempo adjustment"
+        className={styles.tempoSlider}
+        min={-10}
+        max={10}
+        step={0.1}
+        value={[tempoSliderValue]}
+        onValueChange={handleTempoSliderChange}
+      />
+      <div className="flex justify-between text-micro font-mono text-text-muted">
+        <span>-10%</span>
+        <span>{renderTempoSliderLabel(tempoSliderValue)}</span>
+        <span>+10%</span>
+      </div>
+    </div>
   );
 }
 

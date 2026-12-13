@@ -1,4 +1,4 @@
-import { Divider, Group } from "@mantine/core";
+import { Separator } from "@adahiya/raga-design-system";
 import classNames from "classnames";
 
 import { appStore } from "../../store/appStore";
@@ -17,32 +17,27 @@ export default function AppChrome() {
   const rightPadding = isWindows ? 100 : undefined;
 
   return (
-    <Group
-      pl={leftPadding}
-      pr={rightPadding}
-      justify="space-between"
-      wrap="nowrap"
-      className={classNames(styles.appChromeDraggable, styles.appChrome)}
+    <div
+      style={{ paddingLeft: leftPadding, paddingRight: rightPadding }}
+      className={classNames(
+        "flex flex-nowrap items-center justify-between",
+        styles.appChromeDraggable,
+        styles.appChrome,
+      )}
     >
-      <Group
-        h={30}
-        p={5}
-        wrap="nowrap"
-        preventGrowOverflow={true}
-        gap="sm"
-        className={styles.appChromeGroup}
-      >
-        {isLibraryLoaded && (
-          <>
-            <WorkspaceModeControl />
-          </>
+      <div
+        className={classNames(
+          "flex flex-nowrap items-center gap-3 px-2 py-1",
+          styles.appChromeGroup,
         )}
-      </Group>
-      <Group className={styles.appChromeGroup} p={5} gap="xs">
+      >
+        {isLibraryLoaded && <WorkspaceModeControl />}
+      </div>
+      <div className={classNames("flex items-center gap-2 px-2 py-1", styles.appChromeGroup)}>
         <LibraryControls />
-        <Divider orientation="vertical" />
+        <Separator orientation="vertical" className="h-4" />
         <UserSettingsDropdown />
-      </Group>
-    </Group>
+      </div>
+    </div>
   );
 }
