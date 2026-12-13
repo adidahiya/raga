@@ -5,7 +5,7 @@
  */
 
 import {
-  type ClientEventChannel,
+  ClientEventChannel,
   type LibrarySnapshot,
   type MainInvokeChannel,
   type NativePlaylist,
@@ -675,11 +675,49 @@ class WebApi implements WebContextBridgeApi {
     return Promise.resolve(null as TRes);
   }
 
+  private emitAsync(channel: ServerEventChannel, payload?: unknown): void {
+    // Use a macrotask so callers invoking send() followed by waitForResponse() (e.g. Effection call)
+    // have already registered their listener before the mock response fires.
+    setTimeout(() => {
+      const persistent = this.listeners.get(channel);
+      if (persistent !== undefined) {
+        for (const cb of persistent) {
+          cb({}, payload);
+        }
+      }
+      const once = this.onceListeners.get(channel);
+      if (once !== undefined) {
+        this.onceListeners.delete(channel);
+        for (const cb of once) {
+          cb(payload);
+        }
+      }
+    }, 0);
+  }
+
   send(channel: ClientEventChannel, ...args: unknown[]): void {
-    log.warn(
-      { channel, argCount: args.length },
-      `[WebApi] IPC send called with channel: ${channel}`,
-    );
+    switch (channel) {
+      case ClientEventChannel.AUDIO_FILES_SERVER_START:
+        this.emitAsync(ServerEventChannel.AUDIO_FILES_SERVER_STARTED, {
+          audioConverterTemporaryFolder: "/__fixtures__/converted",
+        });
+        break;
+      case ClientEventChannel.AUDIO_FILES_SERVER_STOP:
+        this.emitAsync(ServerEventChannel.AUDIO_FILES_SERVER_READY_FOR_RESTART);
+        break;
+      case ClientEventChannel.WRITE_AUDIO_FILE_TAG: {
+        const opts = args[0] as { requestId?: unknown } | undefined;
+        const requestId = typeof opts?.requestId === "string" ? opts.requestId : "";
+        this.emitAsync(ServerEventChannel.WRITE_AUDIO_FILE_TAG_COMPLETE, { requestId });
+        break;
+      }
+      default:
+        log.warn(
+          { channel, argCount: args.length },
+          `[WebApi] IPC send called with channel: ${channel}`,
+        );
+        break;
+    }
   }
 
   handle<T = unknown>(channel: ServerEventChannel, callback: ServerEventCallback<T>): void {
@@ -698,9 +736,22 @@ class WebApi implements WebContextBridgeApi {
     this.listeners.get(channel)?.delete(callback as ServerEventCallback);
   }
 
-  waitForResponse<T = unknown>(channel: ServerEventChannel, _timeoutMs = 0): () => Promise<T> {
-    log.warn({ channel }, `[WebApi] IPC waitForResponse called with channel: ${channel}`);
-    return () => Promise.reject(new Error(`Web API does not support IPC channel: ${channel}`));
+  waitForResponse<T = unknown>(channel: ServerEventChannel, timeoutMs = 5_000): () => Promise<T> {
+    return () =>
+      new Promise<T>((resolve, reject) => {
+        const timeout =
+          timeoutMs > 0
+            ? setTimeout(() => {
+                reject(new Error(`[WebApi] timed out waiting for ${channel} response`));
+              }, timeoutMs)
+            : undefined;
+        this.handleOnce<T>(channel, (payload) => {
+          if (timeout !== undefined) {
+            clearTimeout(timeout);
+          }
+          resolve(payload);
+        });
+      });
   }
 
   getFilePath(file: File | null | undefined): string | undefined {

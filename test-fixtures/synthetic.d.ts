@@ -6,6 +6,7 @@ export interface ClickTrackOptions {
   durationSec?: number;
   format?: SyntheticAudioFormat;
   sampleRate?: number;
+  frequencyHz?: number;
   tags?: Record<string, string | number | undefined>;
 }
 

@@ -67,7 +67,8 @@ function runFfmpeg(args) {
 }
 
 /**
- * Generates a deterministic click track at an exact BPM using 50ms 1kHz sine pulses.
+ * Generates a deterministic click/kick track at an exact BPM using 50ms 100Hz low-end pulses
+ * (within the low-pass band used by web-audio-beat-detector).
  */
 export function generateClickTrack({
   outputPath,
@@ -75,24 +76,25 @@ export function generateClickTrack({
   durationSec = 8,
   format = "mp3",
   sampleRate = 44100,
+  frequencyHz = 100,
   tags = {},
 }) {
   const resolvedOut = resolve(outputPath);
   mkdirSync(dirname(resolvedOut), { recursive: true });
 
   const beatIntervalSec = 60 / bpm;
-  const pulseDurationSec = 0.05;
+  const pulseDurationSec = 0.08;
   const silenceDurationSec = Math.max(0.01, beatIntervalSec - pulseDurationSec);
   const loopSizeSamples = Math.round(beatIntervalSec * sampleRate);
   const loopCount = Math.ceil(durationSec / beatIntervalSec) + 1;
 
-  const filter = `[0:a][1:a]concat=n=2:v=0:a=1,aloop=loop=${String(loopCount)}:size=${String(loopSizeSamples)}[out]`;
+  const filter = `[0:a]volume=6[pulse];[pulse][1:a]concat=n=2:v=0:a=1,aloop=loop=${String(loopCount)}:size=${String(loopSizeSamples)}[out]`;
 
   runFfmpeg([
     "-f",
     "lavfi",
     "-i",
-    `sine=frequency=1000:sample_rate=${String(sampleRate)}:duration=${pulseDurationSec.toFixed(4)}`,
+    `sine=frequency=${String(frequencyHz)}:sample_rate=${String(sampleRate)}:duration=${pulseDurationSec.toFixed(4)}`,
     "-f",
     "lavfi",
     "-i",

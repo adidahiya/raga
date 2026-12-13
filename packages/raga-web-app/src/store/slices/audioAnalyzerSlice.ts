@@ -332,7 +332,11 @@ function* analyzeTrackOrThrow(get: AppStoreGet, { force = false, trackID }: Anal
   const isNativeTrack = stateNow.nativeLibraryStatus === "ready" && trackID in stateNow.tracksById;
   const nativeAudioUrl = isNativeTrack
     ? (() => {
-        const format = stateNow.tracksById[trackID].format;
+        const nativeTrack = stateNow.tracksById[trackID];
+        if (import.meta.env.DEV && nativeTrack.location.startsWith("/__fixtures__/")) {
+          return nativeTrack.location;
+        }
+        const format = nativeTrack.format;
         const transcodeQuery = format === "aiff" ? "?as=mp3" : "";
         return `http://localhost:${DEFAULT_AUDIO_FILES_SERVER_PORT.toString()}/audio/${trackID.toString()}${transcodeQuery}`;
       })()

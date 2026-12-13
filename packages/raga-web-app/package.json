@@ -13,6 +13,7 @@
     "check-types": "tsc --noEmit",
     "lint-fix": "eslint --fix .",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "clean": "rm -rf dist .vite"
   },
   "dependencies": {
@@ -50,6 +51,7 @@
     "zustand": "^5.0.9"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/vite": "^4.1.14",
     "@types/chroma-js": "^3.1.2",
     "@types/lodash": "^4",

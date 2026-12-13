@@ -321,8 +321,12 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
           filepath: "/mock/library.xml",
         };
 
-        // Set the library state with mock data
+        // Set the library state with mock data; only wire Vite's `/__fixtures__` server in DEV
         set((state) => {
+          if (import.meta.env.DEV) {
+            state.audioFilesRootFolder = "/__fixtures__";
+            state.audioFilesServerStatus = "started";
+          }
           state.libraryLoadingState = "loaded";
           state.library = mockLibrary;
           state.libraryPlaylists = libraryPlaylists;
