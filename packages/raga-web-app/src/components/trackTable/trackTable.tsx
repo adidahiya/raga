@@ -33,8 +33,16 @@ import { getTrackFileSource, getTrackFileType } from "../../common/trackUtils";
 import { appStore, useAppStore } from "../../store/appStore";
 import EmptyState from "../common/emptyState";
 import styles from "./trackTable.module.scss";
+import { TrackTableActionsDrawer } from "./trackTableActionsDrawer";
 import { TrackTableFilterBar } from "./trackTableFilterBar";
-import { computeNextSelection, type SelectionState } from "./trackTableSelection";
+import {
+  computeNextSelection,
+  getContiguousRowSlices,
+  getSelectedTrackIds,
+  pruneSelectionForRowCount,
+  selectAllRows,
+  type SelectionState,
+} from "./trackTableSelection";
 import useTrackTableContextMenu from "./useTrackTableContextMenu";
 import useTrackTableHotkeys from "./useTrackTableHotkeys";
 
@@ -91,15 +99,17 @@ const sortFns: Record<
 // Column configuration mapping
 const columnSortKeyMap: Record<number, TrackPropertySortKey> = {
   0: TrackPropertySortKey.INDEX,
-  2: TrackPropertySortKey.BPM,
-  3: TrackPropertySortKey.NAME,
-  4: TrackPropertySortKey.ARTIST,
-  5: TrackPropertySortKey.GENRE,
-  6: TrackPropertySortKey.RATING,
-  7: TrackPropertySortKey.FILETYPE,
-  8: TrackPropertySortKey.FILESOURCE,
-  9: TrackPropertySortKey.DATE_ADDED,
+  1: TrackPropertySortKey.BPM,
+  2: TrackPropertySortKey.NAME,
+  3: TrackPropertySortKey.ARTIST,
+  4: TrackPropertySortKey.GENRE,
+  5: TrackPropertySortKey.RATING,
+  6: TrackPropertySortKey.FILETYPE,
+  7: TrackPropertySortKey.FILESOURCE,
+  8: TrackPropertySortKey.DATE_ADDED,
 };
+
+const DATA_EDITOR_KEYBINDINGS = { selectAll: false } as const;
 
 // Custom header icons for sort indicators (IoCaretUp/IoCaretDown from react-icons/io5)
 const headerIcons: Record<string, (props: { fgColor: string; bgColor: string }) => string> = {
@@ -459,10 +469,33 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
   }, [filterQuery, allTrackDefNodes]);
 
   // Table interactions
-  const { sortedTrackDefs, selection, handleHeaderClick, handleCellClicked, clearSelection } =
-    useTableInteractions(playlistId, filteredTrackDefNodes);
-  const sortedTrackIds = useMemo(() => sortedTrackDefs.map((d) => d.id), [sortedTrackDefs]);
-  useTrackTableHotkeys({ containerElement, sortedTrackIds });
+  const {
+    sortedTrackDefs,
+    sortedTrackIds,
+    selectedTrackIds,
+    selection,
+    handleHeaderClick,
+    handleCellClicked,
+    clearSelection,
+    selectAll,
+  } = useTableInteractions(playlistId, filteredTrackDefNodes);
+
+  const audioFilesServerStatus = appStore.use.audioFilesServerStatus();
+  const enqueueTracksForAnalysis = appStore.use.enqueueTracksForAnalysis();
+  const handleAnalyzeSelected = useCallback(() => {
+    if (audioFilesServerStatus !== "started" || selectedTrackIds.length === 0) {
+      return;
+    }
+    enqueueTracksForAnalysis(selectedTrackIds);
+  }, [audioFilesServerStatus, enqueueTracksForAnalysis, selectedTrackIds]);
+
+  useTrackTableHotkeys({
+    containerElement,
+    sortedTrackIds,
+    selectedTrackIds,
+    onSelectAll: selectAll,
+    onAnalyzeSelected: handleAnalyzeSelected,
+  });
   const { handleContextMenu, isContextMenuOpen, contextMenuElement } = useTrackTableContextMenu({
     containerElement,
     sortedTrackDefs,
@@ -471,7 +504,6 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
   // Column definitions
   const columns = useColumns(numTracksInPlaylist);
 
-  const analyzeBPMPerTrack = appStore.use.analyzeBPMPerTrack();
   const hasNoDiscogsGenres = appStore.use.getLibraryTrackHasNoDiscogsGenres();
 
   // Get cell content
@@ -496,43 +528,28 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
             displayData: (track.indexInPlaylist + 1).toString(),
             allowOverlay: false,
           };
-        case 1: // Analyze button (badge cell)
-          if (!analyzeBPMPerTrack) {
-            return {
-              kind: GridCellKind.Text,
-              data: "",
-              displayData: "",
-              allowOverlay: false,
-            };
-          }
-          return {
-            kind: GridCellKind.Custom,
-            data: { kind: "badge", value: "Analyze", colorKey: "gray", interactive: true },
-            allowOverlay: false,
-            copyData: "Analyze",
-          } satisfies BadgeCell;
-        case 2: // BPM
+        case 1: // BPM
           return {
             kind: GridCellKind.Text,
             data: track.BPM?.toString() ?? "",
             displayData: track.BPM?.toString() ?? "",
             allowOverlay: true,
           };
-        case 3: // Name
+        case 2: // Name
           return {
             kind: GridCellKind.Text,
             data: track.Name ?? "",
             displayData: track.Name ?? "",
             allowOverlay: true,
           };
-        case 4: // Artist
+        case 3: // Artist
           return {
             kind: GridCellKind.Text,
             data: track.Artist ?? "",
             displayData: track.Artist ?? "",
             allowOverlay: true,
           };
-        case 5: {
+        case 4: {
           // Genre
           // TODO: Add back Discogs genre fetching button for tracks with no genre
           // Previously had a FetchDiscogsGenreButton component that appeared when genre was empty
@@ -545,7 +562,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
             readonly: hasNoGenres,
           };
         }
-        case 6: {
+        case 5: {
           // Rating (interactive custom cell) - convert from 0-100 to 0-5 scale
           const ratingOutOf100 = track.Rating ?? 0;
           const ratingOutOf5 = Math.round(ratingOutOf100 / 20);
@@ -556,7 +573,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
             copyData: String(ratingOutOf5),
           } satisfies RatingCell;
         }
-        case 7: {
+        case 6: {
           // File Type (badge cell)
           const fileType = getTrackFileType(track) ?? "--";
           const fileTypeColor =
@@ -570,7 +587,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
             copyData: fileType,
           } satisfies BadgeCell;
         }
-        case 8: {
+        case 7: {
           // Source (badge cell)
           const source = getTrackFileSource(track);
           const sourceColor =
@@ -584,7 +601,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
             copyData: source,
           } satisfies BadgeCell;
         }
-        case 9: {
+        case 8: {
           // Date Added
           const date = track["Date Added"];
           const dateStr = date ? date.toLocaleDateString() : "--";
@@ -605,7 +622,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
           };
       }
     },
-    [sortedTrackDefs, analyzeBPMPerTrack, hasNoDiscogsGenres],
+    [sortedTrackDefs, hasNoDiscogsGenres],
   );
 
   // Provide React component editors for custom cells
@@ -690,6 +707,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
   const table = (
     <div
       className={classNames(styles.trackTable, { [styles.contextMenuIsOpen]: isContextMenuOpen })}
+      tabIndex={-1}
       onClick={(e) => {
         // Clear selection when clicking directly on the container div (empty space)
         // Clicks on cells are handled by onCellClicked and won't bubble here
@@ -707,6 +725,8 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
         provideEditor={provideEditor}
         getRowThemeOverride={getRowThemeOverride}
         gridSelection={selection}
+        keybindings={DATA_EDITOR_KEYBINDINGS}
+        onSelectionCleared={clearSelection}
         onHeaderClicked={handleHeaderClick}
         onCellClicked={handleCellClicked}
         rowHeight={TRACK_TABLE_ROW_HEIGHT}
@@ -740,6 +760,11 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
         onQueryChange={setFilterQuery}
       />
       {numTracksInPlaylist > 0 ? table : <TrackTableEmpty playlistId={playlistId} />}
+      <TrackTableActionsDrawer
+        selectedTrackIds={selectedTrackIds}
+        onClearSelection={clearSelection}
+        onAnalyzeSelected={handleAnalyzeSelected}
+      />
       {contextMenuElement}
     </div>
   );
@@ -800,11 +825,9 @@ function useTrackDefinitionNodes(playlistId: string): { nodes: TrackDefinitionNo
 
 /** Configures columns */
 function useColumns(numTracksInPlaylist: number): GridColumn[] {
-  const analyzeBPMPerTrack = appStore.use.analyzeBPMPerTrack();
   const trackTableSort = appStore.use.trackTableSort();
 
   const indexColumnWidth = Math.log10(numTracksInPlaylist) * 10 + 25;
-  const analyzeColumnWidth = 90;
   const bpmColumnWidth = 60;
   const genresColumnWidth = 120;
   const ratingColumnWidth = 100;
@@ -828,10 +851,6 @@ function useColumns(numTracksInPlaylist: number): GridColumn[] {
         title: "#",
         width: indexColumnWidth,
         icon: getSortIcon(TrackPropertySortKey.INDEX),
-      },
-      {
-        title: analyzeBPMPerTrack ? "Analyze" : "",
-        width: analyzeColumnWidth,
       },
       {
         title: "BPM",
@@ -876,7 +895,7 @@ function useColumns(numTracksInPlaylist: number): GridColumn[] {
         icon: getSortIcon(TrackPropertySortKey.DATE_ADDED),
       },
     ],
-    [indexColumnWidth, getSortIcon, analyzeBPMPerTrack],
+    [indexColumnWidth, getSortIcon],
   );
 }
 
@@ -910,19 +929,35 @@ function useGridTheme(tokens: CanvasTokens): Partial<GridTheme> {
   );
 }
 
+const EMPTY_SELECTION_STATE: SelectionState = {
+  selectedRows: new Set(),
+  lastClickedRow: undefined,
+};
+
 function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackDefinitionNode[] }) {
   const setSelectedTrackId = appStore.use.setSelectedTrackId();
   const setActiveTrackId = appStore.use.setActiveTrackId();
   const trackTableSort = appStore.use.trackTableSort();
   const setTrackTableSort = appStore.use.setTrackTableSort();
-  const analyzeBPMPerTrack = appStore.use.analyzeBPMPerTrack();
-  const analyzeTrack = appStore.use.analyzeTrack();
 
-  // Multi-row selection state
-  const [selectionState, setSelectionState] = useState<SelectionState>({
-    selectedRows: new Set(),
-    lastClickedRow: undefined,
+  // Multi-row selection state scoped to the active playlist
+  const [scopedSelection, setScopedSelection] = useState<{
+    playlistId: string;
+    state: SelectionState;
+  }>({
+    playlistId,
+    state: EMPTY_SELECTION_STATE,
   });
+
+  const selectionState =
+    scopedSelection.playlistId === playlistId ? scopedSelection.state : EMPTY_SELECTION_STATE;
+
+  const setSelectionState = useCallback(
+    (nextState: SelectionState) => {
+      setScopedSelection({ playlistId, state: nextState });
+    },
+    [playlistId],
+  );
 
   // Track last click for double-click detection (since onCellActivated doesn't fire reliably)
   const lastClickRef = useRef<{ row: number; timestamp: number } | null>(null);
@@ -934,6 +969,18 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
     const sorted = trackDefNodes.nodes.slice().sort(sortFn);
     return reverse ? sorted.reverse() : sorted;
   }, [trackDefNodes.nodes, trackTableSort]);
+
+  const sortedTrackIds = useMemo(() => sortedTrackDefs.map((d) => d.id), [sortedTrackDefs]);
+
+  const effectiveSelectionState = useMemo(
+    () => pruneSelectionForRowCount(selectionState, sortedTrackDefs.length),
+    [selectionState, sortedTrackDefs.length],
+  );
+
+  const selectedTrackIds = useMemo(
+    () => getSelectedTrackIds(effectiveSelectionState.selectedRows, sortedTrackIds),
+    [effectiveSelectionState.selectedRows, sortedTrackIds],
+  );
 
   const handleHeaderClick = useCallback(
     (colIndex: number, _args: HeaderClickedEventArgs) => {
@@ -951,16 +998,20 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
     [trackTableSort, setTrackTableSort],
   );
 
-  // Clear selection function
+  // Clear table row selection
   const clearSelection = useCallback(() => {
-    setSelectionState({ selectedRows: new Set(), lastClickedRow: undefined });
-    setSelectedTrackId(undefined);
-  }, [setSelectedTrackId]);
+    setSelectionState(EMPTY_SELECTION_STATE);
+  }, [setSelectionState]);
+
+  // Select all currently visible rows (respects active filter and sort)
+  const selectAll = useCallback(() => {
+    setSelectionState(selectAllRows(sortedTrackDefs.length));
+  }, [setSelectionState, sortedTrackDefs.length]);
 
   // Handle cell click with modifier key support for multi-selection and double-click detection
   const handleCellClicked = useCallback(
     (cell: Item, event: CellClickedEventArgs) => {
-      const [col, row] = cell;
+      const [, row] = cell;
       const now = Date.now();
       const hasModifier = event.shiftKey || event.metaKey || event.ctrlKey;
 
@@ -969,15 +1020,6 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
         clearSelection();
         lastClickRef.current = null;
         return;
-      }
-
-      // Handle Analyze column click - trigger BPM analysis
-      if (col === 1 && analyzeBPMPerTrack) {
-        const track = sortedTrackDefs[row];
-        void run(function* () {
-          yield* analyzeTrack(track["Track ID"]);
-        });
-        return; // Don't continue with selection logic
       }
 
       // Detect double-click: same row, within threshold, no modifier keys
@@ -1011,7 +1053,7 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
       lastClickRef.current = { row, timestamp: now };
 
       // Handle selection
-      const nextState = computeNextSelection(selectionState, {
+      const nextState = computeNextSelection(effectiveSelectionState, {
         row,
         shiftKey: event.shiftKey,
         metaKey: event.metaKey,
@@ -1020,19 +1062,18 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
       setSelectionState(nextState);
     },
     [
-      selectionState,
+      effectiveSelectionState,
       sortedTrackDefs,
       clearSelection,
+      setSelectionState,
       setActiveTrackId,
       setSelectedTrackId,
-      analyzeBPMPerTrack,
-      analyzeTrack,
     ],
   );
 
-  // Create selection based on selectionState for multi-row selection
+  // Create selection based on effectiveSelectionState for multi-row selection
   const selection = useMemo((): GridSelection => {
-    const { selectedRows, lastClickedRow } = selectionState;
+    const { selectedRows, lastClickedRow } = effectiveSelectionState;
     if (selectedRows.size === 0) {
       return {
         columns: CompactSelection.empty(),
@@ -1041,14 +1082,15 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
       };
     }
 
-    const rowsArray = Array.from(selectedRows).sort((a, b) => a - b);
+    const slices = getContiguousRowSlices(selectedRows);
     let rowSelection = CompactSelection.empty();
-    for (const row of rowsArray) {
-      rowSelection = rowSelection.add(row);
+    for (const slice of slices) {
+      rowSelection = rowSelection.add(slice);
     }
 
     // Use last clicked row for current cell position
-    const currentRow = lastClickedRow ?? rowsArray[rowsArray.length - 1];
+    const lastSlice = slices[slices.length - 1];
+    const currentRow = lastClickedRow ?? lastSlice[1] - 1;
     return {
       columns: CompactSelection.empty(),
       rows: rowSelection,
@@ -1058,10 +1100,28 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
         rangeStack: [],
       },
     };
-  }, [selectionState]);
+  }, [effectiveSelectionState]);
 
   return useMemo(
-    () => ({ sortedTrackDefs, selection, handleHeaderClick, handleCellClicked, clearSelection }),
-    [sortedTrackDefs, selection, handleHeaderClick, handleCellClicked, clearSelection],
+    () => ({
+      sortedTrackDefs,
+      sortedTrackIds,
+      selectedTrackIds,
+      selection,
+      handleHeaderClick,
+      handleCellClicked,
+      clearSelection,
+      selectAll,
+    }),
+    [
+      sortedTrackDefs,
+      sortedTrackIds,
+      selectedTrackIds,
+      selection,
+      handleHeaderClick,
+      handleCellClicked,
+      clearSelection,
+      selectAll,
+    ],
   );
 }

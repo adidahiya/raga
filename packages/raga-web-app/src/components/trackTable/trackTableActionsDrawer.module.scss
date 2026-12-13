@@ -1,0 +1,23 @@
+.drawerOverlay {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  left: 16px;
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.drawerSurface {
+  width: fit-content;
+  min-width: 300px;
+  max-width: 620px;
+  pointer-events: auto;
+  backdrop-filter: blur(12px);
+}
+
+.drawerSurfaceWithQueue {
+  width: 100%;
+  max-width: 560px;
+}

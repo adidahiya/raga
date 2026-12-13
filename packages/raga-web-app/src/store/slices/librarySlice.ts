@@ -289,6 +289,7 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
   },
 
   unloadSwinsianLibrary: () => {
+    get().cancelAnalysisQueue();
     set({
       library: undefined,
       libraryInputFilepath: undefined,

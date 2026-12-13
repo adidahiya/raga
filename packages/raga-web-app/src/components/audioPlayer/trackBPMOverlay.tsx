@@ -1,4 +1,4 @@
-import { IconButton, Slider } from "@adahiya/raga-design-system";
+import { Button, IconButton, Slider, Spinner } from "@adahiya/raga-design-system";
 import type { TrackDefinition } from "@adahiya/raga-types";
 import classNames from "classnames";
 import { AnimatePresence, motion } from "motion/react";
@@ -9,7 +9,6 @@ import { useBoolean } from "usehooks-ts";
 
 import { appStore } from "../../store/appStore";
 import SimpleTooltip from "../common/SimpleTooltip";
-import AnalyzeSingleTrackButton from "../trackTable/analyzeSingleTrackButton";
 import styles from "./trackBPMOverlay.module.scss";
 
 const SLIDER_TRANSITION = { type: "tween" as const, duration: 0.2, ease: "easeInOut" as const };
@@ -79,12 +78,50 @@ export function TrackBPMOverlay({ trackDef }: { trackDef: TrackDefinition }) {
           {formatAdjustedBPM(trackDef.BPM, playbackRate)}
         </span>
       ) : (
-        <AnalyzeSingleTrackButton trackDef={trackDef} />
+        <AnalyzeTrackBPMButton trackId={trackDef["Track ID"]} />
       )}
     </div>
   );
 }
 TrackBPMOverlay.displayName = "TrackBPMOverlay";
+
+function AnalyzeTrackBPMButton({ trackId }: { trackId: number }) {
+  const isAudioFilesServerReady = appStore.use.audioFilesServerStatus() === "started";
+  const analysisQueue = appStore.use.analysisQueue();
+  const enqueueTracksForAnalysis = appStore.use.enqueueTracksForAnalysis();
+
+  const isAnalyzing = analysisQueue.currentTrackId === trackId;
+  const isQueued = analysisQueue.pendingTrackIds.includes(trackId);
+  const buttonDisabled = !isAudioFilesServerReady || isAnalyzing || isQueued;
+  const tooltipText = !isAudioFilesServerReady
+    ? "Disconnected from audio files server"
+    : isAnalyzing
+      ? "Analyzing BPM..."
+      : isQueued
+        ? "Queued for analysis"
+        : undefined;
+
+  const handleAnalyzeClick = useCallback(() => {
+    enqueueTracksForAnalysis([trackId]);
+  }, [enqueueTracksForAnalysis, trackId]);
+
+  return (
+    <SimpleTooltip label={tooltipText} disabled={!buttonDisabled} side="top">
+      <span className="inline-flex">
+        <Button
+          className="h-[18px] px-2 text-caption"
+          disabled={buttonDisabled}
+          variant="secondary"
+          size="sm"
+          onClick={handleAnalyzeClick}
+        >
+          {isAnalyzing && <Spinner size="xs" />}
+          {isAnalyzing ? "Analyzing" : isQueued ? "Queued" : "Analyze"}
+        </Button>
+      </span>
+    </SimpleTooltip>
+  );
+}
 
 function TrackTempoSlider() {
   const playbackRate = appStore.use.audioPlaybackRate();

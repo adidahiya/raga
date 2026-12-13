@@ -16,12 +16,16 @@ const OMIT_FROM_PERSISTENCE: (keyof AppState)[] = [
   "audioIsPlaying",
   "audioPlaybackRate",
   "analyzerStatus",
+  "analysisQueue",
   "audioFilesServerStatus",
   "libraryLoadingState",
   "libraryWriteState",
   "library",
   "waveSurfer",
 ];
+
+// Removed persisted keys stripped on rehydration so old localStorage entries do not linger
+const REMOVED_PERSISTED_KEYS = ["analyzeBPMPerTrack"] as const;
 
 const MAP_PROPERTIES: (keyof AppState)[] = [
   // none for now
@@ -68,20 +72,32 @@ export const storage: PersistStorage<AppStore> = {
       return null;
     }
 
-    const { state } = JSON.parse(str) as { state: AppStore };
+    const { state } = JSON.parse(str) as { state: Record<string, unknown> };
+    const sanitizedState = { ...state };
+    for (const removedKey of REMOVED_PERSISTED_KEYS) {
+      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+      delete sanitizedState[removedKey];
+    }
+
     const parsedMapAndSetEntries: Record<string, Map<unknown, unknown> | Set<unknown>> = {};
 
     for (const key of MAP_PROPERTIES) {
-      parsedMapAndSetEntries[key] = new Map(Object.entries(state[key] as Record<string, unknown>));
+      const value = sanitizedState[key];
+      if (value != null && typeof value === "object") {
+        parsedMapAndSetEntries[key] = new Map(Object.entries(value as Record<string, unknown>));
+      }
     }
 
     for (const key of SET_PROPERTIES) {
-      parsedMapAndSetEntries[key] = new Set(state[key] as unknown[]);
+      const value = sanitizedState[key];
+      if (Array.isArray(value)) {
+        parsedMapAndSetEntries[key] = new Set(value);
+      }
     }
 
     return {
       state: {
-        ...state,
+        ...(sanitizedState as unknown as AppStore),
         ...parsedMapAndSetEntries,
       },
     };
