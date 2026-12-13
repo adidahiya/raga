@@ -38,6 +38,7 @@ import { TrackPropertySortKey } from "../../common/trackPropertySortKey";
 import { getTrackFileSource, getTrackFileType } from "../../common/trackUtils";
 import { appStore, useAppStore } from "../../store/appStore";
 import EmptyState from "../common/emptyState";
+import { resolveArtworkUrl } from "../inspector/trackInspectorPanel";
 import styles from "./trackTable.module.scss";
 import { TrackTableActionsDrawer } from "./trackTableActionsDrawer";
 import { TrackTableFilterBar } from "./trackTableFilterBar";
@@ -513,17 +514,66 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
     onAnalyzeSelected: handleAnalyzeSelected,
     onFetchGenresSelected: handleFetchGenresSelected,
   });
-  const { handleContextMenu, isContextMenuOpen, contextMenuElement } = useTrackTableContextMenu({
-    containerElement,
-    sortedTrackDefs,
-  });
 
-  // Column definitions
+  // Column definitions & native collection state
   const showTrackTableThumbnails = appStore.use.showTrackTableThumbnails();
   const setShowTrackTableThumbnails = appStore.use.setShowTrackTableThumbnails();
   const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
   const selectedCollectionId = appStore.use.selectedCollectionId();
   const playlistsById = appStore.use.playlistsById();
+
+  // ⌥↑ / ⌥↓ keyboard reorder for manual playlists
+  useEffect(() => {
+    const el = containerElement.current;
+    if (
+      el === null ||
+      nativeLibraryStatus !== "ready" ||
+      !selectedCollectionId.startsWith("playlist:")
+    ) {
+      return;
+    }
+    const plId = Number(selectedCollectionId.slice("playlist:".length));
+    const pl = playlistsById[plId] as NativePlaylist | undefined;
+    if (pl?.kind !== "manual" || selectedTrackIds.length !== 1) {
+      return;
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) {
+        return;
+      }
+      const direction = e.key === "ArrowUp" ? -1 : 1;
+      const trackId = selectedTrackIds[0];
+      const idx = pl.trackIds.indexOf(trackId);
+      const targetIdx = idx + direction;
+      if (idx < 0 || targetIdx < 0 || targetIdx >= pl.trackIds.length) {
+        return;
+      }
+      e.preventDefault();
+      const nextIds = [...pl.trackIds];
+      const [moved] = nextIds.splice(idx, 1);
+      nextIds.splice(targetIdx, 0, moved);
+      const api = window.api as {
+        request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
+      };
+      if (typeof api.request === "function") {
+        void api.request(UtilityRpcChannel.PLAYLISTS_REORDER_TRACKS, {
+          playlistId: pl.id,
+          trackIds: nextIds,
+        });
+      }
+    };
+
+    el.addEventListener("keydown", onKeyDown);
+    return () => {
+      el.removeEventListener("keydown", onKeyDown);
+    };
+  }, [nativeLibraryStatus, selectedCollectionId, playlistsById, selectedTrackIds]);
+  const { handleContextMenu, isContextMenuOpen, contextMenuElement } = useTrackTableContextMenu({
+    containerElement,
+    sortedTrackDefs,
+  });
+
   const columns = useColumns(numTracksInPlaylist, showTrackTableThumbnails);
 
   const activeCollectionLabel = useMemo(() => {
@@ -672,10 +722,10 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
         }
         case 9: {
           // Optional 24x24px Album Art thumbnail column (when showTrackTableThumbnails is enabled)
-          const hash = track.artworkHash;
+          const thumbUrl = resolveArtworkUrl(track.artworkHash ?? null, "thumb");
           return {
             kind: GridCellKind.Image,
-            data: hash !== undefined && hash !== null ? [`/artwork/${hash}?size=thumb`] : [],
+            data: thumbUrl !== null ? [thumbUrl] : [],
             allowOverlay: false,
             rounding: 4,
           };

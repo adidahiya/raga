@@ -1,7 +1,14 @@
 import { Button, Input, Separator, toast } from "@adahiya/raga-design-system";
 import { type NativeTrack, type TrackTagPatch, UtilityRpcChannel } from "@adahiya/raga-types";
-import React, { useEffect, useMemo, useState } from "react";
-import { IoClose, IoCloudOffline, IoDisc, IoMusicalNote, IoSave } from "react-icons/io5";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  IoClose,
+  IoCloudOffline,
+  IoDisc,
+  IoImageOutline,
+  IoMusicalNote,
+  IoSave,
+} from "react-icons/io5";
 
 import { DEFAULT_AUDIO_FILES_SERVER_PORT } from "../../common/constants";
 import { getMockArtworkDataUrl } from "../../common/mockNativeLibrary";
@@ -125,6 +132,8 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
   const [draft, setDraft] = useState<DraftFields>(() => initialComputed.draft);
   const [dirtyFields, setDirtyFields] = useState<Set<keyof DraftFields>>(() => new Set());
   const [isSaving, setIsSaving] = useState(false);
+  const [isReplacingArtwork, setIsReplacingArtwork] = useState(false);
+  const artworkFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setDraft(initialComputed.draft);
@@ -265,6 +274,44 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
     }
   };
 
+  const handleArtworkFileSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file === undefined || isOffline) {
+      return;
+    }
+    setIsReplacingArtwork(true);
+    try {
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      let binary = "";
+      for (const byte of bytes) {
+        binary += String.fromCharCode(byte);
+      }
+      const imageBase64 = btoa(binary);
+      const mimeType =
+        file.type === "image/png" || file.type === "image/webp" ? file.type : "image/jpeg";
+      const api = window.api as {
+        request?: (
+          channel: UtilityRpcChannel,
+          payload: unknown,
+        ) => Promise<{ artworkHash: string }>;
+      };
+      if (typeof api.request === "function") {
+        await api.request(UtilityRpcChannel.TRACKS_REPLACE_ARTWORK, {
+          trackId: primaryTrack.id,
+          imageBase64,
+          mimeType,
+        });
+        toast.success("Updated album artwork");
+      }
+    } catch {
+      toast.error("Failed to replace artwork");
+    } finally {
+      setIsReplacingArtwork(false);
+    }
+  };
+
   return (
     <aside
       aria-label="Track Inspector"
@@ -301,6 +348,36 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
             <IoMusicalNote size={48} className="text-text-muted" />
           )}
         </div>
+        {!isMultiSelect && (
+          <>
+            <input
+              ref={artworkFileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={(e) => {
+                void handleArtworkFileSelected(e);
+              }}
+            />
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={isOffline || isReplacingArtwork}
+              aria-label="Replace Artwork"
+              title={
+                isOffline
+                  ? "Volume is offline; artwork replacement requires online file"
+                  : "Replace album artwork"
+              }
+              onClick={() => {
+                artworkFileInputRef.current?.click();
+              }}
+            >
+              <IoImageOutline size={14} />
+              <span>{isReplacingArtwork ? "Replacing..." : "Replace Art"}</span>
+            </Button>
+          </>
+        )}
         <div className="flex flex-wrap items-center justify-center gap-1.5 text-xs text-text-muted">
           <span className="rounded bg-surface-2 px-1.5 py-0.5 uppercase">
             {primaryTrack.format}

@@ -1,4 +1,4 @@
-import { Badge, Button, toast } from "@adahiya/raga-design-system";
+import { Badge, Button, Input, toast } from "@adahiya/raga-design-system";
 import { type FormatSwapCandidate, type NativeTrack, UtilityRpcChannel } from "@adahiya/raga-types";
 import { useCallback, useEffect, useState } from "react";
 
@@ -19,6 +19,8 @@ export function WatchedFoldersAndSwapsModal({ open, onClose }: WatchedFoldersAnd
   const [isLoadingSwaps, setIsLoadingSwaps] = useState(false);
   const [rescanningFolderId, setRescanningFolderId] = useState<number | null>(null);
   const [applyingPairKey, setApplyingPairKey] = useState<string | null>(null);
+  const [newFolderPath, setNewFolderPath] = useState("");
+  const [isAddingFolder, setIsAddingFolder] = useState(false);
 
   const loadCandidates = useCallback(async () => {
     setIsLoadingSwaps(true);
@@ -64,6 +66,41 @@ export function WatchedFoldersAndSwapsModal({ open, onClose }: WatchedFoldersAnd
       }
     } finally {
       setRescanningFolderId(null);
+    }
+  };
+
+  const handleAddFolder = async () => {
+    const trimmed = newFolderPath.trim();
+    if (trimmed.length === 0) {
+      return;
+    }
+    setIsAddingFolder(true);
+    try {
+      const api = window.api as {
+        request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
+      };
+      if (typeof api.request === "function") {
+        await api.request(UtilityRpcChannel.WATCHED_FOLDERS_ADD, {
+          folderPath: trimmed,
+        });
+        setNewFolderPath("");
+        toast.success(`Added watched folder "${trimmed}"`);
+      }
+    } finally {
+      setIsAddingFolder(false);
+    }
+  };
+
+  const handleRemoveFolder = async (folderId: number, label: string) => {
+    const api = window.api as {
+      request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
+    };
+    if (typeof api.request === "function") {
+      await api.request(UtilityRpcChannel.WATCHED_FOLDERS_REMOVE, {
+        folderId,
+        removeTracks: false,
+      });
+      toast.success(`Removed watched folder "${label}"`);
     }
   };
 
@@ -120,6 +157,34 @@ export function WatchedFoldersAndSwapsModal({ open, onClose }: WatchedFoldersAnd
             </Button>
           </div>
 
+          <div className="flex items-center gap-2">
+            <Input
+              aria-label="New watched folder path"
+              className="flex-1"
+              placeholder="/Volumes/DJ_SSD/NewCrates"
+              value={newFolderPath}
+              onChange={(e) => {
+                setNewFolderPath(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void handleAddFolder();
+                }
+              }}
+            />
+            <Button
+              disabled={isAddingFolder || newFolderPath.trim().length === 0}
+              size="sm"
+              aria-label="Add Watched Folder"
+              onClick={() => {
+                void handleAddFolder();
+              }}
+            >
+              {isAddingFolder ? "Adding..." : "Add Folder"}
+            </Button>
+          </div>
+
           {watchedFolders.length === 0 ? (
             <p className="text-body-xs text-text-secondary">No watched folders configured.</p>
           ) : (
@@ -149,6 +214,16 @@ export function WatchedFoldersAndSwapsModal({ open, onClose }: WatchedFoldersAnd
                         }}
                       >
                         {rescanningFolderId === folder.id ? "Scanning..." : "Rescan"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Remove watched folder ${folder.label}`}
+                        onClick={() => {
+                          void handleRemoveFolder(folder.id, folder.label);
+                        }}
+                      >
+                        Remove
                       </Button>
                     </div>
                   </div>

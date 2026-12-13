@@ -7,6 +7,7 @@ import { IoMusicalNotesOutline } from "react-icons/io5";
 import { formatAudioDuration, getAudioMinutesAndSeconds } from "../../common/format";
 import { appStore } from "../../store/appStore";
 import { useAudioPlayerControls } from "../../store/selectors/useAudioPlayerControls";
+import { resolveArtworkUrl } from "../inspector/trackInspectorPanel";
 import TrackRatingStars from "../trackTable/trackRatingStars";
 import styles from "./audioPlayerNowPlaying.module.scss";
 
@@ -18,7 +19,7 @@ export function AudioPlayerNowPlaying({ selectedTrack }: { selectedTrack: TrackD
   const formattedDuration = useMemo(() => formatAudioDuration(duration), [duration]);
 
   const nativeTrack = tracksById[selectedTrack["Track ID"]] as NativeTrack | undefined;
-  const artworkHash = nativeTrack?.artworkHash ?? null;
+  const artworkUrl = resolveArtworkUrl(nativeTrack?.artworkHash ?? null, "thumb");
   const trackTitle = [selectedTrack.Artist, selectedTrack.Name].filter(Boolean).join(" \u2013 ");
 
   return (
@@ -27,11 +28,11 @@ export function AudioPlayerNowPlaying({ selectedTrack }: { selectedTrack: TrackD
         className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded border border-border bg-surface-2 text-text-muted"
         data-testid="now-playing-artwork"
       >
-        {artworkHash !== null ? (
+        {artworkUrl !== null ? (
           <img
             alt={trackTitle || "Album artwork"}
             className="h-9 w-9 object-cover"
-            src={`/artwork/${artworkHash}?size=thumb`}
+            src={artworkUrl}
           />
         ) : (
           <IoMusicalNotesOutline size={18} />

@@ -499,6 +499,67 @@ class MockLibraryBackend {
         } as unknown as UtilityRpcResponseMap[C]);
       }
 
+      case UtilityRpcChannel.TRACKS_REPLACE_ARTWORK: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.TRACKS_REPLACE_ARTWORK];
+        const track = this.tracks.find((t) => t.id === req.trackId);
+        if (track === undefined) {
+          return Promise.reject(new Error(`Track ${String(req.trackId)} not found`));
+        }
+        const artworkHash = `custom-${String(req.trackId)}-${Date.now().toString(16)}`;
+        track.artworkHash = artworkHash;
+        track.artworkSource = "embedded";
+        this.emitPush(ServerEventChannel.LIBRARY_TRACKS_UPSERTED, {
+          ...this.nextRev(),
+          tracks: [{ ...track }],
+          excludedTracksCount: this.removedTracks.length,
+          dirtyTagCount: this.tracks.filter((t) => t.tagsDirty).length,
+        });
+        return Promise.resolve({ artworkHash } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.WATCHED_FOLDERS_ADD: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WATCHED_FOLDERS_ADD];
+        const folderId = Math.max(0, ...this.watchedFolders.map((f) => f.id)) + 1;
+        const parts = req.folderPath.split("/").filter(Boolean);
+        const trimmedLabel = req.label?.trim();
+        const label =
+          trimmedLabel !== undefined && trimmedLabel.length > 0
+            ? trimmedLabel
+            : (parts[parts.length - 1] ?? req.folderPath);
+        const volumePath =
+          parts.length >= 2 && parts[0] === "Volumes" ? `/Volumes/${parts[1]}` : "/";
+        const now = new Date().toISOString();
+        this.watchedFolders = [
+          ...this.watchedFolders,
+          {
+            id: folderId,
+            path: req.folderPath,
+            locationKey: req.folderPath.toLowerCase(),
+            volumePath,
+            label,
+            enabled: true,
+            lastScanAt: now,
+            createdAt: now,
+            status: this.volumeStatusByPath[volumePath] === "offline" ? "offline" : "online",
+          },
+        ];
+        this.emitPush(ServerEventChannel.WATCHED_FOLDERS_STATUS_CHANGED, {
+          folders: this.watchedFolders.map((f) => ({ ...f })),
+        });
+        return Promise.resolve({ folderId } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.WATCHED_FOLDERS_REMOVE: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WATCHED_FOLDERS_REMOVE];
+        this.watchedFolders = this.watchedFolders.filter((f) => f.id !== req.folderId);
+        this.emitPush(ServerEventChannel.WATCHED_FOLDERS_STATUS_CHANGED, {
+          folders: this.watchedFolders.map((f) => ({ ...f })),
+        });
+        return Promise.resolve({ ok: true } as unknown as UtilityRpcResponseMap[C]);
+      }
+
       case UtilityRpcChannel.WATCHED_FOLDERS_RESCAN: {
         const now = new Date().toISOString();
         this.watchedFolders = this.watchedFolders.map((f) => ({ ...f, lastScanAt: now }));
