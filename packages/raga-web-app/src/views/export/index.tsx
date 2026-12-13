@@ -28,11 +28,13 @@ import { useBoolean } from "usehooks-ts";
 
 import { formatStatNumber } from "../../common/format";
 import LoadLibraryForm from "../../components/library/loadLibraryForm";
+import { appStore } from "../../store/appStore";
 import styles from "./exportView.module.scss";
 import { PlaylistTreeSelector } from "./playlistTreeSelector";
 import { formatBytes, formatTotalDuration, getBasename, useExportData } from "./useExportData";
 
 export default function ExportView() {
+  const useMockData = appStore.use.useMockData();
   const {
     libraryInputFilepath,
     libraryOutputFilepath,
@@ -115,6 +117,9 @@ export default function ExportView() {
           selectedIdSet={selectedIdSet}
           onToggleNode={handleTogglePlaylistOrFolder}
         />
+        <p className="text-caption text-text-muted">
+          Reset restores the full library. Removing the last playlist also restores all playlists.
+        </p>
       </Card>
 
       {/* Right Pane: I/O Pipeline, Preflight Health, BPM Distribution, Genres & Export CTA */}
@@ -181,7 +186,7 @@ export default function ExportView() {
             <section className="flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-micro uppercase tracking-label text-text-muted">
-                  Export preflight
+                  Selected playlist preflight
                 </div>
                 {stats.minBpm !== undefined &&
                   stats.maxBpm !== undefined &&
@@ -194,7 +199,7 @@ export default function ExportView() {
 
               <div className={styles.statGrid}>
                 <div className={styles.statTile}>
-                  <div className="text-caption text-text-muted">Tracks</div>
+                  <div className="text-caption text-text-muted">Referenced tracks</div>
                   <div className="text-mono-lg tabular-nums text-text-primary">
                     {formatStatNumber(stats.trackCount)}
                   </div>
@@ -212,6 +217,13 @@ export default function ExportView() {
                   </div>
                 </div>
               </div>
+
+              <p className="text-caption text-text-muted">
+                {stats.isExportingAll
+                  ? "Full-library totals shown."
+                  : "Statistics reflect unique tracks referenced by the selected playlists."}{" "}
+                The XML retains the full track catalog; audio files are not copied.
+              </p>
 
               <div className={styles.insetPanel}>
                 <div className="flex flex-col gap-2.5">
@@ -314,7 +326,7 @@ export default function ExportView() {
               onClick={handleExport}
             >
               <IoCheckmarkCircle size={18} />
-              Exported {formatStatNumber(stats.trackCount)} tracks · Export again
+              {useMockData ? "Preview complete" : "Export complete"} · Export again
             </Button>
           ) : (
             <Button
@@ -322,7 +334,7 @@ export default function ExportView() {
               variant="primary"
               className="w-full"
               onClick={handleExport}
-              disabled={isBusy}
+              disabled={isBusy || !libraryOutputFilepath?.trim()}
             >
               {isBusy ? <Spinner size="xs" /> : <IoSave size={16} />}
               Export {stats.selectedPlaylistCount}{" "}
@@ -331,9 +343,14 @@ export default function ExportView() {
           )}
           {lastExportedAt && (
             <div className="text-center text-caption text-text-muted">
-              Last written to {getBasename(libraryOutputFilepath)} at{" "}
-              {lastExportedAt.toLocaleTimeString()}
+              {useMockData ? "Simulated export of" : "Last written to"}{" "}
+              {getBasename(libraryOutputFilepath)} at {lastExportedAt.toLocaleTimeString()}
             </div>
+          )}
+          {useMockData && (
+            <p className="text-center text-caption text-text-muted">
+              Demo library · Export is simulated; no file is written.
+            </p>
           )}
         </div>
       </Card>

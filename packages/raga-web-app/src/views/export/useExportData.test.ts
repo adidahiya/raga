@@ -118,8 +118,8 @@ describe("useExportData helpers", () => {
     expect(allStats.minBpm).toBe(118);
     expect(allStats.maxBpm).toBe(136);
     expect(allStats.bpmBuckets.find((b) => b.label === "< 120")?.count).toBe(1);
-    expect(allStats.bpmBuckets.find((b) => b.label === "120–126")?.count).toBe(1);
-    expect(allStats.bpmBuckets.find((b) => b.label === "134–140")?.count).toBe(1);
+    expect(allStats.bpmBuckets.find((b) => b.label === "120–<127")?.count).toBe(1);
+    expect(allStats.bpmBuckets.find((b) => b.label === "134–<141")?.count).toBe(1);
     expect(allStats.topGenres.map((g) => g.genre)).toEqual(["Deep House", "House", "Techno"]);
 
     // Filtered selection (Opening + Peak only)

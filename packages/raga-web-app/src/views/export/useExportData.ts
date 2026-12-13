@@ -264,11 +264,11 @@ export function computeExportStats(
   const genreCounts = new Map<string, number>();
 
   const bucketDefs = [
-    { label: "< 120", min: 0, max: 119, count: 0 },
-    { label: "120–126", min: 120, max: 126, count: 0 },
-    { label: "127–133", min: 127, max: 133, count: 0 },
-    { label: "134–140", min: 134, max: 140, count: 0 },
-    { label: "141+", min: 141, max: 999, count: 0 },
+    { label: "< 120", min: 0, max: 120, count: 0 },
+    { label: "120–<127", min: 120, max: 127, count: 0 },
+    { label: "127–<134", min: 127, max: 134, count: 0 },
+    { label: "134–<141", min: 134, max: 141, count: 0 },
+    { label: "141+", min: 141, max: Infinity, count: 0 },
   ];
 
   for (const track of exportTracks) {
@@ -284,7 +284,7 @@ export function computeExportStats(
       bpmSum += bpm;
       minBpm = minBpm === undefined ? bpm : Math.min(minBpm, bpm);
       maxBpm = maxBpm === undefined ? bpm : Math.max(maxBpm, bpm);
-      const bucket = bucketDefs.find((b) => bpm >= b.min && bpm <= b.max);
+      const bucket = bucketDefs.find((b) => bpm >= b.min && bpm < b.max);
       if (bucket) {
         bucket.count++;
       }
@@ -352,11 +352,17 @@ export function useExportData(): UseExportDataResult {
   const [isExportComplete, setIsExportComplete] = useState(false);
   const [lastExportedAt, setLastExportedAt] = useState<Date | undefined>(undefined);
 
-  const selectedIdSet = useMemo(() => new Set(selectedPlaylistIds), [selectedPlaylistIds]);
-
   const { playlistTree, leafPlaylists, topLevelFolders, folderCount, nodeById } = useMemo(
     () => buildPlaylistTree(library.Playlists, library.Tracks),
     [library],
+  );
+
+  const selectedIdSet = useMemo(
+    () =>
+      new Set(
+        selectedPlaylistIds.length === 0 ? leafPlaylists.map((p) => p.id) : selectedPlaylistIds,
+      ),
+    [leafPlaylists, selectedPlaylistIds],
   );
 
   const stats = useMemo(
@@ -366,7 +372,7 @@ export function useExportData(): UseExportDataResult {
 
   const handleTogglePlaylistOrFolder = useCallback(
     (node: ExportPlaylistNode) => {
-      const next = new Set(selectedPlaylistIds);
+      const next = new Set(selectedIdSet);
       const allSelected = node.leafIds.every((id) => next.has(id));
       if (allSelected) {
         for (const id of node.leafIds) {
@@ -380,7 +386,7 @@ export function useExportData(): UseExportDataResult {
       setSelectedPlaylistIds(Array.from(next));
       setIsExportComplete(false);
     },
-    [selectedPlaylistIds, setSelectedPlaylistIds],
+    [selectedIdSet, setSelectedPlaylistIds],
   );
 
   const handleSelectAllPlaylists = useCallback(() => {
@@ -433,8 +439,10 @@ export function useExportData(): UseExportDataResult {
       setIsExportComplete(false);
       try {
         yield* writeModifiedLibrary();
-        setIsExportComplete(true);
-        setLastExportedAt(new Date());
+        if (appStore.getState().libraryWriteState === "none") {
+          setIsExportComplete(true);
+          setLastExportedAt(new Date());
+        }
       } finally {
         isCompletingRef.current = false;
       }

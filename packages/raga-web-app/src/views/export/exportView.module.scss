@@ -112,3 +112,24 @@
   width: 20px;
   flex: 0 0 20px;
 }
+
+@media (max-width: 850px) {
+  .exportGrid {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+    min-height: 100%;
+    overflow-y: auto;
+  }
+
+  .pane {
+    min-width: 0;
+  }
+
+  .treeScroll {
+    max-height: 420px;
+  }
+
+  .rightScroll {
+    overflow: visible;
+  }
+}

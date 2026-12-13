@@ -78,6 +78,9 @@ export function PlaylistTreeSelector({
     const isIndeterminate = checkedCount > 0 && checkedCount < node.leafIds.length;
 
     const handleRowKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (event.target !== event.currentTarget) {
+        return;
+      }
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         onToggleNode(node);
