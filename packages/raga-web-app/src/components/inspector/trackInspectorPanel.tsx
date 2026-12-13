@@ -288,7 +288,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
       for (const byte of bytes) {
         binary += String.fromCharCode(byte);
       }
-      const imageBase64 = btoa(binary);
+      const imageBytesBase64 = btoa(binary);
       const mimeType =
         file.type === "image/png" || file.type === "image/webp" ? file.type : "image/jpeg";
       const api = window.api as {
@@ -300,7 +300,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
       if (typeof api.request === "function") {
         await api.request(UtilityRpcChannel.TRACKS_REPLACE_ARTWORK, {
           trackId: primaryTrack.id,
-          imageBase64,
+          imageBytesBase64,
           mimeType,
         });
         toast.success("Updated album artwork");
