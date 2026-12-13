@@ -39,6 +39,7 @@ interface DraftFields {
   genre: string;
   grouping: string;
   comments: string;
+  trackNumber: string;
   year: string;
   bpm: string;
   rating: string;
@@ -53,6 +54,7 @@ function trackToDraft(track: NativeTrack): DraftFields {
     genre: track.genre,
     grouping: track.grouping,
     comments: track.comments,
+    trackNumber: track.trackNumber !== null ? String(track.trackNumber) : "",
     year: track.year !== null ? String(track.year) : "",
     bpm: track.bpm !== null ? String(track.bpm) : "",
     rating: String(track.rating),
@@ -73,6 +75,7 @@ function tracksToDraftAndMixed(tracks: NativeTrack[]): {
         genre: "",
         grouping: "",
         comments: "",
+        trackNumber: "",
         year: "",
         bpm: "",
         rating: "0",
@@ -108,6 +111,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
   const tracksById = appStore.use.tracksById();
   const playlistsById = appStore.use.playlistsById();
   const playlistIdsByTrackId = appStore.use.playlistIdsByTrackId();
+  const setSelectedCollectionId = appStore.use.setSelectedCollectionId();
   const volumeStatusByPath = appStore.use.volumeStatusByPath();
 
   const activeTracks = useMemo(() => {
@@ -133,6 +137,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
   const [dirtyFields, setDirtyFields] = useState<Set<keyof DraftFields>>(() => new Set());
   const [isSaving, setIsSaving] = useState(false);
   const [isReplacingArtwork, setIsReplacingArtwork] = useState(false);
+  const [isDragOverArtwork, setIsDragOverArtwork] = useState(false);
   const artworkFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -245,6 +250,18 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
       }
     }
 
+    if (dirtyFields.has("trackNumber")) {
+      const trimmed = draft.trackNumber.trim();
+      if (trimmed.length === 0) {
+        patch.trackNumber = null;
+      } else if (!/^\d+$/.test(trimmed)) {
+        toast.error(`Invalid track number: "${trimmed}"`);
+        return;
+      } else {
+        patch.trackNumber = Number.parseInt(trimmed, 10);
+      }
+    }
+
     setIsSaving(true);
     try {
       const api = window.api as {
@@ -274,10 +291,8 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
     }
   };
 
-  const handleArtworkFileSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (file === undefined || isOffline) {
+  const replaceArtworkWithFile = async (file: File) => {
+    if (isOffline) {
       return;
     }
     setIsReplacingArtwork(true);
@@ -312,6 +327,43 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
     }
   };
 
+  const handleArtworkFileSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file !== undefined) {
+      await replaceArtworkWithFile(file);
+    }
+  };
+
+  const handleRemoveFromPlaylist = async (playlistId: number) => {
+    const api = window.api as {
+      request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
+    };
+    if (typeof api.request === "function") {
+      await api.request(UtilityRpcChannel.PLAYLISTS_REMOVE_TRACKS, {
+        playlistId,
+        trackIds: [primaryTrack.id],
+      });
+      toast.success("Removed track from playlist");
+    }
+  };
+
+  const handleAddToPlaylist = async (playlistId: number) => {
+    const api = window.api as {
+      request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
+    };
+    if (typeof api.request === "function") {
+      await api.request(UtilityRpcChannel.PLAYLISTS_ADD_TRACKS, {
+        playlistId,
+        trackIds: activeTracks.map((t) => t.id),
+      });
+      toast.success("Added track to playlist");
+    }
+  };
+
+  const manualPlaylists = Object.values(playlistsById).filter((p) => p.kind === "manual");
+  const availablePlaylistsToAdd = manualPlaylists.filter((p) => !memberPlaylistIds.includes(p.id));
+
   return (
     <aside
       aria-label="Track Inspector"
@@ -337,7 +389,32 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
       </div>
 
       <div className="flex flex-col items-center gap-2">
-        <div className="flex h-40 w-40 items-center justify-center overflow-hidden rounded-md border border-border bg-surface-2">
+        <div
+          aria-label="Album artwork dropzone"
+          data-testid="artwork-dropzone"
+          className={`flex h-40 w-40 items-center justify-center overflow-hidden rounded-md border bg-surface-2 transition-colors ${
+            isDragOverArtwork ? "border-accent-500 ring-2 ring-accent-500/40" : "border-border"
+          }`}
+          onDragOver={(e) => {
+            if (!isMultiSelect && !isOffline) {
+              e.preventDefault();
+              setIsDragOverArtwork(true);
+            }
+          }}
+          onDragLeave={() => {
+            setIsDragOverArtwork(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDragOverArtwork(false);
+            if (!isMultiSelect && !isOffline) {
+              const file = e.dataTransfer.files.item(0);
+              if (file?.type.startsWith("image/") === true) {
+                void replaceArtworkWithFile(file);
+              }
+            }
+          }}
+        >
           {artworkUrl !== null ? (
             <img
               src={artworkUrl}
@@ -446,17 +523,54 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
           />
         </label>
         <label className="flex flex-col gap-1 text-xs">
-          <span className="text-text-muted">Genre</span>
+          <span className="text-text-muted">Album Artist</span>
           <Input
-            aria-label="Genre"
-            value={draft.genre}
-            placeholder={initialComputed.mixed.has("genre") ? "— Mixed —" : "Deep House, Minimal"}
+            aria-label="Album Artist"
+            value={draft.albumArtist}
+            placeholder={initialComputed.mixed.has("albumArtist") ? "— Mixed —" : "Album Artist"}
             onChange={(e) => {
-              updateField("genre", e.target.value);
+              updateField("albumArtist", e.target.value);
             }}
           />
         </label>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2">
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="text-text-muted">Genre</span>
+            <Input
+              aria-label="Genre"
+              value={draft.genre}
+              placeholder={
+                initialComputed.mixed.has("genre") ? "— Mixed —" : "Deep House, Minimal"
+              }
+              onChange={(e) => {
+                updateField("genre", e.target.value);
+              }}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="text-text-muted">Grouping</span>
+            <Input
+              aria-label="Grouping"
+              value={draft.grouping}
+              placeholder={initialComputed.mixed.has("grouping") ? "— Mixed —" : "Energy / Crate"}
+              onChange={(e) => {
+                updateField("grouping", e.target.value);
+              }}
+            />
+          </label>
+        </div>
+        <div className="grid grid-cols-4 gap-2">
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="text-text-muted">Track #</span>
+            <Input
+              aria-label="Track #"
+              value={draft.trackNumber}
+              placeholder={initialComputed.mixed.has("trackNumber") ? "Mixed" : ""}
+              onChange={(e) => {
+                updateField("trackNumber", e.target.value);
+              }}
+            />
+          </label>
           <label className="flex flex-col gap-1 text-xs">
             <span className="text-text-muted">BPM</span>
             <Input
@@ -509,24 +623,67 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
         </Button>
       </form>
 
-      {memberPlaylistIds.length > 0 && (
-        <>
-          <Separator orientation="horizontal" />
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-text-muted">In Playlists</span>
-            <div className="flex flex-wrap gap-1">
-              {memberPlaylistIds.map((pid) => {
-                const pl = playlistsById[pid] as (typeof playlistsById)[number] | undefined;
-                return pl !== undefined ? (
-                  <span key={pid} className="rounded bg-surface-2 px-2 py-0.5 text-xs">
+      <Separator orientation="horizontal" />
+      <div className="flex flex-col gap-1.5">
+        <span className="text-xs font-medium text-text-muted">In Playlists</span>
+        <div className="flex flex-wrap gap-1">
+          {memberPlaylistIds.length === 0 ? (
+            <span className="text-xs text-text-muted">Not in any playlist</span>
+          ) : (
+            memberPlaylistIds.map((pid) => {
+              const pl = playlistsById[pid] as (typeof playlistsById)[number] | undefined;
+              return pl !== undefined ? (
+                <span
+                  key={pid}
+                  className="inline-flex items-center gap-1 rounded bg-surface-2 px-2 py-0.5 text-xs"
+                >
+                  <button
+                    type="button"
+                    className="hover:underline"
+                    onClick={() => {
+                      setSelectedCollectionId(`playlist:${pid.toString()}` as `playlist:${number}`);
+                    }}
+                  >
                     {pl.name}
-                  </span>
-                ) : null;
-              })}
-            </div>
-          </div>
-        </>
-      )}
+                  </button>
+                  {pl.kind === "manual" && !isMultiSelect && (
+                    <button
+                      type="button"
+                      aria-label={`Remove from ${pl.name}`}
+                      className="text-text-muted hover:text-text-primary"
+                      onClick={() => {
+                        void handleRemoveFromPlaylist(pid);
+                      }}
+                    >
+                      ×
+                    </button>
+                  )}
+                </span>
+              ) : null;
+            })
+          )}
+        </div>
+        {availablePlaylistsToAdd.length > 0 && (
+          <select
+            aria-label="Add track to playlist"
+            className="mt-1 rounded border border-border bg-surface-2 px-2 py-1 text-xs"
+            value=""
+            onChange={(e) => {
+              const pid = Number(e.target.value);
+              if (Number.isFinite(pid) && pid > 0) {
+                void handleAddToPlaylist(pid);
+              }
+            }}
+          >
+            <option value="">+ Add to playlist...</option>
+            {availablePlaylistsToAdd.map((pl) => (
+              <option key={pl.id} value={pl.id}>
+                {pl.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
     </aside>
   );
 };

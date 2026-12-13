@@ -104,10 +104,10 @@ export async function cacheArtworkVariants(options: {
 
   try {
     if (!existsSync(thumbPath)) {
-      await resizer({ inputPath: tempInputPath, outputPath: thumbPath, size: 96, quality: 80 });
+      await resizer({ inputPath: tempInputPath, outputPath: thumbPath, size: 64, quality: 80 });
     }
     if (!existsSync(fullPath)) {
-      await resizer({ inputPath: tempInputPath, outputPath: fullPath, size: 600, quality: 85 });
+      await resizer({ inputPath: tempInputPath, outputPath: fullPath, size: 512, quality: 85 });
     }
   } finally {
     try {

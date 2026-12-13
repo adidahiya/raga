@@ -32,7 +32,7 @@ afterEach(() => {
 });
 
 describe("artworkPipeline", () => {
-  it("generates content-addressed WebP thumb (96px q80) and full (600px q85) variants idempotently", async () => {
+  it("generates content-addressed WebP thumb (64px q80) and full (512px q85) variants idempotently", async () => {
     const artworkDir = makeTempDir();
     const imageBytes = Buffer.from("FAKE_PNG_IMAGE_BYTES");
     const resizeToWebp = vi.fn(
@@ -48,6 +48,8 @@ describe("artworkPipeline", () => {
     expect(existsSync(path.join(artworkDir, "thumb", `${hash}.webp`))).toBe(true);
     expect(existsSync(path.join(artworkDir, "full", `${hash}.webp`))).toBe(true);
     expect(resizeToWebp).toHaveBeenCalledTimes(2);
+    expect(resizeToWebp).toHaveBeenCalledWith(expect.objectContaining({ size: 64, quality: 80 }));
+    expect(resizeToWebp).toHaveBeenCalledWith(expect.objectContaining({ size: 512, quality: 85 }));
 
     // Second call with identical image bytes hits cache without re-invoking FFmpeg
     const hash2 = await cacheArtworkVariants({ artworkDir, imageBytes, resizeToWebp });
@@ -172,6 +174,60 @@ describe("artworkPipeline", () => {
     expect(embedArtwork).toHaveBeenCalledTimes(1);
     expect(store.getTrackRowById(1)!.artwork_hash).toBe(artworkHash);
     expect(store.getTrackRowById(1)!.artwork_source).toBe("embedded");
+
+    store.close();
+  });
+
+  it("flat-folder ingest-order guard: refuses loose cover.jpg regardless of which track is ingested first", async () => {
+    const root = makeTempDir();
+    const flatDir = path.join(root, "FlatDownloads");
+    const artworkDir = path.join(root, "artwork");
+    mkdirSync(flatDir, { recursive: true });
+    writeFileSync(path.join(flatDir, "cover.jpg"), Buffer.from("LOOSE_FLAT_COVER"));
+
+    const store = new NativeLibraryStore({ dbPath: ":memory:" });
+    const now = "2026-12-12T12:00:00.000Z";
+    const resizeToWebp = vi.fn(({ outputPath }: { outputPath: string }) => {
+      writeFileSync(outputPath, "WEBP");
+      return Promise.resolve();
+    });
+
+    // Ingest Track 1 first, then Track 2 (different album & album_artist) into the same flat folder
+    store.db
+      .prepare(
+        `INSERT INTO tracks (id, persistent_id, location, location_key, volume_path, format, title, album, album_artist, date_added, date_modified)
+         VALUES (10, '0000000000000010', ?, ?, '/', 'mp3', 'First Track', 'Release One', 'Artist One', ?, ?)`,
+      )
+      .run(
+        path.join(flatDir, "first.mp3"),
+        path.join(flatDir, "first.mp3").toLowerCase(),
+        now,
+        now,
+      );
+    store.db
+      .prepare(
+        `INSERT INTO tracks (id, persistent_id, location, location_key, volume_path, format, title, album, album_artist, date_added, date_modified)
+         VALUES (11, '0000000000000011', ?, ?, '/', 'mp3', 'Second Track', 'Release Two', 'Artist Two', ?, ?)`,
+      )
+      .run(
+        path.join(flatDir, "second.mp3"),
+        path.join(flatDir, "second.mp3").toLowerCase(),
+        now,
+        now,
+      );
+
+    // Directory-level sidecar pass after folder ingest must reject loose cover.jpg for both tracks
+    expect(resolveEligibleSidecarArtworkPath(store, flatDir)).toBeNull();
+    const res = await attachSidecarArtworkIfEligible(store, {
+      directoryPath: flatDir,
+      artworkDir,
+      resizeToWebp,
+    });
+    expect(res.hash).toBeNull();
+    expect(res.updatedTrackIds).toEqual([]);
+    expect(store.getTrackRowById(10)!.artwork_hash).toBeNull();
+    expect(store.getTrackRowById(11)!.artwork_hash).toBeNull();
+    expect(resizeToWebp).not.toHaveBeenCalled();
 
     store.close();
   });

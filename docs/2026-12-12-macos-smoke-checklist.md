@@ -33,7 +33,7 @@ Run this checklist on an Apple Silicon (`darwin-arm64`) Mac after merging or che
 
 ## 6. Artwork Pipeline, Format Swaps, Smart Playlists & Duplicates
 
-- [ ] Replace album artwork on an online track; verify content-addressed `96px` and `600px` WebP thumbnails render in Track Inspector and `/artwork/:hash`.
+- [ ] Replace album artwork on an online track; verify content-addressed `64px` and `512px` WebP thumbnails render in Track Inspector and `/artwork/:hash`.
 - [ ] Confirm mixed-album directories do NOT inherit a loose `cover.jpg` sidecar.
 - [ ] Convert a flagged `FLAC`/`WAV` track to `AIFF`/`MP3` in the same folder; verify Format Swap detection and apply preserves playlist memberships and flushes tags.
 - [ ] Create a Smart Playlist via **+ Smart** and confirm live preview counts and Rekordbox XML materialization.

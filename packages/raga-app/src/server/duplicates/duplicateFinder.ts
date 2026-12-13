@@ -29,9 +29,35 @@ function compareKeeperPriority(a: TrackRow, b: TrackRow): number {
   return a.id - b.id;
 }
 
+const DUPLICATE_DURATION_TOLERANCE_MS = 5_000;
+
+function splitByDurationTolerance(rows: TrackRow[]): TrackRow[][] {
+  const clusters: TrackRow[][] = [];
+  for (const row of rows) {
+    let placed = false;
+    for (const cluster of clusters) {
+      const anchor = cluster[0];
+      if (
+        row.duration_ms === null ||
+        anchor.duration_ms === null ||
+        Math.abs(row.duration_ms - anchor.duration_ms) <= DUPLICATE_DURATION_TOLERANCE_MS
+      ) {
+        cluster.push(row);
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) {
+      clusters.push([row]);
+    }
+  }
+  return clusters;
+}
+
 /**
  * Scans active (`excluded = 0`) tracks for duplicate groups by normalized `(artist, title)`
- * (metadata mode) or exact `file_size` (exactSize mode). Recommends the highest-quality keeper.
+ * within a 5s duration tolerance (metadata mode) or exact `file_size` (exactSize mode).
+ * Recommends the highest-quality keeper.
  */
 export function scanDuplicates(
   store: NativeLibraryStore,
@@ -67,13 +93,20 @@ export function scanDuplicates(
     if (list.length < 2) {
       continue;
     }
-    const sorted = [...list].sort(compareKeeperPriority);
-    const keeper = sorted[0];
-    groups.push({
-      key,
-      recommendedKeepTrackId: keeper.id,
-      trackIds: sorted.map((r) => r.id),
-    });
+    const subClusters = mode === "metadata" ? splitByDurationTolerance(list) : [list];
+    for (let idx = 0; idx < subClusters.length; idx++) {
+      const cluster = subClusters[idx];
+      if (cluster.length < 2) {
+        continue;
+      }
+      const sorted = [...cluster].sort(compareKeeperPriority);
+      const keeper = sorted[0];
+      groups.push({
+        key: subClusters.length > 1 ? `${key}#${String(idx)}` : key,
+        recommendedKeepTrackId: keeper.id,
+        trackIds: sorted.map((r) => r.id),
+      });
+    }
   }
 
   return groups;
