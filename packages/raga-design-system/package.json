@@ -20,6 +20,7 @@
     "check-lint": "tsx scripts/generate-tokens-css.ts --check && eslint .",
     "check-types": "tsc --noEmit",
     "lint-fix": "eslint --fix .",
+    "test": "tsx --test src/**/*.test.ts",
     "clean": "rm -rf dist .vite"
   },
   "dependencies": {
