@@ -29,7 +29,7 @@ function compareKeeperPriority(a: TrackRow, b: TrackRow): number {
   return a.id - b.id;
 }
 
-const DUPLICATE_DURATION_TOLERANCE_MS = 5_000;
+const DUPLICATE_DURATION_TOLERANCE_MS = 3_000;
 
 function splitByDurationTolerance(rows: TrackRow[]): TrackRow[][] {
   const clusters: TrackRow[][] = [];
@@ -56,7 +56,7 @@ function splitByDurationTolerance(rows: TrackRow[]): TrackRow[][] {
 
 /**
  * Scans active (`excluded = 0`) tracks for duplicate groups by normalized `(artist, title)`
- * within a 5s duration tolerance (metadata mode) or exact `file_size` (exactSize mode).
+ * within a ±3s duration tolerance (metadata mode) or exact `file_size` (exactSize mode).
  * Recommends the highest-quality keeper.
  */
 export function scanDuplicates(
