@@ -60,7 +60,7 @@ export default function LibraryView() {
 }
 LibraryView.displayName = "LibraryView";
 
-const LibraryAudioPlayerHeader = memo(function LibraryAudioPlayerHeader() {
+export const LibraryAudioPlayerHeader = memo(function LibraryAudioPlayerHeader() {
   const selectedTrack = useSelectedTrackDef();
 
   return (
