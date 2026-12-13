@@ -1,10 +1,42 @@
-import { getHotkeyHandler } from "@mantine/hooks";
-import { run } from "effection";
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type WaveSurfer from "wavesurfer.js";
 
+const mockStorage = vi.hoisted(() => {
+  const map = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      map.set(key, value);
+    },
+    removeItem: (key: string) => {
+      map.delete(key);
+    },
+    clear: () => {
+      map.clear();
+    },
+    key: (index: number) => Array.from(map.keys())[index] ?? null,
+    get length() {
+      return map.size;
+    },
+  };
+  Object.defineProperty(globalThis, "localStorage", {
+    value: storage,
+    configurable: true,
+    writable: true,
+  });
+  return map;
+});
+
 import { useAppStore } from "../../store/appStore";
-import { createAudioPlayerHotkeys } from "./useAudioPlayerHotkeys";
+import useAudioPlayerHotkeys from "./useAudioPlayerHotkeys";
+
+function AudioHotkeysHarness() {
+  useAudioPlayerHotkeys();
+  return null;
+}
 
 function createMockWaveSurfer() {
   let playing = false;
@@ -44,43 +76,33 @@ function createMockWaveSurfer() {
   return waveSurfer;
 }
 
-function createKeydownEvent(
+function dispatchKeydown(
   key: string,
   overrides: Partial<
     Pick<KeyboardEvent, "repeat" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">
   > = {},
 ) {
-  const preventDefault = vi.fn();
-  const event = {
+  const event = new KeyboardEvent("keydown", {
     key,
     code: key === " " ? "Space" : key,
-    altKey: false,
-    ctrlKey: false,
-    metaKey: false,
-    shiftKey: false,
-    repeat: false,
-    preventDefault,
+    bubbles: true,
+    cancelable: true,
     ...overrides,
-  } as unknown as KeyboardEvent;
-
-  return { event, preventDefault };
+  });
+  act(() => {
+    document.dispatchEvent(event);
+  });
+  return event;
 }
 
 describe("useAudioPlayerHotkeys", () => {
   let mockWaveSurfer: ReturnType<typeof createMockWaveSurfer>;
-  let dispatchKeydown: ReturnType<typeof getHotkeyHandler>;
+  let mountEl: HTMLDivElement;
+  let root: Root;
 
   beforeEach(() => {
-    const backingStore = new Map<string, string>();
-    vi.stubGlobal("localStorage", {
-      getItem: (key: string) => backingStore.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        backingStore.set(key, value);
-      },
-      removeItem: (key: string) => {
-        backingStore.delete(key);
-      },
-    });
+    mockStorage.clear();
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
     mockWaveSurfer = createMockWaveSurfer();
     useAppStore.setState({
@@ -90,66 +112,56 @@ describe("useAudioPlayerHotkeys", () => {
       waveSurfer: mockWaveSurfer as unknown as WaveSurfer,
     });
 
-    const hotkeys = createAudioPlayerHotkeys({
-      getIsPlaying: () => useAppStore.getState().audioIsPlaying,
-      onPlay: () => {
-        void run(function* () {
-          yield* useAppStore.getState().audioPlay();
-        });
-      },
-      onPause: () => {
-        useAppStore.getState().audioPause();
-      },
-      onSeek: (seekMs) => {
-        useAppStore.getState().audioSeek(seekMs);
-      },
+    mountEl = document.createElement("div");
+    document.body.appendChild(mountEl);
+    root = createRoot(mountEl);
+    act(() => {
+      root.render(createElement(AudioHotkeysHarness));
     });
-
-    dispatchKeydown = getHotkeyHandler(hotkeys);
   });
 
   afterEach(() => {
-    vi.unstubAllGlobals();
+    act(() => {
+      root.unmount();
+    });
+    mountEl.remove();
   });
 
   it("toggles play -> pause -> play cleanly on Spacebar without double-triggering", async () => {
-    const first = createKeydownEvent(" ");
-    dispatchKeydown(first.event);
+    const first = dispatchKeydown(" ");
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(first.preventDefault).toHaveBeenCalledTimes(1);
+    expect(first.defaultPrevented).toBe(true);
     expect(mockWaveSurfer.play).toHaveBeenCalledTimes(1);
     expect(mockWaveSurfer.pause).not.toHaveBeenCalled();
     expect(useAppStore.getState().audioIsPlaying).toBe(true);
 
-    const second = createKeydownEvent(" ");
-    dispatchKeydown(second.event);
+    const second = dispatchKeydown(" ");
     await Promise.resolve();
 
-    expect(second.preventDefault).toHaveBeenCalledTimes(1);
+    expect(second.defaultPrevented).toBe(true);
     expect(mockWaveSurfer.play).toHaveBeenCalledTimes(1);
     expect(mockWaveSurfer.pause).toHaveBeenCalledTimes(1);
     expect(useAppStore.getState().audioIsPlaying).toBe(false);
 
-    const third = createKeydownEvent(" ");
-    dispatchKeydown(third.event);
+    const third = dispatchKeydown(" ");
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(third.preventDefault).toHaveBeenCalledTimes(1);
+    expect(third.defaultPrevented).toBe(true);
     expect(mockWaveSurfer.play).toHaveBeenCalledTimes(2);
     expect(mockWaveSurfer.pause).toHaveBeenCalledTimes(1);
     expect(useAppStore.getState().audioIsPlaying).toBe(true);
   });
 
   it("ignores repeated Spacebar keydown events while key is held", async () => {
-    dispatchKeydown(createKeydownEvent(" ").event);
+    dispatchKeydown(" ");
     await Promise.resolve();
     await Promise.resolve();
     expect(useAppStore.getState().audioIsPlaying).toBe(true);
 
-    dispatchKeydown(createKeydownEvent(" ", { repeat: true }).event);
+    dispatchKeydown(" ", { repeat: true });
     await Promise.resolve();
 
     expect(mockWaveSurfer.pause).not.toHaveBeenCalled();
@@ -159,7 +171,7 @@ describe("useAudioPlayerHotkeys", () => {
   it("does not flip back to playing if paused while waveSurfer.play() is still resolving", async () => {
     mockWaveSurfer.deferNextPlay();
 
-    dispatchKeydown(createKeydownEvent(" ").event);
+    dispatchKeydown(" ");
     useAppStore.getState().audioPause();
     mockWaveSurfer.resolveDeferredPlay();
     await Promise.resolve();
@@ -169,26 +181,26 @@ describe("useAudioPlayerHotkeys", () => {
   });
 
   it("seeks once per ArrowLeft / ArrowRight / mod+Arrow key press", () => {
-    dispatchKeydown(createKeydownEvent("ArrowRight").event);
+    dispatchKeydown("ArrowRight");
     expect(mockWaveSurfer.seekTo).toHaveBeenCalledTimes(1);
     expect(mockWaveSurfer.seekTo).toHaveBeenLastCalledWith(70_000 / 200_000);
 
-    dispatchKeydown(createKeydownEvent("ArrowLeft").event);
+    dispatchKeydown("ArrowLeft");
     expect(mockWaveSurfer.seekTo).toHaveBeenCalledTimes(2);
     expect(mockWaveSurfer.seekTo).toHaveBeenLastCalledWith(50_000 / 200_000);
 
-    dispatchKeydown(createKeydownEvent("ArrowRight", { metaKey: true }).event);
+    dispatchKeydown("ArrowRight", { ctrlKey: true });
     expect(mockWaveSurfer.seekTo).toHaveBeenCalledTimes(3);
     expect(mockWaveSurfer.seekTo).toHaveBeenLastCalledWith(90_000 / 200_000);
 
-    dispatchKeydown(createKeydownEvent("ArrowLeft", { metaKey: true }).event);
+    dispatchKeydown("ArrowLeft", { ctrlKey: true });
     expect(mockWaveSurfer.seekTo).toHaveBeenCalledTimes(4);
     expect(mockWaveSurfer.seekTo).toHaveBeenLastCalledWith(30_000 / 200_000);
   });
 
   it("ignores seek when audioDuration is 0", () => {
     useAppStore.setState({ audioDuration: 0 });
-    dispatchKeydown(createKeydownEvent("ArrowRight").event);
+    dispatchKeydown("ArrowRight");
     expect(mockWaveSurfer.seekTo).not.toHaveBeenCalled();
   });
 });

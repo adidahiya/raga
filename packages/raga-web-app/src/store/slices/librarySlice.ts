@@ -40,6 +40,8 @@ export interface LibraryState {
   selectedTrackId: number | undefined;
   /** Playlist persistent ID from which the currently loaded track was selected */
   selectedTrackPlaylistId: string | undefined;
+  /** Ephemeral flag requesting TrackTable to scroll the loaded track into view */
+  pendingScrollToSelectedTrack: boolean;
 }
 
 export interface LibraryActions {
@@ -63,6 +65,7 @@ export interface LibraryActions {
   setSelectedPlaylistId: (selectedPlaylistId: string | undefined) => void;
   setSelectedTrackId: (selectedTrackId: number | undefined) => void;
   jumpToSelectedTrackPlaylist: () => void;
+  clearPendingScrollToSelectedTrack: () => void;
   setTrackRating: (trackId: number, rating: number) => Operation<void>;
   setLibraryTrackHasNoDiscogsGenre: (trackId: number) => void;
 }
@@ -83,6 +86,7 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
   selectedPlaylistId: undefined,
   selectedTrackId: undefined,
   selectedTrackPlaylistId: undefined,
+  pendingScrollToSelectedTrack: false,
 
   // simple getters
   getTrackDef: (id) => get().library?.Tracks[id],
@@ -149,20 +153,27 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
       workspaceMode,
     } = get();
 
-    if (selectedTrackId === undefined || selectedTrackPlaylistId === undefined) {
+    if (selectedTrackId === undefined) {
       return;
     }
 
-    if (libraryPlaylists?.[selectedTrackPlaylistId] === undefined) {
-      return;
-    }
+    const canSwitchToSourcePlaylist =
+      selectedTrackPlaylistId !== undefined &&
+      libraryPlaylists?.[selectedTrackPlaylistId] !== undefined;
 
-    if (workspaceMode !== "tracks") {
-      set({ workspaceMode: "tracks" });
-    }
-
-    if (selectedPlaylistId !== selectedTrackPlaylistId) {
-      set({ selectedPlaylistId: selectedTrackPlaylistId });
+    set({
+      ...(canSwitchToSourcePlaylist && workspaceMode !== "tracks"
+        ? { workspaceMode: "tracks" as const }
+        : {}),
+      ...(canSwitchToSourcePlaylist && selectedPlaylistId !== selectedTrackPlaylistId
+        ? { selectedPlaylistId: selectedTrackPlaylistId }
+        : {}),
+      pendingScrollToSelectedTrack: true,
+    });
+  },
+  clearPendingScrollToSelectedTrack: () => {
+    if (get().pendingScrollToSelectedTrack) {
+      set({ pendingScrollToSelectedTrack: false });
     }
   },
   setTrackRating: function* (trackID, ratingOutOf100) {
@@ -337,6 +348,7 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
       selectedPlaylistId: undefined,
       selectedTrackId: undefined,
       selectedTrackPlaylistId: undefined,
+      pendingScrollToSelectedTrack: false,
     });
     get().stopAudioFilesServer();
   },

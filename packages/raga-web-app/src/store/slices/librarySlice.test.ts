@@ -34,6 +34,7 @@ describe("librarySlice jumpToSelectedTrackPlaylist", () => {
       selectedPlaylistId: "playlist-house",
       selectedTrackId: undefined,
       selectedTrackPlaylistId: undefined,
+      pendingScrollToSelectedTrack: false,
     });
   });
 
@@ -51,10 +52,14 @@ describe("librarySlice jumpToSelectedTrackPlaylist", () => {
     expect(useAppStore.getState().selectedPlaylistId).toBe("playlist-techno");
     expect(useAppStore.getState().workspaceMode).toBe("export");
 
-    // Cmd+L switches back to the playlist in the library from which the track was loaded
+    // Cmd+L switches back to the playlist in the library from which the track was loaded and requests scroll
     useAppStore.getState().jumpToSelectedTrackPlaylist();
     expect(useAppStore.getState().workspaceMode).toBe("tracks");
     expect(useAppStore.getState().selectedPlaylistId).toBe("playlist-house");
+    expect(useAppStore.getState().pendingScrollToSelectedTrack).toBe(true);
+
+    useAppStore.getState().clearPendingScrollToSelectedTrack();
+    expect(useAppStore.getState().pendingScrollToSelectedTrack).toBe(false);
   });
 
   it("clears selectedTrackPlaylistId when selectedTrackId is cleared", () => {
@@ -65,9 +70,10 @@ describe("librarySlice jumpToSelectedTrackPlaylist", () => {
     expect(useAppStore.getState().selectedTrackPlaylistId).toBeUndefined();
   });
 
-  it("is a no-op when no track is loaded or the source playlist no longer exists", () => {
+  it("is a no-op when no track is loaded, and does not switch playlists if the source playlist no longer exists", () => {
     useAppStore.getState().jumpToSelectedTrackPlaylist();
     expect(useAppStore.getState().selectedPlaylistId).toBe("playlist-house");
+    expect(useAppStore.getState().pendingScrollToSelectedTrack).toBe(false);
 
     useAppStore.setState({
       selectedTrackId: 42,
@@ -76,5 +82,6 @@ describe("librarySlice jumpToSelectedTrackPlaylist", () => {
     });
     useAppStore.getState().jumpToSelectedTrackPlaylist();
     expect(useAppStore.getState().selectedPlaylistId).toBe("playlist-techno");
+    expect(useAppStore.getState().pendingScrollToSelectedTrack).toBe(true);
   });
 });

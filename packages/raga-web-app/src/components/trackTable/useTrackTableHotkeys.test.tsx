@@ -29,6 +29,8 @@ const mockStorage = vi.hoisted(() => {
   return map;
 });
 
+import { TRACK_TABLE_ROW_HEIGHT } from "../../common/constants";
+import { useAppStore } from "../../store/appStore";
 import useTrackTableHotkeys from "./useTrackTableHotkeys";
 
 interface HarnessProps {
@@ -59,6 +61,7 @@ function HotkeyHarness({
         Outside
       </button>
       <div ref={containerElement} data-testid="table-container">
+        <div className="dvn-scroller" data-testid="table-scroller" />
         <input type="search" data-testid="filter-input" />
         <textarea data-testid="notes-textarea" />
         <div contentEditable="true" data-testid="editable-div" />
@@ -254,5 +257,54 @@ describe("useTrackTableHotkeys", () => {
 
     expect(onAnalyzeSelected).not.toHaveBeenCalled();
     expect(shiftA.defaultPrevented).toBe(false);
+  });
+
+  it("scrolls to the loaded track when pendingScrollToSelectedTrack is set, including after switching playlists", () => {
+    const onSelectAll = vi.fn();
+    const onAnalyzeSelected = vi.fn();
+    const targetPlaylistTrackIds = Array.from({ length: 60 }, (_, idx) => idx + 1);
+    const otherPlaylistTrackIds = [500, 501, 502];
+
+    useAppStore.setState({
+      selectedTrackId: 40,
+      pendingScrollToSelectedTrack: false,
+    });
+
+    act(() => {
+      root.render(
+        <HotkeyHarness
+          sortedTrackIds={otherPlaylistTrackIds}
+          selectedTrackIds={[]}
+          onSelectAll={onSelectAll}
+          onAnalyzeSelected={onAnalyzeSelected}
+        />,
+      );
+    });
+
+    const scroller = mountEl.querySelector<HTMLElement>('[data-testid="table-scroller"]')!;
+    Object.defineProperty(scroller, "clientHeight", { value: 300, configurable: true });
+    Object.defineProperty(scroller, "scrollTop", { value: 0, writable: true, configurable: true });
+    const scrollToSpy = vi.fn();
+    scroller.scrollTo = scrollToSpy;
+
+    // Simulate Cmd+L switching from another playlist to the loaded track's playlist
+    act(() => {
+      useAppStore.setState({ pendingScrollToSelectedTrack: true });
+      root.render(
+        <HotkeyHarness
+          sortedTrackIds={targetPlaylistTrackIds}
+          selectedTrackIds={[]}
+          onSelectAll={onSelectAll}
+          onAnalyzeSelected={onAnalyzeSelected}
+        />,
+      );
+    });
+
+    expect(scrollToSpy).toHaveBeenCalledTimes(1);
+    expect(scrollToSpy).toHaveBeenCalledWith({
+      top: 39 * TRACK_TABLE_ROW_HEIGHT - 40,
+      behavior: "smooth",
+    });
+    expect(useAppStore.getState().pendingScrollToSelectedTrack).toBe(false);
   });
 });

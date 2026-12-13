@@ -54,6 +54,8 @@ export default function useTrackTableHotkeys({
 }: UseTrackTableHotkeysOptions) {
   const trackTableFilterVisible = appStore.use.trackTableFilterVisible();
   const selectedTrackId = appStore.use.selectedTrackId();
+  const pendingScrollToSelectedTrack = appStore.use.pendingScrollToSelectedTrack();
+  const clearPendingScrollToSelectedTrack = appStore.use.clearPendingScrollToSelectedTrack();
   const setTrackTableFilterVisible = appStore.use.setTrackTableFilterVisible();
 
   // N.B. it would be nice to use `Element.scrollIntoView()` here, but that doesn't work nicely with virtualized lists
@@ -78,11 +80,24 @@ export default function useTrackTableHotkeys({
 
     if (isTrackAboveViewableWindow || isTrackBelowViewableWindow) {
       scrollingContainer.scrollTo({
-        top: minHeightToViewSelectedTrack - VERTICAL_SCROLL_BUFFER,
+        top: Math.max(0, minHeightToViewSelectedTrack - VERTICAL_SCROLL_BUFFER),
         behavior: "smooth",
       });
     }
   }, [containerElement, sortedTrackIds, selectedTrackId]);
+
+  useEffect(() => {
+    if (!pendingScrollToSelectedTrack) {
+      return;
+    }
+
+    handleScrollToSelectedTrack();
+    clearPendingScrollToSelectedTrack();
+  }, [
+    pendingScrollToSelectedTrack,
+    handleScrollToSelectedTrack,
+    clearPendingScrollToSelectedTrack,
+  ]);
 
   const handleTableSearch = useCallback(() => {
     if (trackTableFilterVisible) {
@@ -143,7 +158,6 @@ export default function useTrackTableHotkeys({
   );
 
   useHotkeys([
-    ["mod+l", handleScrollToSelectedTrack],
     ["mod+f", handleTableSearch],
     ["shift+a", handleAnalyzeSelectedHotkey, { preventDefault: false }],
   ]);
