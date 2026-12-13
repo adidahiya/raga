@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   computeNextSelection,
   createRowRange,
+  getContiguousRowSlices,
+  getSelectedTrackIds,
+  pruneSelectionForRowCount,
+  selectAllRows,
   type SelectionAction,
   type SelectionState,
   toggleRowInSelection,
@@ -103,6 +107,65 @@ describe("trackTableSelection", () => {
       const state: SelectionState = { selectedRows: new Set([1, 2]), lastClickedRow: 2 };
       const result = computeNextSelection(state, { row: 5, ...noModifiers, shiftKey: true });
       expect(result.selectedRows).toEqual(new Set([1, 2, 3, 4, 5]));
+    });
+  });
+
+  describe("selectAllRows", () => {
+    it("selects all rows from 0 to rowCount - 1", () => {
+      const result = selectAllRows(4);
+      expect(result.selectedRows).toEqual(new Set([0, 1, 2, 3]));
+      expect(result.lastClickedRow).toBe(3);
+    });
+
+    it("returns empty selection when rowCount is 0", () => {
+      const result = selectAllRows(0);
+      expect(result.selectedRows).toEqual(new Set());
+      expect(result.lastClickedRow).toBeUndefined();
+    });
+  });
+
+  describe("pruneSelectionForRowCount", () => {
+    it("removes rows out of bounds when filter reduces rowCount", () => {
+      const state: SelectionState = { selectedRows: new Set([0, 2, 5, 8]), lastClickedRow: 8 };
+      const result = pruneSelectionForRowCount(state, 4);
+      expect(result.selectedRows).toEqual(new Set([0, 2]));
+      expect(result.lastClickedRow).toBeUndefined();
+    });
+
+    it("returns the same object reference when all rows remain in bounds", () => {
+      const state: SelectionState = { selectedRows: new Set([1, 2]), lastClickedRow: 2 };
+      const result = pruneSelectionForRowCount(state, 5);
+      expect(result).toBe(state);
+    });
+  });
+
+  describe("getSelectedTrackIds", () => {
+    it("maps selected row indices to track IDs in sorted table order", () => {
+      const sortedTrackIds = [100, 200, 300, 400];
+      const result = getSelectedTrackIds(new Set([3, 0, 2]), sortedTrackIds);
+      expect(result).toEqual([100, 300, 400]);
+    });
+
+    it("ignores out-of-bounds indices", () => {
+      const sortedTrackIds = [10, 20];
+      expect(getSelectedTrackIds(new Set([0, 5, -1]), sortedTrackIds)).toEqual([10]);
+    });
+  });
+
+  describe("getContiguousRowSlices", () => {
+    it("collapses contiguous rows into a single half-open slice", () => {
+      expect(getContiguousRowSlices(new Set([0, 1, 2, 3]))).toEqual([[0, 4]]);
+    });
+
+    it("splits non-contiguous rows into sorted slices", () => {
+      expect(getContiguousRowSlices(new Set([7, 2, 3, 1, 9, 8]))).toEqual([
+        [1, 4],
+        [7, 10],
+      ]);
+    });
+
+    it("returns empty array for empty selection", () => {
+      expect(getContiguousRowSlices(new Set())).toEqual([]);
     });
   });
 });

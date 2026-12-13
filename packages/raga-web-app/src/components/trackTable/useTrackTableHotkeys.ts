@@ -1,5 +1,5 @@
 import { useHotkeys } from "@adahiya/raga-design-system/hooks";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 
 import { TRACK_TABLE_ROW_HEIGHT } from "../../common/constants";
 import { appStore } from "../../store/appStore";
@@ -9,14 +9,48 @@ import styles from "./trackTableFilterBar.module.scss";
 export interface UseTrackTableHotkeysOptions {
   containerElement: React.RefObject<HTMLElement | null>;
   sortedTrackIds: number[];
+  selectedTrackIds: number[];
+  onSelectAll: () => void;
+  onAnalyzeSelected: () => void;
 }
 
 // we should have a bit of buffer from the top and bottom of the table body when bringing the selected track into view
 const VERTICAL_SCROLL_BUFFER = 40;
 
+const EDITABLE_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT"]);
+
+export function isEditableEventTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  if (EDITABLE_TAGS.has(target.tagName)) {
+    return true;
+  }
+  return target.isContentEditable || target.closest("[contenteditable='true']") !== null;
+}
+
+export function isTrackTableFocused(
+  container: HTMLElement | null,
+  eventTarget: EventTarget | null,
+): boolean {
+  if (container === null) {
+    return false;
+  }
+  if (isEditableEventTarget(eventTarget) || isEditableEventTarget(document.activeElement)) {
+    return false;
+  }
+  if (eventTarget instanceof Node && container.contains(eventTarget)) {
+    return true;
+  }
+  return document.activeElement !== null && container.contains(document.activeElement);
+}
+
 export default function useTrackTableHotkeys({
   containerElement,
   sortedTrackIds,
+  selectedTrackIds,
+  onSelectAll,
+  onAnalyzeSelected,
 }: UseTrackTableHotkeysOptions) {
   const trackTableFilterVisible = appStore.use.trackTableFilterVisible();
   const selectedTrackId = appStore.use.selectedTrackId();
@@ -63,8 +97,54 @@ export default function useTrackTableHotkeys({
     }
   }, [setTrackTableFilterVisible, trackTableFilterVisible]);
 
+  // Handle Cmd+A / Ctrl+A scoped strictly to TrackTable focus (never hijacking inputs/textareas)
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const isSelectAllCombo =
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        (event.key.toLowerCase() === "a" || event.code === "KeyA");
+
+      if (!isSelectAllCombo) {
+        return;
+      }
+
+      if (sortedTrackIds.length === 0) {
+        return;
+      }
+
+      if (!isTrackTableFocused(containerElement.current, event.target)) {
+        return;
+      }
+
+      event.preventDefault();
+      onSelectAll();
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [containerElement, sortedTrackIds.length, onSelectAll]);
+
+  const handleAnalyzeSelectedHotkey = useCallback(
+    (event: KeyboardEvent) => {
+      if (selectedTrackIds.length === 0) {
+        return;
+      }
+      if (isEditableEventTarget(event.target) || isEditableEventTarget(document.activeElement)) {
+        return;
+      }
+      event.preventDefault();
+      onAnalyzeSelected();
+    },
+    [selectedTrackIds.length, onAnalyzeSelected],
+  );
+
   useHotkeys([
     ["mod+l", handleScrollToSelectedTrack],
     ["mod+f", handleTableSearch],
+    ["shift+a", handleAnalyzeSelectedHotkey, { preventDefault: false }],
   ]);
 }

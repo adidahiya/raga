@@ -39,6 +39,12 @@ export default function GlobalHotkeysDialog() {
             <ShortcutKeys keys={["⌘", "l"]} />
             <span>Scroll to selected track</span>
 
+            <ShortcutKeys keys={["⌘", "a"]} />
+            <span>Select all tracks in table</span>
+
+            <ShortcutKeys keys={["Shift", "A"]} />
+            <span>Analyze selected tracks</span>
+
             <ShortcutKeys keys={["Space"]} />
             <span>Play/pause</span>
 

@@ -1,10 +1,12 @@
 .trackTableContainer {
+  position: relative;
   --divider-color: var(--border-default);
   --row-hover-color: var(--surface-2);
 }
 
 .trackTable {
   height: 100%;
+  outline: none;
 
   &.contextMenuIsOpen {
     user-select: none;
@@ -13,10 +15,6 @@
 
 .analyzeAllButton {
   font-weight: bold;
-}
-
-.smallOutlinedButton {
-  height: 18px;
 }
 
 .trackTableEmpty {

@@ -1,4 +1,4 @@
-import { type Operation, run, useAbortSignal } from "effection";
+import { call, type Operation, run, type Task, useAbortSignal } from "effection";
 import { Roarr as log } from "roarr";
 
 import { analyzeBPM } from "../../audio/bpm";
@@ -10,79 +10,267 @@ import {
 } from "../../common/constants";
 import { ClientErrors } from "../../common/errorMessages";
 import { isTrackReadyForAnalysis } from "../../hooks/useIsTrackReadyForAnalysis";
-import type { AppStoreGet, AppStoreSet, AppStoreSliceCreator } from "../zustandUtils";
+import type { AppStoreGet, AppStoreSliceCreator } from "../zustandUtils";
 
 export type AudioAnalyzerStatus = "ready" | "busy";
 
+export interface AnalysisQueueState {
+  /** Track IDs waiting to be analyzed (excludes `currentTrackId`). */
+  pendingTrackIds: number[];
+  /** Track ID currently being converted/analyzed, if any. */
+  currentTrackId: number | undefined;
+  /** Number of tracks completed in the current/most recent batch. */
+  completedCount: number;
+  /** Number of tracks that failed in the current/most recent batch. */
+  failedCount: number;
+  /** Total tracks in the current/most recent batch. */
+  totalCount: number;
+  /** Whether cancellation has been requested for the active queue run. */
+  isCancelling: boolean;
+}
+
+export interface EnqueueTracksForAnalysisOptions {
+  /**
+   * Set to `true` to re-analyze tracks which already have a BPM tag.
+   *
+   * @default false
+   */
+  force?: boolean;
+}
+
 export interface AudioAnalyzerState {
-  analyzeBPMPerTrack: boolean;
   analyzerStatus: AudioAnalyzerStatus;
+  analysisQueue: AnalysisQueueState;
 }
 
 export interface AudioAnalyzerActions {
-  // simple setters
-  setAnalyzeBPMPerTrack: (analyzeBPMPerTrack: boolean) => void;
+  enqueueTracksForAnalysis: (trackIds: number[], options?: EnqueueTracksForAnalysisOptions) => void;
+  cancelAnalysisQueue: () => void;
 
   // complex actions
   analyzeTrack: (trackId: number) => Operation<void>;
   analyzePlaylist: (playlistId: string) => Operation<void>;
 }
 
+export function createEmptyAnalysisQueue(): AnalysisQueueState {
+  return {
+    pendingTrackIds: [],
+    currentTrackId: undefined,
+    completedCount: 0,
+    failedCount: 0,
+    totalCount: 0,
+    isCancelling: false,
+  };
+}
+
+export function isAnalysisQueueActive(queue: AnalysisQueueState): boolean {
+  return queue.currentTrackId !== undefined || queue.pendingTrackIds.length > 0;
+}
+
 export const createAudioAnalyzerSlice: AppStoreSliceCreator<
   AudioAnalyzerState & AudioAnalyzerActions
-> = (set, get) => ({
-  analyzeBPMPerTrack: false,
-  analyzerStatus: "ready",
+> = (set, get) => {
+  let activeQueueTask: Task<void> | undefined;
+  let activeQueueRunId: number | undefined;
+  let nextQueueRunId = 0;
+  const forceTrackIds = new Set<number>();
+  const isRunActive = (runId: number) => activeQueueRunId === runId;
 
-  setAnalyzeBPMPerTrack: (analyzeBPMPerTrack: boolean) => {
-    set({ analyzeBPMPerTrack });
-  },
-
-  analyzeTrack: function* (trackID: number) {
-    try {
-      yield* analyzeTrackOrThrow(set, get, { trackID });
-    } catch (e) {
-      log.error(ClientErrors.analyzeTrackFailed(trackID, e as Error));
-      set({ analyzerStatus: "ready" });
-    }
-  },
-
-  analyzePlaylist: function* (playlistID: string) {
-    const { audioConvertedFileURLs, convertTrackToMP3, getTrackDef, libraryPlaylists } = get();
-
-    if (libraryPlaylists === undefined) {
-      log.error(ClientErrors.analyzePlaylistFailed(playlistID) + " libraryPlaylists is undefined");
+  const startQueueProcessor = () => {
+    if (activeQueueRunId !== undefined) {
       return;
     }
 
-    const playlistDef = libraryPlaylists[playlistID];
-    if (playlistDef === undefined) {
-      log.error(
-        ClientErrors.analyzePlaylistFailed(playlistID) + " could not find it in the library",
-      );
-      return;
-    }
+    const runId = ++nextQueueRunId;
+    activeQueueRunId = runId;
 
-    log.debug(`[client] analyzing playlist ${playlistID} (name: '${playlistDef.Name}')...`);
+    const task = run(function* () {
+      set({ analyzerStatus: "busy" });
 
-    const trackIDs = playlistDef["Playlist Items"].map((item) => item["Track ID"]);
-
-    for (const trackID of trackIDs) {
       try {
-        const trackDef = getTrackDef(trackID);
-        const isReadyForAnalysis = isTrackReadyForAnalysis(trackDef, audioConvertedFileURLs);
-        if (!isReadyForAnalysis && trackDef !== undefined) {
-          yield* convertTrackToMP3(trackDef);
+        while (isRunActive(runId)) {
+          const pendingTrackIds = get().analysisQueue.pendingTrackIds;
+          if (pendingTrackIds.length === 0) {
+            break;
+          }
+          const nextTrackId = pendingTrackIds[0];
+
+          set((state) => {
+            state.analysisQueue.pendingTrackIds.shift();
+            state.analysisQueue.currentTrackId = nextTrackId;
+          });
+
+          const force = forceTrackIds.delete(nextTrackId);
+
+          try {
+            const { audioConvertedFileURLs, convertTrackToMP3, getTrackDef } = get();
+            const trackDef = getTrackDef(nextTrackId);
+            if (trackDef === undefined) {
+              throw new Error(ClientErrors.libraryNoTrackDefFound(nextTrackId));
+            }
+
+            if (trackDef.BPM !== undefined && !force) {
+              log.debug(`[client] skipping analysis of track ${nextTrackId.toString()}`);
+            } else {
+              const isReadyForAnalysis = isTrackReadyForAnalysis(trackDef, audioConvertedFileURLs);
+              if (!isReadyForAnalysis) {
+                yield* convertTrackToMP3(trackDef);
+              }
+              if (!isRunActive(runId)) {
+                break;
+              }
+              yield* analyzeTrackOrThrow(get, { trackID: nextTrackId, force });
+            }
+
+            if (isRunActive(runId)) {
+              set((state) => {
+                state.analysisQueue.completedCount += 1;
+              });
+            }
+          } catch (e) {
+            if (!isRunActive(runId)) {
+              break;
+            }
+            log.error(ClientErrors.analyzeTrackFailed(nextTrackId, e as Error));
+            set((state) => {
+              state.analysisQueue.failedCount += 1;
+            });
+          }
         }
-        yield* analyzeTrackOrThrow(set, get, { trackID });
-      } catch (e) {
-        log.error(ClientErrors.analyzeTrackInPlaylistFailed(trackID, playlistID, e as Error));
-        set({ analyzerStatus: "ready" });
-        continue;
+      } finally {
+        if (isRunActive(runId)) {
+          activeQueueRunId = undefined;
+          activeQueueTask = undefined;
+          forceTrackIds.clear();
+          set((state) => {
+            state.analyzerStatus = "ready";
+            state.analysisQueue.currentTrackId = undefined;
+            state.analysisQueue.pendingTrackIds = [];
+            state.analysisQueue.isCancelling = false;
+          });
+        }
       }
+    });
+
+    if (isRunActive(runId)) {
+      activeQueueTask = task;
     }
-  },
-});
+  };
+
+  const waitForActiveQueue = function* (): Operation<void> {
+    const task = activeQueueTask;
+    if (task === undefined) {
+      return;
+    }
+    try {
+      yield* call(() => task);
+    } catch {
+      // Task may have been halted via cancelAnalysisQueue
+    }
+  };
+
+  return {
+    analyzerStatus: "ready",
+    analysisQueue: createEmptyAnalysisQueue(),
+
+    enqueueTracksForAnalysis: (trackIds: number[], options?: EnqueueTracksForAnalysisOptions) => {
+      if (trackIds.length === 0) {
+        return;
+      }
+
+      const { analysisQueue } = get();
+      const wasActive = isAnalysisQueueActive(analysisQueue);
+      const alreadyQueued = new Set<number>(analysisQueue.pendingTrackIds);
+      if (analysisQueue.currentTrackId !== undefined) {
+        alreadyQueued.add(analysisQueue.currentTrackId);
+      }
+
+      const newTrackIds: number[] = [];
+      for (const trackId of trackIds) {
+        if (!alreadyQueued.has(trackId)) {
+          alreadyQueued.add(trackId);
+          newTrackIds.push(trackId);
+        }
+      }
+
+      if (newTrackIds.length === 0) {
+        return;
+      }
+
+      if (options?.force) {
+        for (const trackId of newTrackIds) {
+          forceTrackIds.add(trackId);
+        }
+      }
+
+      set((state) => {
+        if (!wasActive) {
+          state.analysisQueue = {
+            pendingTrackIds: newTrackIds,
+            currentTrackId: undefined,
+            completedCount: 0,
+            failedCount: 0,
+            totalCount: newTrackIds.length,
+            isCancelling: false,
+          };
+        } else {
+          state.analysisQueue.pendingTrackIds.push(...newTrackIds);
+          state.analysisQueue.totalCount += newTrackIds.length;
+        }
+      });
+
+      startQueueProcessor();
+    },
+
+    cancelAnalysisQueue: () => {
+      const taskToHalt = activeQueueTask;
+      activeQueueRunId = undefined;
+      activeQueueTask = undefined;
+      forceTrackIds.clear();
+
+      set({
+        analyzerStatus: "ready",
+        analysisQueue: createEmptyAnalysisQueue(),
+      });
+
+      if (taskToHalt !== undefined) {
+        void taskToHalt.halt().catch(() => {
+          // Ignore halt errors on already-completed tasks
+        });
+      }
+    },
+
+    analyzeTrack: function* (trackID: number) {
+      get().enqueueTracksForAnalysis([trackID]);
+      yield* waitForActiveQueue();
+    },
+
+    analyzePlaylist: function* (playlistID: string) {
+      const { libraryPlaylists } = get();
+
+      if (libraryPlaylists === undefined) {
+        log.error(
+          ClientErrors.analyzePlaylistFailed(playlistID) + " libraryPlaylists is undefined",
+        );
+        return;
+      }
+
+      const playlistDef = libraryPlaylists[playlistID];
+      if (playlistDef === undefined) {
+        log.error(
+          ClientErrors.analyzePlaylistFailed(playlistID) + " could not find it in the library",
+        );
+        return;
+      }
+
+      log.debug(`[client] analyzing playlist ${playlistID} (name: '${playlistDef.Name}')...`);
+
+      const trackIDs = playlistDef["Playlist Items"].map((item) => item["Track ID"]);
+      get().enqueueTracksForAnalysis(trackIDs);
+      yield* waitForActiveQueue();
+    },
+  };
+};
 
 interface AnalyzeTrackOptions {
   /**
@@ -99,11 +287,7 @@ interface AnalyzeTrackOptions {
 }
 
 /** @throws */
-function* analyzeTrackOrThrow(
-  set: AppStoreSet,
-  get: AppStoreGet,
-  { force = false, trackID }: AnalyzeTrackOptions,
-) {
+function* analyzeTrackOrThrow(get: AppStoreGet, { force = false, trackID }: AnalyzeTrackOptions) {
   const { audioConvertedFileURLs, audioFilesRootFolder, getTrackDef, writeAudioFileTag } = get();
   const trackDef = getTrackDef(trackID);
   // eslint-disable-next-line react-hooks/rules-of-hooks
@@ -124,21 +308,15 @@ function* analyzeTrackOrThrow(
     serverPort: DEFAULT_AUDIO_FILES_SERVER_PORT,
     signal,
   };
-  let bpm: number | undefined;
 
+  let bpm: number;
   try {
-    set({ analyzerStatus: "busy" });
     bpm = yield* loadAudioBufferAndAnalyzeBPM(loadAudioBufferOptions, trackID);
   } catch (e) {
-    set({ analyzerStatus: "ready" });
     throw new Error(ClientErrors.analyzeTrackFailed(trackID, e as Error));
   }
 
-  try {
-    yield* writeAudioFileTag(trackDef, "BPM", bpm);
-  } finally {
-    set({ analyzerStatus: "ready" });
-  }
+  yield* writeAudioFileTag(trackDef, "BPM", bpm);
 }
 
 function loadAudioBufferAndAnalyzeBPM(
