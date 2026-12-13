@@ -1,23 +1,42 @@
-import type { TrackDefinition } from "@adahiya/raga-types";
+import type { NativeTrack, TrackDefinition } from "@adahiya/raga-types";
 import NumberFlow from "@number-flow/react";
 import classNames from "classnames";
 import { useMemo } from "react";
+import { IoMusicalNotesOutline } from "react-icons/io5";
 
 import { formatAudioDuration, getAudioMinutesAndSeconds } from "../../common/format";
+import { appStore } from "../../store/appStore";
 import { useAudioPlayerControls } from "../../store/selectors/useAudioPlayerControls";
 import TrackRatingStars from "../trackTable/trackRatingStars";
 import styles from "./audioPlayerNowPlaying.module.scss";
 
 export function AudioPlayerNowPlaying({ selectedTrack }: { selectedTrack: TrackDefinition }) {
   const { currentTime, duration } = useAudioPlayerControls();
+  const tracksById = appStore.use.tracksById();
 
   const { minutes, seconds } = useMemo(() => getAudioMinutesAndSeconds(currentTime), [currentTime]);
   const formattedDuration = useMemo(() => formatAudioDuration(duration), [duration]);
 
+  const nativeTrack = tracksById[selectedTrack["Track ID"]] as NativeTrack | undefined;
+  const artworkHash = nativeTrack?.artworkHash ?? null;
   const trackTitle = [selectedTrack.Artist, selectedTrack.Name].filter(Boolean).join(" \u2013 ");
 
   return (
-    <div className="flex min-w-0 items-center gap-4">
+    <div className="flex min-w-0 items-center gap-3">
+      <div
+        className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded border border-border bg-surface-2 text-text-muted"
+        data-testid="now-playing-artwork"
+      >
+        {artworkHash !== null ? (
+          <img
+            alt={trackTitle || "Album artwork"}
+            className="h-9 w-9 object-cover"
+            src={`/artwork/${artworkHash}?size=thumb`}
+          />
+        ) : (
+          <IoMusicalNotesOutline size={18} />
+        )}
+      </div>
       <span className={styles.nowPlaying} title={trackTitle}>
         <strong>{selectedTrack.Artist}</strong>
         <span className="text-text-muted"> &ndash; </span>

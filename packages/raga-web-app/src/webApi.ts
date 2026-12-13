@@ -445,6 +445,69 @@ class MockLibraryBackend {
         return Promise.resolve({ droppedFilePaths } as unknown as UtilityRpcResponseMap[C]);
       }
 
+      case UtilityRpcChannel.TRACKS_GET_FORMAT_SWAP_CANDIDATES: {
+        const flaggedSet = new Set(this.flaggedFormats);
+        const flagged = this.tracks.filter((t) => flaggedSet.has(t.format));
+        const targets = this.tracks.filter((t) => !flaggedSet.has(t.format));
+        const candidates = [];
+        if (flagged.length > 0 && targets.length > 0) {
+          candidates.push({
+            oldTrackId: flagged[0].id,
+            newTrackId: targets[0].id,
+            confidence: "high" as const,
+            reason: `Format upgrade (${flagged[0].format.toUpperCase()} -> ${targets[0].format.toUpperCase()})`,
+          });
+        }
+        return Promise.resolve({ candidates } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.TRACKS_APPLY_FORMAT_SWAPS: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.TRACKS_APPLY_FORMAT_SWAPS];
+        const updated: NativeTrack[] = [];
+        const removedIds: number[] = [];
+        for (const pair of req.pairs) {
+          const oldTrack = this.tracks.find((t) => t.id === pair.oldTrackId);
+          const newTrack = this.tracks.find((t) => t.id === pair.newTrackId);
+          if (oldTrack !== undefined && newTrack !== undefined) {
+            oldTrack.location = newTrack.location;
+            oldTrack.format = newTrack.format;
+            oldTrack.bitrate = newTrack.bitrate;
+            updated.push({ ...oldTrack });
+            removedIds.push(newTrack.id);
+          }
+        }
+        if (removedIds.length > 0) {
+          const dropSet = new Set(removedIds);
+          this.tracks = this.tracks.filter((t) => !dropSet.has(t.id));
+          this.emitPush(ServerEventChannel.LIBRARY_TRACKS_REMOVED, {
+            ...this.nextRev(),
+            trackIds: removedIds,
+            excludedTracksCount: this.removedTracks.length,
+          });
+        }
+        if (updated.length > 0) {
+          this.emitPush(ServerEventChannel.LIBRARY_TRACKS_UPSERTED, {
+            ...this.nextRev(),
+            tracks: updated,
+            excludedTracksCount: this.removedTracks.length,
+            dirtyTagCount: this.tracks.filter((t) => t.tagsDirty).length,
+          });
+        }
+        return Promise.resolve({
+          appliedCount: updated.length,
+        } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.WATCHED_FOLDERS_RESCAN: {
+        const now = new Date().toISOString();
+        this.watchedFolders = this.watchedFolders.map((f) => ({ ...f, lastScanAt: now }));
+        this.emitPush(ServerEventChannel.WATCHED_FOLDERS_STATUS_CHANGED, {
+          folders: this.watchedFolders.map((f) => ({ ...f })),
+        });
+        return Promise.resolve({ ok: true } as unknown as UtilityRpcResponseMap[C]);
+      }
+
       case UtilityRpcChannel.SMART_PLAYLISTS_COUNTS: {
         const countsByPlaylistId: Record<number, number> = {};
         for (const p of this.playlists) {

@@ -7,10 +7,12 @@ import {
 import React, { useMemo, useState } from "react";
 import {
   IoAdd,
+  IoCheckmark,
   IoCloudOffline,
   IoFolderOutline,
   IoInformationCircleOutline,
   IoListOutline,
+  IoPencilOutline,
   IoSparklesOutline,
   IoTrashOutline,
 } from "react-icons/io5";
@@ -18,6 +20,7 @@ import {
 import { appStore } from "../../store/appStore";
 import { DuplicateFinderModal } from "../duplicates/duplicateFinderModal";
 import { SmartPlaylistEditorModal } from "../smartPlaylists/smartPlaylistEditorModal";
+import { WatchedFoldersAndSwapsModal } from "../watchedFolders/watchedFoldersAndSwapsModal";
 
 const VIRTUAL_VIEWS: { id: VirtualViewId; label: string }[] = [
   { id: "virtual:all", label: "All Tracks" },
@@ -39,11 +42,15 @@ export const NativeSidebarSection: React.FC = () => {
   const isInspectorOpen = appStore.use.isInspectorOpen();
   const toggleInspector = appStore.use.toggleInspector();
   const volumeStatusByPath = appStore.use.volumeStatusByPath();
+  const formatSwapCandidateCount = appStore.use.formatSwapCandidateCount();
 
   const [newPlaylistName, setNewPlaylistName] = useState("");
   const [isCreating, setIsCreating] = useState(false);
+  const [renamingPlaylistId, setRenamingPlaylistId] = useState<number | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
   const [isSmartEditorOpen, setIsSmartEditorOpen] = useState(false);
   const [isDuplicateFinderOpen, setIsDuplicateFinderOpen] = useState(false);
+  const [isFoldersSwapsOpen, setIsFoldersSwapsOpen] = useState(false);
 
   const counts = useMemo(() => {
     const tracks = Object.values(tracksById);
@@ -90,6 +97,24 @@ export const NativeSidebarSection: React.FC = () => {
     }
   };
 
+  const handleRenamePlaylist = async (playlistId: number) => {
+    const trimmed = renameDraft.trim();
+    setRenamingPlaylistId(null);
+    if (trimmed.length === 0) {
+      return;
+    }
+    const api = window.api as {
+      request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
+    };
+    if (typeof api.request === "function") {
+      await api.request(UtilityRpcChannel.PLAYLISTS_UPDATE, {
+        playlistId,
+        name: trimmed,
+      });
+      toast.success(`Renamed playlist to "${trimmed}"`);
+    }
+  };
+
   const handleDeletePlaylist = async (playlistId: number, name: string) => {
     const api = window.api as {
       request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
@@ -116,6 +141,17 @@ export const NativeSidebarSection: React.FC = () => {
           Library
         </span>
         <div className="flex items-center gap-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label="Watched Folders and Format Swaps"
+            title="Watched Folders & Format Swaps"
+            onClick={() => {
+              setIsFoldersSwapsOpen(true);
+            }}
+          >
+            Folders{formatSwapCandidateCount > 0 ? ` (${String(formatSwapCandidateCount)})` : ""}
+          </Button>
           <Button
             size="sm"
             variant={isInspectorOpen ? "secondary" : "ghost"}
@@ -227,6 +263,7 @@ export const NativeSidebarSection: React.FC = () => {
           {playlists.map((pl) => {
             const colId = `playlist:${String(pl.id)}` as SelectedCollectionId;
             const active = selectedCollectionId === colId;
+            const isRenaming = renamingPlaylistId === pl.id;
             return (
               <div
                 key={pl.id}
@@ -236,32 +273,76 @@ export const NativeSidebarSection: React.FC = () => {
                     : "text-text-muted hover:bg-surface-2/60 hover:text-text-primary"
                 }`}
               >
-                <button
-                  type="button"
-                  className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left"
-                  onClick={() => {
-                    setSelectedCollectionId(colId);
-                  }}
-                >
-                  {pl.kind === "folder" ? (
-                    <IoFolderOutline className="shrink-0" />
-                  ) : pl.kind === "smart" ? (
-                    <IoSparklesOutline className="shrink-0" />
-                  ) : (
-                    <IoListOutline className="shrink-0" />
-                  )}
-                  <span className="truncate">{pl.name}</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Delete playlist ${pl.name}`}
-                  className="ml-1 opacity-0 transition-opacity hover:text-red-400 group-hover:opacity-100"
-                  onClick={() => {
-                    void handleDeletePlaylist(pl.id, pl.name);
-                  }}
-                >
-                  <IoTrashOutline />
-                </button>
+                {isRenaming ? (
+                  <div className="flex flex-1 items-center gap-1">
+                    <Input
+                      aria-label="Rename playlist input"
+                      value={renameDraft}
+                      onChange={(e) => {
+                        setRenameDraft(e.target.value);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleRenamePlaylist(pl.id);
+                        } else if (e.key === "Escape") {
+                          setRenamingPlaylistId(null);
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      aria-label="Save playlist rename"
+                      onClick={() => {
+                        void handleRenamePlaylist(pl.id);
+                      }}
+                    >
+                      <IoCheckmark />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left"
+                      onClick={() => {
+                        setSelectedCollectionId(colId);
+                      }}
+                    >
+                      {pl.kind === "folder" ? (
+                        <IoFolderOutline className="shrink-0" />
+                      ) : pl.kind === "smart" ? (
+                        <IoSparklesOutline className="shrink-0" />
+                      ) : (
+                        <IoListOutline className="shrink-0" />
+                      )}
+                      <span className="truncate">{pl.name}</span>
+                    </button>
+                    <div className="ml-1 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                      <button
+                        type="button"
+                        aria-label={`Rename playlist ${pl.name}`}
+                        className="hover:text-text-primary"
+                        onClick={() => {
+                          setRenamingPlaylistId(pl.id);
+                          setRenameDraft(pl.name);
+                        }}
+                      >
+                        <IoPencilOutline />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete playlist ${pl.name}`}
+                        className="hover:text-red-400"
+                        onClick={() => {
+                          void handleDeletePlaylist(pl.id, pl.name);
+                        }}
+                      >
+                        <IoTrashOutline />
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             );
           })}
@@ -278,6 +359,12 @@ export const NativeSidebarSection: React.FC = () => {
         open={isDuplicateFinderOpen}
         onClose={() => {
           setIsDuplicateFinderOpen(false);
+        }}
+      />
+      <WatchedFoldersAndSwapsModal
+        open={isFoldersSwapsOpen}
+        onClose={() => {
+          setIsFoldersSwapsOpen(false);
         }}
       />
     </div>
