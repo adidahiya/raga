@@ -22,6 +22,7 @@ import { appStore } from "../store/appStore";
 import styles from "./libraryView.module.scss";
 
 export default function LibraryView() {
+  const legacyLibrary = appStore.use.library();
   const setSelectedPlaylistId = appStore.use.setSelectedPlaylistId();
   const toggleInspector = appStore.use.toggleInspector();
 
@@ -60,12 +61,16 @@ export default function LibraryView() {
           <PanelGroup direction="horizontal" className="min-w-0 flex-1">
             <Panel className={styles.librarySidebar} defaultSize={22} minSize={18} maxSize={40}>
               <NativeSidebarSection />
-              <Separator orientation="horizontal" />
-              <PlaylistTable
-                selectionMode="single"
-                onSelect={handlePlaylistSelect}
-                className="min-h-0 flex-1"
-              />
+              {legacyLibrary !== undefined && (
+                <>
+                  <Separator orientation="horizontal" />
+                  <PlaylistTable
+                    selectionMode="single"
+                    onSelect={handlePlaylistSelect}
+                    className="min-h-0 flex-1"
+                  />
+                </>
+              )}
               <LibrarySidebarFooter />
             </Panel>
             <ResizeHandle />
@@ -99,8 +104,9 @@ LibraryAudioPlayerHeader.displayName = "LibraryAudioPlayerHeader";
 
 const LibraryTrackTablePanel = memo(function LibraryTrackTablePanel() {
   const selectedPlaylistId = appStore.use.selectedPlaylistId();
+  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
 
-  if (selectedPlaylistId === undefined) {
+  if (selectedPlaylistId === undefined && nativeLibraryStatus !== "ready") {
     return (
       <EmptyState
         className={styles.emptyState}
@@ -111,7 +117,7 @@ const LibraryTrackTablePanel = memo(function LibraryTrackTablePanel() {
     );
   }
 
-  return <TrackTable playlistId={selectedPlaylistId} />;
+  return <TrackTable playlistId={selectedPlaylistId ?? "virtual:all"} />;
 });
 LibraryTrackTablePanel.displayName = "LibraryTrackTablePanel";
 

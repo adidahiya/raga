@@ -126,12 +126,49 @@ class MockLibraryBackend {
 
       case UtilityRpcChannel.LIBRARY_GET_SWINSIAN_IMPORT_PREFLIGHT:
         return Promise.resolve({
+          hasExistingLibrary: this.tracks.length > 0,
           existingTrackCount: this.tracks.length,
-          ragaPlaylistCount: this.playlists.filter((p) => p.origin === "raga" && p.kind !== "smart")
-            .length,
+          ragaCreatedPlaylistCount: this.playlists.filter((p) => p.origin === "raga").length,
           smartPlaylistCount: this.playlists.filter((p) => p.kind === "smart").length,
-          tracksModifiedSinceLastImport: 0,
+          editedTracksSinceImportCount: 0,
+          dirtyTagCount: this.tracks.filter((t) => t.tagsDirty).length,
+          lastSwinsianImportAt: this.tracks.length > 0 ? new Date().toISOString() : null,
         } as unknown as UtilityRpcResponseMap[C]);
+
+      case UtilityRpcChannel.LIBRARY_IMPORT_SWINSIAN_XML: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.LIBRARY_IMPORT_SWINSIAN_XML];
+        this.revision += 2;
+        this.emitPush(ServerEventChannel.LIBRARY_TRACKS_UPSERTED, {
+          epoch: this.epoch,
+          revision: this.revision,
+          tracks: [],
+          dirtyTagCount: this.tracks.filter((t) => t.tagsDirty).length,
+          excludedTracksCount: this.removedTracks.length,
+        });
+        return Promise.resolve({
+          importedTracksCount: this.tracks.length,
+          importedPlaylistsCount: this.playlists.filter((p) => p.kind === "manual").length,
+          importedFoldersCount: this.playlists.filter((p) => p.kind === "folder").length,
+          dedupedPlaylistEntriesCount: 0,
+          danglingTrackRefsCount: 0,
+          backupPath: req.mode === "replace" ? "/tmp/raga-backups/raga-backup-pre-import.db" : null,
+          suggestedWatchedFolders: [
+            {
+              path: "/Users/dj/Music",
+              volumePath: "/",
+              label: "Music",
+              trackCount: Math.ceil(this.tracks.length / 2),
+            },
+            {
+              path: "/Volumes/DJ_SSD/Music",
+              volumePath: "/Volumes/DJ_SSD",
+              label: "DJ_SSD",
+              trackCount: Math.floor(this.tracks.length / 2),
+            },
+          ],
+        } as unknown as UtilityRpcResponseMap[C]);
+      }
 
       case UtilityRpcChannel.LIBRARY_GET_EXPORT_PREFLIGHT: {
         const flaggedCounts: Record<string, number> = {};

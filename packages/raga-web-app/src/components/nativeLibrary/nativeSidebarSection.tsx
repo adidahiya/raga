@@ -19,6 +19,7 @@ import {
 
 import { appStore } from "../../store/appStore";
 import { DuplicateFinderModal } from "../duplicates/duplicateFinderModal";
+import { ImportSwinsianXmlModal } from "../import/importSwinsianXmlModal";
 import { SmartPlaylistEditorModal } from "../smartPlaylists/smartPlaylistEditorModal";
 import { WatchedFoldersAndSwapsModal } from "../watchedFolders/watchedFoldersAndSwapsModal";
 
@@ -51,6 +52,7 @@ export const NativeSidebarSection: React.FC = () => {
   const [isSmartEditorOpen, setIsSmartEditorOpen] = useState(false);
   const [isDuplicateFinderOpen, setIsDuplicateFinderOpen] = useState(false);
   const [isFoldersSwapsOpen, setIsFoldersSwapsOpen] = useState(false);
+  const [isImportSwinsianOpen, setIsImportSwinsianOpen] = useState(false);
 
   const counts = useMemo(() => {
     const tracks = Object.values(tracksById);
@@ -141,6 +143,17 @@ export const NativeSidebarSection: React.FC = () => {
           Library
         </span>
         <div className="flex items-center gap-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label="Import Swinsian XML"
+            title="Import SwinsianLibrary.XML"
+            onClick={() => {
+              setIsImportSwinsianOpen(true);
+            }}
+          >
+            Import
+          </Button>
           <Button
             size="sm"
             variant="ghost"
@@ -365,6 +378,12 @@ export const NativeSidebarSection: React.FC = () => {
         open={isFoldersSwapsOpen}
         onClose={() => {
           setIsFoldersSwapsOpen(false);
+        }}
+      />
+      <ImportSwinsianXmlModal
+        open={isImportSwinsianOpen}
+        onClose={() => {
+          setIsImportSwinsianOpen(false);
         }}
       />
     </div>
