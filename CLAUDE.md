@@ -223,7 +223,7 @@ import { serializeError } from "serialize-error";
   `@glideapps/glide-data-grid` which renders to a `<canvas>` element, not DOM rows.
   Do not try to inspect or manipulate individual row DOM nodes.
 - **Node 26 required** — the project targets Node 26 Active LTS (`.nvmrc` pins `v26.15`;
-  CircleCI uses `cimg/node:26.14` and GitHub Actions uses Node 26).
+  GitHub Actions CI uses Node 26).
 - **IPC event queuing** — the preload script queues renderer → server events until the
   `APP_SERVER_READY` signal arrives. If you add a new startup flow, be aware events
   sent before ready will be buffered and replayed.

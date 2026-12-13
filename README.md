@@ -1,4 +1,4 @@
-# raga [![CircleCI](https://dl.circleci.com/status-badge/img/gh/adidahiya/raga/tree/main.svg?style=svg)](https://dl.circleci.com/status-badge/redirect/gh/adidahiya/raga/tree/main)
+# raga [![CI](https://github.com/adidahiya/raga/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/adidahiya/raga/actions/workflows/ci.yml)
 
 > Tools for managing a large digital music library, designed for DJs
 
