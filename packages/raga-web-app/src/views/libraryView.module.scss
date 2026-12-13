@@ -1,16 +1,18 @@
 .librarySidebar {
-  position: relative; // creates a stacking context for playlist table layout
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
 
   .librarySidebarFooter {
-    bottom: 0;
-    left: 0;
-    position: absolute;
-    right: 0;
+    flex-shrink: 0;
+    background-color: var(--surface-2);
+    z-index: 1;
   }
 }
 
 .sidebarFooterItem {
-  padding: 5px 7px;
+  padding: 6px 10px;
 }
 
 .library {

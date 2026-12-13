@@ -4,7 +4,10 @@
   cursor: default;
   display: flex;
   flex-direction: row;
-  gap: 5px;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding-right: 8px;
 
   &.selectOnClick {
     cursor: pointer;
@@ -22,11 +25,16 @@
 }
 
 .labelContainer {
-  padding-left: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-left: 2px;
 }
 
 .checkbox {
   cursor: pointer;
+  flex-shrink: 0;
 
   &:not(.filled):hover {
     background-color: color-mix(in srgb, var(--accent-500) 14%, transparent);
@@ -34,5 +42,7 @@
 }
 
 .expandIcon {
-  margin-left: 2px;
+  flex-shrink: 0;
+  height: 20px;
+  width: 20px;
 }

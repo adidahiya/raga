@@ -12,7 +12,16 @@ export default function LibraryLastModifiedText() {
     return <span>No library loaded</span>;
   }
 
-  return <span>Last modified: {format(dateModified, "Pp")}</span>;
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="text-micro font-semibold uppercase tracking-label text-text-muted">
+        Last modified
+      </span>
+      <span className="text-body-sm text-text-secondary tabular-nums">
+        {format(dateModified, "MMM d, yyyy, p")}
+      </span>
+    </div>
+  );
 }
 
 function getDateModified(library: MusicLibraryPlist | undefined) {

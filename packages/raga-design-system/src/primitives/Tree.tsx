@@ -316,6 +316,7 @@ export interface RenderTreeNodePayload {
 
 export interface TreeRowElementProps {
   className: string;
+  style: React.CSSProperties;
   tabIndex: number;
   role: "treeitem";
   "aria-level": number;
@@ -383,13 +384,9 @@ const defaultRenderNode = ({
   expanded,
   hasChildren,
   elementProps,
-  level,
   tree,
 }: RenderTreeNodePayload): React.ReactNode => (
-  <div
-    {...elementProps}
-    style={{ paddingLeft: `calc(var(--tree-level-offset, 16px) * ${level.toString()})` }}
-  >
+  <div {...elementProps}>
     {hasChildren ? (
       <span
         aria-hidden
@@ -556,6 +553,9 @@ export const Tree = React.forwardRef<HTMLUListElement, TreeProps>(
             "hover:bg-overlay-white-subtle cursor-pointer select-none",
             selected && "bg-accent-500/20 text-text-primary",
           ),
+          style: {
+            paddingLeft: `calc(var(--tree-level-offset, 16px) * ${depth.toString()} + 6px)`,
+          },
           tabIndex: isRoving ? 0 : -1,
           role: "treeitem",
           "aria-level": depth + 1,

@@ -15,6 +15,7 @@ import AudioFilesServerControls from "../components/library/audioFilesServerCont
 import PlaylistTable from "../components/playlistTable/playlistTable";
 import TrackTable from "../components/trackTable/trackTable";
 import { useMasterPlaylist } from "../hooks";
+import useSelectedTrackDef from "../hooks/useSelectedTrackDef";
 import { appStore } from "../store/appStore";
 import styles from "./libraryView.module.scss";
 
@@ -44,7 +45,7 @@ export default function LibraryView() {
             <PlaylistTable
               selectionMode="single"
               onSelect={handlePlaylistSelect}
-              className="pb-[87px]"
+              className="min-h-0 flex-1"
             />
             <LibrarySidebarFooter />
           </Panel>
@@ -60,12 +61,15 @@ export default function LibraryView() {
 LibraryView.displayName = "LibraryView";
 
 const LibraryAudioPlayerHeader = memo(function LibraryAudioPlayerHeader() {
-  const getSelectedTrackDef = appStore.use.getSelectedTrackDef();
-  const selectedTrack = getSelectedTrackDef();
+  const selectedTrack = useSelectedTrackDef();
 
   return (
-    <div className="flex items-center justify-between p-[5px]">
-      {selectedTrack === undefined ? null : <AudioPlayerNowPlaying selectedTrack={selectedTrack} />}
+    <div className="flex items-center justify-between gap-4 px-3 py-1.5">
+      {selectedTrack === undefined ? (
+        <div />
+      ) : (
+        <AudioPlayerNowPlaying selectedTrack={selectedTrack} />
+      )}
       <AudioPlayerControls />
     </div>
   );
