@@ -238,10 +238,18 @@ function handleAudioFilesServerStop() {
     return;
   }
 
-  audioFilesServer.stop();
-  process.parentPort.postMessage({
-    channel: ServerEventChannel.AUDIO_FILES_SERVER_READY_FOR_RESTART,
-  });
+  const serverToStop = audioFilesServer;
+  audioFilesServer = undefined;
+  void serverToStop
+    .stop()
+    .catch((err: unknown) => {
+      log.error(`Error stopping audio files server: ${(err as Error).message}`);
+    })
+    .finally(() => {
+      process.parentPort.postMessage({
+        channel: ServerEventChannel.AUDIO_FILES_SERVER_READY_FOR_RESTART,
+      });
+    });
 }
 
 /**

@@ -61,12 +61,11 @@ const contextBridgeApi: ContextBridgeApi = {
     return ipcRenderer.on(channel, callback);
   },
 
-  handleOnce: <T extends object>(
-    channel: ServerEventChannel,
-    callback: (event: IpcRendererEvent, data?: T) => void,
-  ) => {
+  handleOnce: <T extends object>(channel: ServerEventChannel, callback: (data: T) => void) => {
     log.debug(`attaching one-time '${channel}' event handler`);
-    return ipcRenderer.once(channel, callback);
+    return ipcRenderer.once(channel, (_event: IpcRendererEvent, data: T) => {
+      callback(data);
+    });
   },
 
   waitForResponse:

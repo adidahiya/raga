@@ -19,9 +19,9 @@ function makeTempDir(): string {
   return dir;
 }
 
-afterEach(() => {
+afterEach(async () => {
   while (runningServers.length > 0) {
-    runningServers.pop()?.stop();
+    await runningServers.pop()?.stop();
   }
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();

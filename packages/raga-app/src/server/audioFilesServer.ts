@@ -53,6 +53,8 @@ export interface AudioFilesServerOptions {
   port?: number;
   /** Optional converter override for deterministic tests */
   converter?: AudioFileConverter;
+  /** Override temporary output folder for converted MP3s (useful for test isolation). */
+  temporaryOutputDir?: string;
   /** Optional MP3 transcode callback keyed by `${trackId}-${fileMtimeMs}` */
   transcodeToMp3?: (options: { inputFilepath: string; cacheKey: string }) => Promise<string>;
   onReady?: (startedInfo: AudioFilesServerStartedEventPayload) => void;
@@ -64,7 +66,7 @@ export interface AudioFilesServer {
   _app: App;
   converter: AudioFileConverter;
   port: number;
-  stop: () => void;
+  stop: () => Promise<void>;
 }
 
 function getAudioContentType(filePath: string): string {
@@ -179,7 +181,12 @@ function* createAudioFileConverterAndInitServer(
   options: AudioFilesServerOptions,
 ): Operation<AudioFilesServer> {
   log.debug(`Initializing always-on audio files server...`);
-  const converter = options.converter ?? new AudioFileConverter({ ffmpeg });
+  const converter =
+    options.converter ??
+    new AudioFileConverter({
+      ffmpeg,
+      temporaryOutputDir: options.temporaryOutputDir,
+    });
   const discogs =
     process.env.DISCOGS_CONSUMER_KEY && process.env.DISCOGS_CONSUMER_SECRET
       ? new Discogs(DISCOGS_USER_AGENT, {
@@ -198,12 +205,20 @@ function* createAudioFileConverterAndInitServer(
     _app: app,
     converter,
     port: boundPort,
-    stop: () => {
-      httpServer.close();
-      if (audioFilesServer === newAudioFilesServer) {
-        audioFilesServer = undefined;
-      }
-    },
+    stop: () =>
+      new Promise<void>((resolve, reject) => {
+        httpServer.closeAllConnections();
+        httpServer.close((err) => {
+          if (audioFilesServer === newAudioFilesServer) {
+            audioFilesServer = undefined;
+          }
+          if (err) {
+            reject(err);
+          } else {
+            resolve();
+          }
+        });
+      }),
   };
 
   options.onReady?.({
