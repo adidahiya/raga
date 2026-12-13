@@ -513,7 +513,7 @@ const TreeRow = React.memo(function TreeRow({
 }: TreeRowProps) {
   const elementProps: TreeRowElementProps = {
     className: cn(
-      "flex items-center gap-control-gap rounded-sm px-1 py-0.5 text-body text-text-primary",
+      "flex items-center gap-control-gap rounded-sm pr-1 py-0.5 text-body text-text-primary",
       "outline-none focus-visible:focus-ring",
       "hover:bg-overlay-white-subtle cursor-pointer select-none",
       selected && "bg-accent-500/20 text-text-primary",
@@ -563,6 +563,7 @@ export const Tree = React.forwardRef<HTMLUListElement, TreeProps>(
       selectOnClick = false,
       levelOffset = 16,
       className,
+      style,
       ...props
     },
     ref,
@@ -797,7 +798,7 @@ export const Tree = React.forwardRef<HTMLUListElement, TreeProps>(
         ref={setContainerRef}
         role="tree"
         className={cn("m-0 list-none p-0 font-sans text-body", className)}
-        style={{ ["--tree-level-offset" as string]: `${levelOffset.toString()}px` }}
+        style={{ ["--tree-level-offset" as string]: `${levelOffset.toString()}px`, ...style }}
         {...props}
       >
         {renderNodes(data, 0)}

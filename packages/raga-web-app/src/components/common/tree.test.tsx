@@ -432,4 +432,101 @@ describe("Tree and ControlledTree render optimization", () => {
       });
     });
   });
+
+  describe("ControlledTree indentation and alignment", () => {
+    const nestedPlaylistNodes: TreeNode<MockPlaylist>[] = [
+      {
+        id: "crate",
+        label: "// dance crate",
+        parentId: undefined,
+        data: { name: "// dance crate" },
+        children: [
+          {
+            id: "dance-3",
+            label: "// dance 3",
+            parentId: "crate",
+            data: { name: "// dance 3" },
+            children: [
+              {
+                id: "afro-house",
+                label: "3 afro house",
+                parentId: "dance-3",
+                data: { name: "3 afro house" },
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: "recently-added",
+        label: "Recently Added",
+        parentId: undefined,
+        data: { name: "Recently Added" },
+      },
+    ];
+
+    it("applies depth-based paddingLeft and renders a spacer on leaf rows to align labels", () => {
+      act(() => {
+        root.render(
+          <ControlledTree
+            nodes={nestedPlaylistNodes}
+            selectionMode="single"
+            selectedNodeIds={["afro-house"]}
+          />,
+        );
+      });
+
+      const treeEl = container.querySelector<HTMLUListElement>('ul[role="tree"]')!;
+      expect(treeEl.style.getPropertyValue("--tree-level-offset")).toBe("16px");
+
+      const crateRow = container.querySelector<HTMLDivElement>('[data-value="crate"]')!;
+      const dance3Row = container.querySelector<HTMLDivElement>('[data-value="crate/dance-3"]')!;
+      const afroHouseRow = container.querySelector<HTMLDivElement>(
+        '[data-value="crate/dance-3/afro-house"]',
+      )!;
+      const rootLeafRow = container.querySelector<HTMLDivElement>('[data-value="recently-added"]')!;
+
+      expect(crateRow.getAttribute("aria-level")).toBe("1");
+      expect(crateRow.style.paddingLeft).toBe("calc(var(--tree-level-offset, 16px) * 0 + 6px)");
+      expect(crateRow.querySelector('button[aria-label="Collapse"]')).not.toBeNull();
+      expect(crateRow.querySelector('span[aria-hidden="true"]')).toBeNull();
+
+      expect(dance3Row.getAttribute("aria-level")).toBe("2");
+      expect(dance3Row.style.paddingLeft).toBe("calc(var(--tree-level-offset, 16px) * 1 + 6px)");
+      expect(dance3Row.querySelector('button[aria-label="Collapse"]')).not.toBeNull();
+      expect(dance3Row.querySelector('span[aria-hidden="true"]')).toBeNull();
+
+      expect(afroHouseRow.getAttribute("aria-level")).toBe("3");
+      expect(afroHouseRow.style.paddingLeft).toBe("calc(var(--tree-level-offset, 16px) * 2 + 6px)");
+      expect(afroHouseRow.querySelector("button")).toBeNull();
+      expect(afroHouseRow.querySelector('span[aria-hidden="true"]')).not.toBeNull();
+
+      expect(rootLeafRow.getAttribute("aria-level")).toBe("1");
+      expect(rootLeafRow.style.paddingLeft).toBe("calc(var(--tree-level-offset, 16px) * 0 + 6px)");
+      expect(rootLeafRow.querySelector("button")).toBeNull();
+      expect(rootLeafRow.querySelector('span[aria-hidden="true"]')).not.toBeNull();
+    });
+
+    it("preserves --tree-level-offset when Tree receives a custom style prop", () => {
+      function StyledTreeHarness() {
+        const tree = designSystem.useTree();
+        return (
+          <designSystem.Tree
+            data={sampleTreeData}
+            tree={tree}
+            levelOffset={20}
+            style={{ width: "240px" }}
+          />
+        );
+      }
+
+      act(() => {
+        root.render(<StyledTreeHarness />);
+      });
+
+      const treeEl = container.querySelector<HTMLUListElement>('ul[role="tree"]')!;
+      expect(treeEl.style.getPropertyValue("--tree-level-offset")).toBe("20px");
+      expect(treeEl.style.width).toBe("240px");
+    });
+  });
 });
