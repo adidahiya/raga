@@ -1,7 +1,7 @@
 # Native Library Store, Folder Watcher & Artwork Pipeline — Technical Spec
 
 **Date:** 2026-12-12
-**Status:** Draft for Review
+**Status:** Revised after Design Review
 **Parent Design Doc:** [Raga as a Swinsian Replacement](./2026-12-12-swinsian-replacement-design.md)
 **Companion Spec:** [IPC, State Sync & UI Architecture Spec](./2026-12-12-ipc-and-ui-architecture-spec.md)
 
@@ -9,19 +9,19 @@
 
 ## 1. System Architecture & Process Placement
 
-Raga's Electron app already separates work across three OS processes (`packages/raga-app`):
+Raga targets **macOS** (Apple Silicon / Intel) and already separates Electron work across three OS processes (`packages/raga-app`):
 
 1. **Main Process (`src/main.ts`)**: Window management, OS-native dialogs (`dialog.showOpenDialog`), Finder integration (`shell.showItemInFolder`), and IPC routing.
-2. **Utility Process (`src/server.ts`)**: Long-lived Node worker running `appServer.ts` and the `@tinyhttp/app` localhost HTTP server (`audioFilesServer.ts`).
+2. **Utility Process (`src/server.ts`)**: Long-lived Node worker running `appServer.ts`, the SQLite database, the folder watcher/reconciler, and the always-on `@tinyhttp/app` localhost HTTP server (`audioFilesServer.ts`).
 3. **Renderer Process (`raga-web-app`)**: React UI, Zustand state, `@glideapps/glide-data-grid`, WaveSurfer audio player.
 
 ### Why SQLite & the Watcher Live in the Utility Process
 
-- All heavy I/O (SQLite queries/writes, `chokidar` watching, `node-taglib-sharp` tag I/O, artwork extraction, XML import/export) runs **off the main UI thread** and **off Electron's Main process**.
-- The utility process already owns `audioFilesServer.ts`, which will serve both audio files and cached album artwork (`/artwork/:hash`) over localhost without sending binary image buffers over IPC.
-- Main process passes Electron's resolved `app.getPath("userData")` to the utility process at fork time (via `env` or `argv` in `utilityProcess.fork`) so the utility process knows where `raga.db` and `artwork/` live without importing `electron` renderer/main modules.
+- All heavy I/O (SQLite queries/writes, `chokidar` watching, `music-metadata` / `node-taglib-sharp` tag I/O, FFmpeg artwork resizing, XML import/export) runs **off the renderer UI thread** and **off Electron's Main process**.
+- The utility process owns `audioFilesServer.ts`, which starts **unconditionally at utility process boot** (without requiring or validating an audio root folder) and serves both audio (`/audio/:trackId`) and cached album artwork (`/artwork/:hash`) over localhost.
+- Main process passes Electron's resolved `app.getPath("userData")` to the utility process at fork time (via `env` in `utilityProcess.fork`) so the utility process knows where `raga.db`, `backups/`, and `artwork/` live.
 
-### Database Storage Location
+### Database & Cache Layout
 
 ```text
 ~/Library/Application Support/raga-app/
@@ -29,25 +29,28 @@ Raga's Electron app already separates work across three OS processes (`packages/
 ├── raga.db-wal              # SQLite write-ahead log
 ├── raga.db-shm              # SQLite shared memory index
 ├── backups/
-│   └── raga-<timestamp>.db  # Automatic snapshot before re-import or major migration
+│   └── raga-<timestamp>.db  # WAL-safe VACUUM INTO snapshots (retain latest 5)
 └── artwork/
-    ├── thumb/<sha256>.webp  # 64×64px (2× retina for 32px UI / 24px TrackTable)
-    └── full/<sha256>.webp   # 512×512px (2× retina for 200px Track Inspector)
+    ├── thumb/<hash32>.webp  # 64×64px (2× retina for 24px TrackTable / 36px Now Playing)
+    └── full/<hash32>.webp   # 512×512px (2× retina for 200px Track Inspector)
 ```
-
-_(Optionally, a user-configured library path can override the default `userData` directory in a future setting, stored in a tiny bootstrap config JSON in `userData`.)_
 
 ### SQLite Driver Selection: `node:sqlite` vs. `better-sqlite3`
 
 `packages/raga-app/forge.config.mjs` currently builds with `@electron-forge/plugin-vite` and ships **zero native C++ addons** (no `node-gyp` or `@electron/rebuild` pipeline).
 
 - **Primary choice: built-in `node:sqlite` (`DatabaseSync`)**
-  - Electron 39 bundles Node 22.20+ (and the monorepo runs Node 26 LTS). If Electron 39's embedded Node binary exposes `node:sqlite` without native-build friction, we get synchronous, zero-dependency, Apple-Silicon-safe SQLite out of the box—and tests in `raga-lib` / `raga-app` run directly on Node 26's built-in `node:sqlite`.
-- **Phase 1 Day-1 Gate**: Run a 5-minute smoke test inside `yarn dev:electron` verifying `import { DatabaseSync } from "node:sqlite"` inside the utility process (`server.ts`) and inside a packaged `yarn dist` `.app` bundle.
+  - Electron 39 bundles Node 22.20+ and the monorepo runs Node 26 LTS. If Electron 39's embedded Node binary exposes `node:sqlite`, we get synchronous, zero-dependency, Apple-Silicon-safe SQLite with no native rebuilds.
+- **Phase 1a Day-1 Gate**: Stand up a `test` script in `packages/raga-app` and run a smoke test verifying `import { DatabaseSync } from "node:sqlite"` both under that test runner and inside `yarn dev:electron` (`server.ts`) + a packaged `yarn dist` `.app` bundle.
 - **Fallback choice: `better-sqlite3`**
-  - If Electron 39 disables `node:sqlite` at compile time, fall back to `better-sqlite3` behind a thin `DatabaseAdapter` interface in `packages/raga-app/src/server/db/adapter.ts` (same synchronous `prepare().get/all/run()` + transaction API), and configure `@electron-forge/plugin-auto-unpack-natives` in `forge.config.mjs`.
+  - If Electron 39 disables `node:sqlite` at compile time, fall back to `better-sqlite3` behind a thin 40-line `DatabaseAdapter` interface in `packages/raga-app/src/server/db/adapter.ts` (identical synchronous `prepare().get/all/run()` + transaction API), adding `@electron-forge/plugin-auto-unpack-natives` in `forge.config.mjs`.
 
-Because both APIs are nearly identical synchronous wrappers around SQLite3, hiding the driver behind a 40-line `DatabaseAdapter` keeps all repositories, migrations, and tests driver-agnostic.
+### WAL-Safe Backups (`VACUUM INTO`)
+
+Copying `raga.db` directly is unsafe in WAL mode because recent commits may reside only in `raga.db-wal`. Before every destructive re-import or schema migration:
+
+1. Execute `VACUUM INTO ?` targeting `backups/raga-<YYYYMMDD-HHmmss>.db` (atomic, self-contained SQLite file capturing all WAL frames).
+2. Enforce a retention rule keeping the **5 newest** backup files in `backups/` and pruning older files.
 
 ---
 
@@ -77,14 +80,15 @@ CREATE TABLE app_meta (
   value TEXT NOT NULL
 );
 -- Expected keys:
---   library_persistent_id   (16-char uppercase hex string for Rekordbox XML header)
+--   library_persistent_id   (16-char hex string preserved from Swinsian or generated on fresh init)
 --   flagged_formats_json    (default: '["wav"]', configurable e.g. '["wav","flac"]')
 --   last_swinsian_import_at (ISO-8601 timestamp)
 --   last_swinsian_xml_path  (string)
 
 CREATE TABLE watched_folders (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  path TEXT NOT NULL UNIQUE,          -- Absolute POSIX path, e.g. /Volumes/DJ_SSD/Music/Bandcamp
+  path TEXT NOT NULL,                 -- Verbatim POSIX path as returned by macOS dialog/FS
+  location_key TEXT NOT NULL UNIQUE,  -- toLocationKey(path): NFC + lowercase for HFS+ uniqueness
   volume_path TEXT NOT NULL,          -- Mount root on macOS, e.g. /Volumes/DJ_SSD (or '/' for internal disk)
   label TEXT NOT NULL,                -- Display name, defaults to basename
   enabled INTEGER NOT NULL DEFAULT 1, -- 0 or 1
@@ -94,15 +98,22 @@ CREATE TABLE watched_folders (
 
 CREATE TABLE tracks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,  -- Exported as Music.app XML "Track ID"
-  persistent_id TEXT NOT NULL UNIQUE,    -- Stable 16-char uppercase hex string (Rekordbox identity)
-  location TEXT NOT NULL UNIQUE,         -- Canonical absolute POSIX file path (NOT percent-encoded file://)
+  persistent_id TEXT NOT NULL UNIQUE,    -- Stable 16-char lowercase hex string (matches legacy converter)
+
+  -- Path identity (HFS+-safe & Rekordbox-parity-safe)
+  location TEXT NOT NULL,                -- Verbatim POSIX path as reported by FS / Swinsian (no NFC rewrite)
+  location_key TEXT NOT NULL UNIQUE,     -- toLocationKey(location): NFC + lowercase for HFS+ lookup/uniqueness
+  swinsian_location_url TEXT,            -- Original Swinsian XML Location URL, emitted verbatim until moved/relinked
   watched_folder_id INTEGER REFERENCES watched_folders(id) ON DELETE SET NULL,
 
-  -- File tracking & offline safety
-  file_status TEXT NOT NULL DEFAULT 'ok' CHECK (file_status IN ('ok', 'missing', 'volume_offline')),
+  -- File tracking, tombstones & offline dirty queue
+  -- Note: volume offline state is derived at runtime per watched folder/volume, NEVER persisted here.
+  file_status TEXT NOT NULL DEFAULT 'ok' CHECK (file_status IN ('ok', 'missing')),
+  excluded INTEGER NOT NULL DEFAULT 0,   -- 1 = tombstoned ("Remove from Library" or Duplicate Merge)
+  tags_dirty INTEGER NOT NULL DEFAULT 0, -- 1 = edited while offline; flush to disk before any re-read
   file_size INTEGER,                     -- Bytes
   file_mtime_ms INTEGER,                 -- Last seen fs.Stats.mtimeMs (rounded integer)
-  file_inode TEXT,                       -- `${dev}:${ino}` string for move/rename detection
+  file_ino TEXT,                         -- Stringified st_ino ONLY (no st_dev; HFS+ file IDs survive remounts)
 
   -- Audio technical properties
   format TEXT NOT NULL,                  -- Lowercase canonical: 'mp3' | 'aiff' | 'flac' | 'wav' | 'm4a' | 'aac' | 'ogg'
@@ -117,49 +128,57 @@ CREATE TABLE tracks (
   artist TEXT NOT NULL DEFAULT '',
   album TEXT NOT NULL DEFAULT '',
   album_artist TEXT NOT NULL DEFAULT '',
-  genre TEXT NOT NULL DEFAULT '',        -- Comma-separated multi-genre string, e.g. "House, Deep House"
+  genre TEXT NOT NULL DEFAULT '',        -- Display string: canonicalized ", " separated, e.g. "House, Deep House"
   grouping TEXT NOT NULL DEFAULT '',
   comments TEXT NOT NULL DEFAULT '',
   year INTEGER,
   track_number INTEGER,
-  bpm REAL,                              -- Supports fractional BPM if desired; rounded on ID3v2 TBPM write
-  rating INTEGER NOT NULL DEFAULT 0,     -- 0..100 (Swinsian/Music.app convention: 20 per star)
-  play_count INTEGER NOT NULL DEFAULT 0,
+  bpm REAL,                              -- Rounded on ID3v2 TBPM write
+  rating INTEGER NOT NULL DEFAULT 0,     -- 0..100 (20 per star); DB always wins on re-read
+  play_count INTEGER NOT NULL DEFAULT 0, -- DB always wins on re-read
   volume_adjustment INTEGER,
 
-  -- Artwork reference (content-addressed hash, no BLOBs in DB)
-  artwork_hash TEXT,                     -- SHA-256 hex of source artwork bytes; NULL if no art
+  -- Artwork reference (32-char truncated SHA-256 hex of source image bytes; NULL if no art)
+  artwork_hash TEXT,
 
   -- Timestamps & provenance
   date_added TEXT NOT NULL,              -- ISO-8601
   date_modified TEXT NOT NULL,           -- ISO-8601
-  swinsian_track_id INTEGER,             -- Original Swinsian Track ID if imported (for debugging/traceability)
+  swinsian_track_id INTEGER,             -- Original Swinsian Track ID if imported
 
-  -- Normalized search/dedupe helpers (maintained on write)
+  -- Normalized search/filter/dedupe columns (maintained on every write via normalizeSearchText())
+  norm_title TEXT NOT NULL DEFAULT '',
   norm_artist TEXT NOT NULL DEFAULT '',
-  norm_title TEXT NOT NULL DEFAULT ''
+  norm_album TEXT NOT NULL DEFAULT '',
+  norm_album_artist TEXT NOT NULL DEFAULT '',
+  norm_genre TEXT NOT NULL DEFAULT '',   -- Leading/trailing comma wrapped, e.g. ",house,deep house,"
+  norm_grouping TEXT NOT NULL DEFAULT '',
+  norm_comments TEXT NOT NULL DEFAULT ''
 );
 
-CREATE INDEX idx_tracks_watched_folder ON tracks(watched_folder_id);
-CREATE INDEX idx_tracks_file_status ON tracks(file_status);
-CREATE INDEX idx_tracks_format ON tracks(format);
-CREATE INDEX idx_tracks_date_added ON tracks(date_added DESC);
-CREATE INDEX idx_tracks_inode ON tracks(file_inode) WHERE file_inode IS NOT NULL;
-CREATE INDEX idx_tracks_dedupe ON tracks(norm_artist, norm_title);
+CREATE INDEX idx_tracks_active ON tracks(excluded) WHERE excluded = 0;
+CREATE INDEX idx_tracks_watched_folder ON tracks(watched_folder_id) WHERE excluded = 0;
+CREATE INDEX idx_tracks_file_status ON tracks(file_status) WHERE excluded = 0;
+CREATE INDEX idx_tracks_tags_dirty ON tracks(tags_dirty) WHERE tags_dirty = 1 AND excluded = 0;
+CREATE INDEX idx_tracks_format ON tracks(format) WHERE excluded = 0;
+CREATE INDEX idx_tracks_date_added ON tracks(date_added DESC) WHERE excluded = 0;
+CREATE INDEX idx_tracks_ino ON tracks(watched_folder_id, file_ino) WHERE file_ino IS NOT NULL;
+CREATE INDEX idx_tracks_dedupe ON tracks(norm_artist, norm_title) WHERE excluded = 0;
 CREATE INDEX idx_tracks_artwork_hash ON tracks(artwork_hash) WHERE artwork_hash IS NOT NULL;
 
 CREATE TABLE playlists (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  persistent_id TEXT NOT NULL UNIQUE,    -- 16-char uppercase hex (preserved from Swinsian on import)
+  persistent_id TEXT NOT NULL UNIQUE,    -- 16-char lowercase hex (preserved from Swinsian on import)
   name TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('manual', 'folder', 'smart')),
+  origin TEXT NOT NULL DEFAULT 'raga' CHECK (origin IN ('swinsian', 'raga')),
   parent_id INTEGER REFERENCES playlists(id) ON DELETE CASCADE,
   sort_order INTEGER NOT NULL DEFAULT 0, -- Sibling display order within parent_id
   description TEXT NOT NULL DEFAULT '',
 
   -- Smart playlist config (non-null iff kind = 'smart')
   smart_rules_json TEXT,                 -- Serialized SmartPlaylistRuleGroup AST
-  smart_sort_by TEXT,                    -- Optional default sort column
+  smart_sort_by TEXT,                    -- Allowlisted SmartPlaylistSortField
   smart_sort_dir TEXT CHECK (smart_sort_dir IN ('asc', 'desc')),
   smart_limit INTEGER,                   -- Optional max track count
 
@@ -169,12 +188,13 @@ CREATE TABLE playlists (
 
 CREATE INDEX idx_playlists_parent ON playlists(parent_id, sort_order);
 
+-- Each track appears at most once per manual playlist.
 CREATE TABLE playlist_tracks (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,  -- Allows same track to appear twice in a manual playlist if desired
   playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
   track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
   position INTEGER NOT NULL,             -- Dense 0-based order, maintained atomically per playlist
-  added_at TEXT NOT NULL
+  added_at TEXT NOT NULL,
+  PRIMARY KEY (playlist_id, track_id)
 );
 
 CREATE INDEX idx_playlist_tracks_playlist_pos ON playlist_tracks(playlist_id, position);
@@ -183,10 +203,23 @@ CREATE INDEX idx_playlist_tracks_track ON playlist_tracks(track_id);
 
 ### Key Schema Decisions
 
-1. **Canonical POSIX paths in `tracks.location`**: Unlike Apple plist XML (which stores percent-encoded `file://localhost/Volumes/...`), SQLite stores clean, NFC-normalized POSIX paths (macOS HFS+/APFS uses NFD internally, so normalizing with `path.normalize(p).normalize("NFC")` prevents subtle Unicode mismatches on accented artist names). Conversion to `file://localhost/...` happens only at Rekordbox XML export time.
-2. **Dense `position` on `playlist_tracks`**: Reordering tracks inside a playlist (typically 10–500 rows) runs in a single SQLite transaction updating `position = 0..N-1` in under 1ms, avoiding floating-point precision drift from fractional indexing.
-3. **Allowing duplicate appearances in manual playlists via surrogate `id`**: DJs occasionally place the same track twice in a set sketch or reference playlist, and Music.app/Swinsian XML supports it. Using `id` as PK (while defaulting UI "Add to playlist" to skip already-present tracks unless explicitly allowed) matches real-world XML semantics.
-4. **No `Master` playlist row in `playlists`**: "All Tracks" is simply `SELECT * FROM tracks`. The synthetic `Master` / `Music` playlist entry required by Music.app/Rekordbox XML is synthesized cleanly during export.
+1. **HFS+ path preservation (`location`, `location_key`, `swinsian_location_url`)**:
+   - The user's SSD is Mac OS Extended (Journaled) / HFS+, which stores filenames in NFD decomposed form and is case-insensitive by default.
+   - `location` stores the exact POSIX string reported by the filesystem / Swinsian (no Unicode normalization mutating it).
+   - `location_key` is computed by a single `toLocationKey(posixPath)` helper (`path.normalize(p).normalize("NFC").toLowerCase()`), providing the `UNIQUE` constraint and lookup key for `readdir`, watcher events, and dialogs so NFD/NFC or case variations never create duplicate track rows.
+   - `swinsian_location_url` preserves Swinsian's verbatim XML `Location` string for imported tracks and is emitted byte-for-byte on Rekordbox export until the file is moved or relinked (at which point `swinsian_location_url` is set to `NULL` and export encodes `location`).
+2. **Tombstones (`tracks.excluded`)**:
+   - "Remove from Library" and Duplicate Finder's dropped tracks set `excluded = 1` and remove their `playlist_tracks` rows instead of deleting the `tracks` row while the audio file remains inside a watched folder.
+   - Every UI snapshot, virtual view, smart playlist query, duplicate scan, and export filters `WHERE excluded = 0`.
+   - Reconciliation skips `excluded = 1` rows matched by `location_key`, so removed or merged files never boomerang back into the library—and `persistent_id` stays intact if the user ever explicitly un-excludes the file.
+3. **Unique playlist membership (`PRIMARY KEY (playlist_id, track_id)`)**:
+   - A track appears at most once per manual playlist. All playlist RPCs identify entries strictly by `trackId`; adding an already-present track is an idempotent `INSERT OR IGNORE`; Format Swap and Duplicate Merge copy memberships with `INSERT OR IGNORE`.
+4. **Dense `position` on `playlist_tracks`**:
+   - Reordering tracks inside a manual playlist runs in a single SQLite transaction setting `position = 0..N-1` in under 1ms.
+5. **No `Master` playlist row in `playlists`**:
+   - `All Tracks` is `SELECT * FROM tracks WHERE excluded = 0`. The synthetic `Master` / `Music` playlist required by Rekordbox XML is synthesized only during export.
+6. **Runtime-only volume offline state**:
+   - `file_status` stores only `'ok'` or `'missing'`. Volume mount state is evaluated per watched folder at runtime (never writing 20k rows on SSD unplug/replug).
 
 ---
 
@@ -196,40 +229,48 @@ CREATE INDEX idx_playlist_tracks_track ON playlist_tracks(track_id);
 
 Implemented in `packages/raga-app/src/server/import/importSwinsianXml.ts` (reusing `loadSwinsianLibrary` from `@adahiya/raga-lib`):
 
-1. **Pre-import safety**: If `raga.db` already contains tracks and the user chose **Replace library from Swinsian XML**, automatically copy `raga.db` to `backups/raga-<timestamp>.db` before clearing tables inside a single transaction.
-2. **Library metadata**: Preserve `Library Persistent ID` in `app_meta` (or generate a random 16-char uppercase hex ID if absent).
+1. **Pre-replace warning & WAL-safe backup**:
+   - For `mode: "replace"`, first run a preflight query (`library:getSwinsianImportPreflight`) returning counts of Raga-created playlists (`origin = 'raga'`), smart playlists (`kind = 'smart'`), and tracks edited since `last_swinsian_import_at` (including `tags_dirty = 1`) so the UI warns the user clearly before proceeding.
+   - Run `VACUUM INTO` to snapshot `raga.db` into `backups/` (retaining 5).
+   - Inside a single transaction, clear **`tracks`**, **`playlists`**, and **`playlist_tracks`** only—**preserving `watched_folders` and `app_meta`** (such as `flagged_formats_json`).
+2. **Library metadata**: Preserve `Library Persistent ID` in `app_meta` (or generate a random 16-char lowercase hex ID on fresh init).
 3. **Track import**:
-   - Decode `Location` via `fileURLToPath` + NFC normalization.
-   - **Persistent ID preservation (critical for Rekordbox)**: As documented in `docs/NOTES.md` and `packages/raga-lib/src/convert-swinsian-to-itunes-xml-library/index.ts`, Swinsian exports `Persistent ID` as a decimal string of `Track ID` (e.g. `"65455"`), which Raga converts to 16-char zero-padded hex (`parseInt(pid, 10).toString(16).padStart(16, "0").toUpperCase()`).
-     - On import, if a Swinsian track's `Persistent ID` is already a 16-char hex string, store it uppercase; if it is a decimal integer string, apply the **exact same hex conversion** that Raga's current converter uses so Rekordbox sees the identical `Persistent ID` before and after migration!
-   - Preserve original `Track ID` as `tracks.id` (SQLite allows explicit `INTEGER PRIMARY KEY` insertion, and automatically advances `sqlite_sequence` above `MAX(id)`).
-   - Derive `format` from file extension (normalized `.aif` → `aiff`).
-   - Stat each file if its volume is mounted: populate `file_size`, `file_mtime_ms`, `file_inode`, and set `file_status` to `ok`, `volume_offline`, or `missing`.
-   - Defer heavy artwork extraction and `bit_depth` probing to an asynchronous background enrichment queue so importing a 10,000-track XML finishes in **< 2 seconds**.
+   - Keep `swinsian_location_url = track.Location` verbatim; decode `location = fileURLToPath(track.Location)` verbatim; compute `location_key = toLocationKey(location)`.
+   - **Persistent ID parity (lowercase hex)**: Match `convertSwinsianTrackToMusicAppTrack` (`packages/raga-lib/src/convert-swinsian-to-itunes-xml-library/index.ts:73`) **exactly**:
+     ```ts
+     const persistentId = parseInt(track["Persistent ID"], 10).toString(16).padStart(16, "0");
+     ```
+     (Lowercase 16-char hex—no `.toUpperCase()`!)
+   - **Native track `persistent_id` generation** (for tracks ingested later by the folder watcher): generate random 64-bit lowercase hex via `crypto.randomBytes(8).toString("hex")` with retry on `UNIQUE` collision.
+   - Preserve original `Track ID` as `tracks.id`.
+   - Derive `format` from extension (normalized `.aif` → `aiff`).
+   - Canonicalize `genre` (`split(",").map(s => s.trim()).filter(Boolean).join(", ")`) and populate all `norm_*` columns.
+   - If the track's volume is mounted, `statSync(location)` to populate `file_size`, `file_mtime_ms`, `file_ino = String(stats.ino)`, and `file_status = 'ok'` (or `'missing'` if the volume is online and the file does not exist). If the volume is offline, leave `file_status = 'ok'` until the drive is mounted.
+   - Link `watched_folder_id` if `location_key` falls under an existing `watched_folders.location_key`.
+   - Defer heavy artwork extraction and `bit_depth` probing to an async background enrichment queue so importing 10,000 tracks finishes in **< 2 seconds**.
 4. **Playlist import**:
    - Skip `Master: true` and `"Music"` system playlists.
-   - Detect folders: any playlist referenced by another playlist's `"Parent Persistent ID"`, or with `Folder: true`, becomes `kind = 'folder'`; all others become `kind = 'manual'`. (Note: Swinsian smart playlists appear in XML as static lists and are imported as `kind = 'manual'` so no track lists are lost while the user rebuilds them as Raga smart playlists.)
+   - Detect folders (referenced by another playlist's `"Parent Persistent ID"` or `Folder: true`) as `kind = 'folder'`, others as `kind = 'manual'`, all with `origin = 'swinsian'`.
    - Preserve `Playlist Persistent ID` verbatim.
-   - Insert `playlist_tracks` preserving exact array order (`position = 0, 1, 2, ...`), skipping any dangling `Track ID` references with a logged warning.
-5. **Post-import watched-folder suggestion**: Compute common root directories (e.g., grouping by `/Volumes/<VolName>/<TopDir>` or the longest common directory per volume) and return them in the import summary so the user can accept/adjust watched folders in one click.
+   - Insert `playlist_tracks` in array order (`position = 0, 1, 2, ...`), **de-duplicating repeated `Track ID`s within a playlist** (keeping the first occurrence via `INSERT OR IGNORE` and compacting positions) and reporting `dedupedPlaylistEntriesCount` and `danglingTrackRefsCount` in the import summary.
+5. **Post-import watched-folder suggestion**: Compute common root directories per volume and return them so the user can accept/adjust watched folders in one click.
 
 ### 3.2 Rekordbox (Music.app) XML Exporter
 
 Implemented in `packages/raga-lib` (accepting normalized `NativeLibraryExportInput`) and invoked from `packages/raga-app/src/server/export/exportRekordboxXml.ts`:
 
 1. Read `library_persistent_id` from `app_meta`.
-2. Query selected playlists (plus all ancestor `folder` playlists required to maintain tree nesting in Rekordbox).
-3. For each selected `smart` playlist, execute its compiled SQL query right now to materialize its current ordered `track_id[]`.
-4. Compute the union of all tracks referenced (or all tracks in library if exporting full library) and serialize using existing `serializeLibraryPlist`:
+2. Query selected playlists (plus ancestor `folder` playlists needed for Rekordbox nesting).
+3. For each selected `smart` playlist, execute its compiled SQL query (automatically filtering `excluded = 0`) to materialize its current ordered `track_id[]`.
+4. Filter to non-excluded tracks referenced by the export (or all non-excluded tracks when exporting the full library) and serialize via `serializeLibraryPlist`:
    - `Track ID`: `track.id`
-   - `Persistent ID`: `track.persistent_id` (already 16-char uppercase hex!)
-   - `Location`: `pathToFileURL(track.location).href` formatted as `file://localhost/...` (matching Music.app/Rekordbox expectations)
+   - `Persistent ID`: `track.persistent_id` (16-char lowercase hex)
+   - `Location`: `track.swinsian_location_url ?? toMusicAppFileUrl(track.location)` — preserving verbatim Swinsian URLs for unmodified imported tracks
    - `Kind`: `"MPEG audio file"` / `"AIFF audio file"` / `"FLAC audio file"` / `"WAV audio file"` / `"AAC audio file"`
-   - `Artwork Count`: `track.artwork_hash ? 1 : 0`
-   - `Total Time`: `track.duration_ms`
-   - `BPM`, `Rating`, `Genre`, `Grouping`, `Comments`, `Year`, `Track Number`, `Play Count`, `Date Added`, `Date Modified`, `Bit Rate`, `Sample Rate`, `Size`, `Normalization: 0`, `File Folder Count: -1`, `Library Folder Count: -1`, `Loved: false`
-5. Write atomically (`write to <output>.tmp`, then `rename`) so Rekordbox never reads a half-written XML file.
-6. Return an export report including total tracks exported, playlist counts, and any **flagged-format warnings** (e.g. count of WAV/FLAC tracks included).
+   - `Artwork Count`: `1` (matching legacy converter when art status unknown or present; `0` if explicitly verified absent)
+   - Standard Music.app plist fields (`Total Time`, `BPM`, `Rating`, `Genre`, `Grouping`, `Comments`, `Year`, `Track Number`, `Play Count`, `Date Added`, `Date Modified`, `Bit Rate`, `Sample Rate`, `Size`, `Normalization: 0`, `File Folder Count: -1`, `Library Folder Count: -1`, `Loved: false`)
+5. Write atomically (`write to <output>.tmp`, then `rename`).
+6. Return an export summary including track/playlist counts and any **flagged-format warnings**.
 
 ---
 
@@ -237,61 +278,68 @@ Implemented in `packages/raga-lib` (accepting normalized `NativeLibraryExportInp
 
 ### 4.1 Reading Metadata on Ingest
 
-Raga already depends on `node-taglib-sharp` (`^6.0.1`) for writing tags, and can either use `node-taglib-sharp` directly for reading or pair it with `music-metadata` (pure JS/ESM, zero native dependencies, battle-tested for AIFF/FLAC/WAV/MP3/M4A technical headers including `bitsPerSample`, `sampleRate`, `bitrate`, `codec`, and embedded pictures).
-
-**Recommendation**: Add `music-metadata` to `packages/raga-app` for **reading** audio files (fast streaming header reads—doesn't read whole 80MB WAV/AIFF files into RAM), and keep `node-taglib-sharp` for **writing** tags back to disk.
+- Use **`music-metadata`** (pure JS/ESM, streaming header parser) for **reading** audio files (`format`, `codec`, `bitrate`, `sampleRate`, `bitsPerSample`, `duration`, tags, and embedded pictures) so scanning large AIFF/WAV files never loads full audio payloads into RAM.
+- Keep **`node-taglib-sharp`** (`^6.0.1`) for **writing** tags back to disk.
 
 ### 4.2 Per-Format Tag Write Matrix
 
-| Field                                 | MP3 (ID3v2.3/2.4)                  | AIFF (ID3v2)                       | FLAC (Vorbis)                                     | M4A/ALAC (MP4)                               | WAV (RIFF)                                                     |
-| ------------------------------------- | ---------------------------------- | ---------------------------------- | ------------------------------------------------- | -------------------------------------------- | -------------------------------------------------------------- |
-| Title / Artist / Album / Album Artist | `file.tag.*`                       | `file.tag.*`                       | `file.tag.*`                                      | `file.tag.*`                                 | DB + best-effort ID3v2/INFO                                    |
-| Genre (comma-separated)               | `file.tag.genres`                  | `file.tag.genres`                  | `file.tag.genres`                                 | `file.tag.genres`                            | DB + best-effort                                               |
-| Grouping / Comments / Year / Track #  | `file.tag.*`                       | `file.tag.*`                       | `file.tag.*`                                      | `file.tag.*`                                 | DB + best-effort                                               |
-| BPM                                   | `file.tag.beatsPerMinute`          | `file.tag.beatsPerMinute`          | `file.tag.beatsPerMinute`                         | `file.tag.beatsPerMinute`                    | DB + best-effort                                               |
-| Rating (0–100)                        | ID3v2 `POPM` frame                 | ID3v2 `POPM` frame                 | Vorbis `RATING` (0–100) & `FMPS_RATING` (0.0–1.0) | Freeform `----:com.apple.iTunes:RATING` / DB | **DB-only** (no universal WAV rating tag)                      |
-| Artwork (embed)                       | ID3v2 `APIC` (`file.tag.pictures`) | ID3v2 `APIC` (`file.tag.pictures`) | `METADATA_BLOCK_PICTURE` (`file.tag.pictures`)    | MP4 `covr` (`file.tag.pictures`)             | **DB + cache only** (warn user WAV doesn't reliably embed art) |
+| Field                                 | MP3 (ID3v2)                        | AIFF (ID3v2)                       | FLAC (Vorbis)                                                         | M4A/ALAC (MP4)                    | WAV (RIFF)                                                     |
+| ------------------------------------- | ---------------------------------- | ---------------------------------- | --------------------------------------------------------------------- | --------------------------------- | -------------------------------------------------------------- |
+| Title / Artist / Album / Album Artist | `file.tag.*`                       | `file.tag.*`                       | `file.tag.*`                                                          | `file.tag.*`                      | DB + best-effort ID3v2/INFO                                    |
+| Genre (comma-separated)               | `file.tag.genres`                  | `file.tag.genres`                  | `file.tag.genres`                                                     | `file.tag.genres`                 | DB + best-effort                                               |
+| Grouping / Comments / Year / Track #  | `file.tag.*`                       | `file.tag.*`                       | `file.tag.*`                                                          | `file.tag.*`                      | DB + best-effort                                               |
+| BPM                                   | `file.tag.beatsPerMinute`          | `file.tag.beatsPerMinute`          | `file.tag.beatsPerMinute`                                             | `file.tag.beatsPerMinute`         | DB + best-effort                                               |
+| Rating (0–100)                        | One-way mirror to ID3v2 `POPM`     | One-way mirror to ID3v2 `POPM`     | One-way mirror to Vorbis `RATING` (0–100) & `FMPS_RATING` (0.00–1.00) | DB-only (or iTunes freeform atom) | **DB-only** (skip disk rating write)                           |
+| Artwork (embed)                       | ID3v2 `APIC` (`file.tag.pictures`) | ID3v2 `APIC` (`file.tag.pictures`) | `METADATA_BLOCK_PICTURE` (`file.tag.pictures`)                        | MP4 `covr` (`file.tag.pictures`)  | **DB + cache only** (warn user WAV doesn't reliably embed art) |
 
-### 4.3 Updating `writeAudioFileTag` & Echo Suppression
+### 4.3 Per-Track Write Semantics, Event-Loop Yielding & Offline `tags_dirty` Queue
 
-1. **Extend `SupportedTagName`** in `raga-types` to support batch-friendly `TrackTagPatch`:
-   ```ts
-   export interface TrackTagPatch {
-     title?: string;
-     artist?: string;
-     album?: string;
-     albumArtist?: string;
-     genre?: string;
-     grouping?: string;
-     comments?: string;
-     year?: number | null;
-     trackNumber?: number | null;
-     bpm?: number | null;
-     rating?: number; // 0..100
-   }
-   ```
-   A single `writeAudioFileTags(location, patch)` opens the file **once**, applies all changed fields, calls `file.save()`, and disposes the handle—critical for performance and safety during multi-field or multi-track edits.
-2. **Format-safe rating writer**: Update `writeRatingTag` in `packages/raga-app/src/server/writeAudioFileTag.ts` to branch on file format:
-   - MP3 / AIFF → existing `Id3v2PopularimeterFrame` (`POPM`)
-   - FLAC → `XiphComment` (`TagTypes.Xiph`) writing `RATING` (0–100) and `FMPS_RATING` (`(rating / 100).toFixed(2)`)
-   - WAV → skip disk write for rating (persist in SQLite only, no error thrown)
-3. **Echo suppression for the folder watcher**:
-   - Before writing tags to `location`, register `location` in an in-memory `pendingInternalWrites: Map<string, number>` (with a 5-second expiry).
-   - Immediately after `file.save()`, `statSync(location)` and update `tracks.file_mtime_ms` and `tracks.file_size` in SQLite.
-   - When `chokidar` fires a `change` event for a path in `pendingInternalWrites` whose new `mtimeMs` matches `tracks.file_mtime_ms`, ignore it cleanly—eliminating infinite watcher re-parse loops.
+There is no atomic transaction spanning N files on an external SSD. `tracks:updateTags` uses explicit **per-track semantics**:
+
+1. **Online track** (volume online and `existsSync(track.location)`):
+   - Open file once with `node-taglib-sharp`, apply all changed fields in `TrackTagPatch`, call `file.save()`, and `file.dispose()`.
+   - If `file.save()` throws, **do not update SQLite for that track**; record `{ trackId, message }` in the returned `errors[]` array and continue to the next track (no cross-track rollback).
+   - If `file.save()` succeeds, `statSync(track.location)` to capture the new `(file_size, file_mtime_ms)`, update the track row in SQLite (including `norm_*`, `date_modified`, `tags_dirty = 0`), and increment the server `revision`.
+2. **Offline / unreachable track** (drive unplugged or file temporarily unreachable):
+   - Commit the tag patch immediately to SQLite (updating `norm_*`, `date_modified`, and setting **`tags_dirty = 1`**), without attempting a disk write.
+   - Return the updated track cleanly; sidebar footer reflects `"N pending tag writes"`.
+   - _(Artwork replacement via `tracks:replaceArtwork` is explicitly **disabled offline in v1** with tooltip `"Connect external drive to embed artwork"` so raw image payloads do not need an offline queue.)_
+3. **Event-loop yielding & progress**:
+   - Because `node-taglib-sharp` and `DatabaseSync` are synchronous and share the utility process event loop with `audioFilesServer`, batch writes (`trackIds.length > 1`) yield between every track (`await new Promise((r) => setImmediate(r))`) and push `tracksTagWriteProgress` so audio playback and other RPCs never stall during a 300-track edit.
+4. **No `pendingInternalWrites` timer map**:
+   - Because every successful tag write updates `(file_size, file_mtime_ms)` in SQLite immediately after `file.save()`, reconciliation naturally ignores any file whose current `(size, mtimeMs)` already matches SQLite—stat-based and race-free with zero timers.
+
+### 4.4 Re-Read Source-of-Truth Table (When Reconciliation Sees Changed `size`/`mtimeMs`)
+
+| Condition / Field                                                                                                 | Precedence Rule on Re-Read                                                                                                                                       |
+| ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Any row with `tags_dirty = 1`**                                                                                 | **DB wins for EVERY editable field** (re-read skips metadata updates entirely until the reconnect flush writes DB → disk and clears `tags_dirty = 0`).           |
+| `rating`, `play_count`, `date_added`, `persistent_id`, `excluded`, playlist memberships                           | **DB always wins** (only Raga edits ratings and play counts after cutover; re-read never overwrites them for any format).                                        |
+| `title`, `artist`, `album`, `album_artist`, `genre`, `grouping`, `comments`, `year`, `track_number`, `bpm`        | **File wins only when tag is present and non-empty** (absent/blank tag on disk never wipes an existing DB value, protecting WAV and Swinsian-imported metadata). |
+| `format`, `codec`, `bitrate`, `sample_rate`, `bit_depth`, `duration_ms`, `file_size`, `file_mtime_ms`, `file_ino` | **File always wins**.                                                                                                                                            |
+| `artwork_hash`                                                                                                    | **File wins** if embedded art (or qualifying album sidecar) is present; otherwise preserve existing if file art was not removed.                                 |
+
+### 4.5 Dirty-Tag Reconnect Flush
+
+Whenever a watched folder transitions from `offline` → `online` (or at app startup / manual Rescan), **before** running metadata re-reads:
+
+1. Query `SELECT * FROM tracks WHERE tags_dirty = 1 AND excluded = 0` belonging to now-online folders/volumes.
+2. For each track whose file exists on disk, write the **full current set of editable tags** from SQLite (`title`, `artist`, `album`, `album_artist`, `genre`, `grouping`, `comments`, `year`, `track_number`, `bpm`, and format-supported `rating`)—not a replay of historical patches—yielding between files.
+3. On success: `statSync`, update `(file_size, file_mtime_ms)` in SQLite, clear `tags_dirty = 0`.
+4. On failure: leave `tags_dirty = 1`, log error, and surface failed count in the sidebar status popover so the user can retry.
 
 ---
 
-## 5. External-SSD Folder Watcher & Reconciliation Engine
+## 5. External-SSD Folder Watcher & Single-Path Reconciliation Engine
 
-### 5.1 Supported Audio Extensions
+### 5.1 Supported & Ignored Files
 
-Ingest files matching (case-insensitive): `.mp3`, `.aiff`, `.aif`, `.flac`, `.wav`, `.m4a`, `.aac`.
-Ignore hidden dotfiles (`.DS_Store`, macOS AppleDouble resource forks `._*.mp3`—**critical on external SSDs!**) and temporary converter files (`.tmp`, `.part`, `.crdownload`).
+- **Supported extensions** (case-insensitive): `.mp3`, `.aiff`, `.aif`, `.flac`, `.wav`, `.m4a`, `.aac`.
+- **Always ignored**: hidden dotfiles (`.DS_Store`), macOS AppleDouble resource forks (`._*`—ubiquitous on external volumes), `.Spotlight-V100`, `.Trashes`, `.fseventsd`, and partial-download extensions (`.tmp`, `.part`, `.crdownload`).
 
-### 5.2 Volume Mount Detection (macOS External SSD Safety)
+### 5.2 macOS Volume Online Detection, Ghost-Mount Guard & Circuit Breaker
 
-On macOS, external SSDs mount under `/Volumes/<VolumeName>/...`.
+Because Raga targets macOS, external SSD mounts live under `/Volumes/<VolumeName>`:
 
 ```ts
 export function resolveVolumePath(folderPath: string): string {
@@ -300,84 +348,90 @@ export function resolveVolumePath(folderPath: string): string {
   return match ? `/Volumes/${match[1]}` : "/";
 }
 
-export function isVolumeOnline(watchedFolder: WatchedFolder): boolean {
-  if (watchedFolder.volumePath !== "/" && !existsSync(watchedFolder.volumePath)) {
-    return false;
+export function isFolderOnline(watchedFolder: WatchedFolder): boolean {
+  if (watchedFolder.volumePath !== "/") {
+    if (!existsSync(watchedFolder.volumePath) || !existsSync(watchedFolder.path)) {
+      return false;
+    }
+    // Ghost mount-point guard: if an app created /Volumes/DJ_SSD on the boot disk
+    // while the real drive was unplugged, its st_dev matches '/'.
+    if (statSync(watchedFolder.path).dev === statSync("/").dev) {
+      return false;
+    }
+    return true;
   }
   return existsSync(watchedFolder.path);
 }
 ```
 
-**State transitions for `tracks.file_status`:**
+- **Unwatched tracks (`watched_folder_id IS NULL`)**: Tracks imported from Swinsian before watched folders are configured (or kept after removing a watched folder) derive their `volumePath` at runtime via `resolveVolumePath(track.location)` so offline badges and dirty-tag queueing still work accurately; they are stat-checked at startup if their volume is online and otherwise retain their last known `file_status`.
+- **Volume polling & watcher lifecycle**: A lightweight watcher on `/Volumes` (plus a 5-second fallback check) detects mount/unmount transitions:
+  - **Online → Offline**: Immediately `await watcher.close()` on that watched folder's `chokidar` handle, drop any pending dirty directories for it, update runtime `folderStatus = 'offline'`, and emit a single `watchedFoldersStatusChanged` event (**zero** DB writes).
+  - **Offline → Online**: Run dirty-tag flush (§4.5) → full reconciliation scan → attach fresh `chokidar` handle → emit `watchedFoldersStatusChanged`.
+- **Mass-`missing` circuit breaker**: Before committing `file_status = 'missing'` during any full folder scan, if the folder has `>= 20` tracked `ok` files and **`> 50%`** of them would flip to `missing` in that single pass, **abort the pass**, set runtime `folderStatus = 'unavailable'` (surfacing a warning banner to the user), and leave all track statuses untouched.
 
-| Condition                                                                                    | Action                                                                                                                                                                           |
-| -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Watched folder's `volumePath` does not exist (SSD unplugged)                                 | Mark all tracks under that watched folder as `file_status = 'volume_offline'`. Pause watcher for that folder. **Never** mark `missing` or delete. Emit `VOLUME_STATUS_CHANGED`.  |
-| Volume reappears (checked via periodic lightweight 5s `/Volumes` watcher or manual Rescan)   | Re-attach `chokidar` watcher and trigger stat-only reconciliation scan. Tracks found on disk return to `file_status = 'ok'`.                                                     |
-| Volume IS online AND watched folder root exists, but a tracked file no longer exists on disk | Mark that track `file_status = 'missing'` (do NOT delete). Run Move/Rename & Format Swap matching (below).                                                                       |
-| New audio file appears in watched folder                                                     | Wait for write stability (`awaitWriteFinish: { stabilityThreshold: 1500, pollInterval: 250 }`), then check inode/move & Format Swap heuristics before inserting a new track row. |
+### 5.3 Single Unified Ingest Path: Dirty-Directory Queue → `reconcile()`
 
-### 5.3 Startup & Reconnect Reconciliation Scan
+There is **only one ingest/reconciliation implementation** (`reconcileScope(watchedFolder, dirPaths | "full")`). Live watcher events never directly mutate SQLite or mark tracks missing:
 
-Because files may be added, converted in MediaHuman, or renamed while Raga is closed:
+1. **Watcher configuration**: Pin **`chokidar` v4** with `{ ignoreInitial: true, ignored: isIgnoredPath, persistent: true }`.
+2. **Event handling**: Any `add`, `change`, `unlink`, `addDir`, or `unlinkDir` event simply adds `path.dirname(eventPath)` to a per-folder `dirtyDirs: Set<string>` and resets a **1500ms debounce timer**.
+   - **Unlink storm protection**: If an SSD is yanked mid-session, the burst of `unlink` events only marks directories dirty; when the 1500ms debounce fires, the reconciler checks `isFolderOnline(watchedFolder)` first—if offline, it drops the queue and closes the watcher without marking a single track `missing`.
+3. **Write-stability guard**: For any newly discovered audio file whose `(size, mtimeMs)` wasn't seen in the previous pass (or whose `mtimeMs` is within the last 1500ms), record it in an in-memory `stabilizingFiles` map and re-queue its directory once after 1500ms; ingest once `(size, mtimeMs)` is unchanged across two checks.
+4. **Reconciliation pass** (scoped to dirty directories, or `"full"` on startup/reconnect/manual Rescan):
+   - Walk audio files in scope, collecting `{ location, locationKey, size, mtimeMs, ino: String(stat.ino) }`.
+   - Load existing `tracks` rows in scope (including `excluded = 1` rows!) keyed by `location_key`.
+   - **Excluded tombstones**: Skip any path whose row has `excluded = 1`.
+   - **Unchanged files** (`size` & `mtimeMs` match DB): if `file_status === 'missing'`, flip back to `'ok'`; otherwise do nothing.
+   - **Modified files** (`size` or `mtimeMs` changed): if `tags_dirty === 1`, skip metadata re-read (DB wins until flushed); otherwise parse via `music-metadata` and merge according to the §4.4 Source-of-Truth Table.
+   - **Same-volume HFS+ move/rename fast path**: If a tracked file in scope vanished while a new untracked file appeared in the same watched folder with the **exact same `file_ino` and `file_size`**, update the existing track's `location`, `location_key`, `swinsian_location_url = NULL`, `file_mtime_ms`, and `file_status = 'ok'` in place—preserving `id`, `persistent_id`, and all playlists automatically!
+   - **Remaining vanished files**: Check circuit breaker (for full scans); if safe, set `file_status = 'missing'`.
+   - **Remaining new files**: Parse with `music-metadata` (bounded concurrency of 4), extract/cache artwork (including guarded sidecar check), insert track rows with fresh lowercase 16-char hex `persistent_id`, and stream `watcherScanProgress` + `libraryTracksUpserted` deltas.
+5. Because `reconcileScope()` is a plain async function taking a directory path, Phase 3 unit/integration tests call it directly—100% deterministic with no flaky filesystem watcher timing.
 
-1. Walk each online `watched_folder` using `fs.promises.readdir(..., { withFileTypes: true })` recursively, collecting `{ location, size, mtimeMs, inode }` for every supported audio file.
-2. Load existing tracks for that `watched_folder_id` from SQLite into a `Map<location, TrackStatSnapshot>`.
-3. **Unchanged files** (`size` and `mtimeMs` match, and `file_status !== 'ok'`): flip `file_status = 'ok'` without reading audio headers.
-4. **Modified files** (`size` or `mtimeMs` changed): re-read metadata via `music-metadata` and update DB (updating `artwork_hash` if embedded art changed, preserving DB-only fields like `date_added`, `play_count`, and playlist memberships).
-5. **Disappeared files**: mark `file_status = 'missing'` (unless matched as a move/rename by `file_inode` inside the same scan batch, in which case update `location` in place!).
-6. **New files**: parse metadata with bounded concurrency (e.g., 4 parallel workers) so a 500-track Bandcamp drop streams progress (`WATCHER_SCAN_PROGRESS`) smoothly without stalling the utility process.
-7. After scan finishes, run the **Format Swap detector** on any newly `missing` + newly added pairs in the same scan.
+### 5.4 Re-Derivable MediaHuman Format Swap Detection & Safe Transactional Apply
 
-### 5.4 Move/Rename Tracking & MediaHuman Format Swap Heuristic
-
-Two distinct filesystem transitions happen regularly in a DJ library:
-
-1. **Same-volume rename or subfolder move** (automatic):
-   - If a file disappears and a new file appears on the same volume with the **exact same `file_inode` (`dev:ino`) and `file_size`**, automatically update `tracks.location` in place—zero user prompt needed.
-2. **Format Swap via MediaHuman** (user-confirmed to prevent false merges):
-   - Triggered when a track becomes `missing` (especially with a flagged format like `wav` or `flac`) and an unlinked track with a different format (`aiff` or `mp3`) exists or was newly added.
-   - **Matching score**:
-     - **High confidence**: Same parent directory + identical normalized filename stem (`foo.wav` → `foo.aiff`) + duration within ±2000ms.
-     - **Medium confidence**: Same normalized `norm_artist` + `norm_title` (non-empty) + duration within ±2000ms.
-   - Emit `FORMAT_SWAP_CANDIDATES` to the renderer so the user sees a clean review banner/modal:
-     - Shows `Old: track.wav (WAV, 1411 kbps, in 3 playlists)` → `New: track.aiff (AIFF, 1411 kbps)`.
-   - **On Confirm (atomic SQLite transaction)**:
-     1. Update the **original** track row's `location`, `format`, `codec`, `bitrate`, `sample_rate`, `bit_depth`, `duration_ms`, `file_size`, `file_mtime_ms`, `file_inode`, `file_status = 'ok'`, and `artwork_hash` (if new file has art and old didn't) — **preserving the original `id`, `persistent_id`, `rating`, `bpm`, `date_added`, and all `playlist_tracks` rows**.
-     2. Delete the newly ingested duplicate track row (after moving any newly created `playlist_tracks` entries, if any, onto the original track).
-     3. Push `LIBRARY_TRACKS_UPSERTED` + `LIBRARY_TRACKS_REMOVED` deltas to renderer.
+- **Pure query (never event-only)**: `findFormatSwapCandidates(db)` is a pure SQL/JS query callable both at the end of reconciliation AND on demand via the `tracks:getFormatSwapCandidates` RPC (so dismissing a banner or restarting the app never loses pending candidates).
+- **Matching heuristic** (pairs a non-excluded `missing` track `old` with a non-excluded `ok` track `new` where `old.format !== new.format`):
+  - **High confidence**: Same parent directory + identical normalized filename stem (`foo.wav` → `foo.aiff`) + `duration_ms` within ±2,000ms.
+  - **Medium confidence**: Same non-empty `norm_artist` + `norm_title` + `duration_ms` within ±2,000ms.
+- **Safe atomic confirmation order (respecting `UNIQUE(location_key)` and `ON DELETE CASCADE`)**:
+  Inside a single SQLite transaction for each confirmed `(oldTrackId, newTrackId)` pair:
+  1. Read `newTrack` row into memory (location, location_key, format, codec, bitrate, sample_rate, bit_depth, duration_ms, file_size, file_mtime_ms, file_ino, artwork_hash).
+  2. Copy any playlist memberships from `newTrack` onto `oldTrack` using `INSERT OR IGNORE INTO playlist_tracks (playlist_id, track_id, position, added_at) ...` (appending at max position + 1 per playlist).
+  3. **`DELETE FROM tracks WHERE id = ?` (`newTrackId`)** — frees `location_key` (and cascades cleanup of `newTrack`'s `playlist_tracks`).
+  4. **`UPDATE tracks SET location = ?, location_key = ?, swinsian_location_url = NULL, format = ?, codec = ?, bitrate = ?, sample_rate = ?, bit_depth = ?, duration_ms = ?, file_size = ?, file_mtime_ms = ?, file_ino = ?, file_status = 'ok', artwork_hash = COALESCE(?, artwork_hash), date_modified = ? WHERE id = ?` (`oldTrackId`)** — preserving `oldTrack.id`, `oldTrack.persistent_id`, `rating`, `bpm`, `play_count`, `date_added`, and all playlist positions!
 
 ---
 
 ## 6. Content-Addressed Artwork Pipeline
 
-### Extraction & Caching
+### Extraction, Guarded Sidecar Fallback & FFmpeg WebP Resizing
 
 1. **Source priority**:
-   - First: embedded picture in the audio file (`common.picture[0]` from `music-metadata`, preferring `Front Cover` if multiple pictures exist).
-   - Fallback: sidecar image in the track's directory matching `cover.{jpg,jpeg,png,webp}` or `folder.{jpg,jpeg,png,webp}` (case-insensitive).
+   - **Primary**: Embedded picture from `music-metadata` (`common.picture`, preferring `Front Cover`).
+   - **Guarded sidecar fallback** (`cover.{jpg,jpeg,png,webp}` or `folder.{jpg,jpeg,png,webp}`, case-insensitive, in the track's parent directory): **ONLY** used if every non-excluded audio track in that directory shares the **exact same non-empty `album` value** (normalized via `normalizeSearchText`). In a flat downloads folder (e.g. `/Volumes/DJ_SSD/Soulseek/`) with mixed singles and a stray `cover.jpg`, the album check fails and art-less tracks stay cleanly art-less.
+   - **Sidecar refresh policy**: Sidecar image changes on disk do not alter audio file `mtimeMs`, so sidecars are re-evaluated during a manual **Rescan Folders** (or whenever a track in that directory is next re-read).
 2. **Hashing & deduplication**:
-   - Compute `hash = sha256(rawImageBytes).slice(0, 32)`.
-   - Check if `artwork/thumb/${hash}.webp` already exists on disk. If yes, **skip decoding/resizing** and immediately store `artwork_hash = hash` on the track! (An entire 12-track album processes the image only once.)
-3. **Resizing**:
-   - Resize to two static WebP files:
-     - `artwork/thumb/${hash}.webp` — 64×64px cover fit (≈ 2–4 KB, crisp at 2× Retina for 24px TrackTable rows and 36px Now Playing).
-     - `artwork/full/${hash}.webp` — 512×512px contain fit (≈ 20–45 KB, crisp at 2× Retina for 200px Track Inspector).
-   - **Image processing library**: Use Electron's built-in `nativeImage` (if called in Main) or `sharp` / pure-JS `@napi-rs/image` / `ffmpeg` (already bundled at `packages/raga-app/bin/ffmpeg-darwin-arm64`!).
-     - **Zero-native-dependency option**: Because `raga-app` already ships/requires `ffmpeg`, OR we can validate Electron's `nativeImage` / `sharp`, let's keep the resizer behind a tiny `resizeArtwork(buffer, size)` helper. Note: `sharp` ships prebuilt macOS ARM64/x64 binaries cleanly, OR if we want zero extra native binaries, storing resized thumbnails via a lightweight pure-WASM/JS encoder (`@jsquash/webp` or storing original JPEG/PNG for `full` and resizing `thumb` via canvas/OffscreenCanvas or `sharp`) is trivial to swap. Recommended default: evaluate `sharp` vs. Electron `nativeImage` in Phase 2 setup, preferring whichever packages cleanly with `electron-forge make`.
+   - Standardized hash: **`hash = sha256(rawImageBytes).slice(0, 32)`** (32-char lowercase hex, validated everywhere against `/^[a-f0-9]{32}$/`).
+   - If `artwork/thumb/${hash}.webp` already exists on disk, skip resizing and immediately link `artwork_hash = hash` on the track.
+3. **Resizing via bundled macOS FFmpeg (`resizeArtwork()`)**:
+   - Use the already-bundled `packages/raga-app/bin/ffmpeg-darwin-arm64` binary (FFmpeg 6.0 with `--enable-libwebp` built in) behind a small `resizeArtwork(inputBytes, outThumbPath, outFullPath)` helper—zero new native dependencies (`sharp`, `nativeImage`, and WASM alternatives are out).
+   - Produces:
+     - `artwork/thumb/${hash}.webp`: 64×64px cover-crop WebP
+     - `artwork/full/${hash}.webp`: 512×512px aspect-fit WebP
 4. **Serving via `audioFilesServer.ts`**:
-   - Add route `GET /artwork/:hash` with optional query `?size=thumb|full` (default `thumb`).
-   - Validate `hash` matches `/^[a-f0-9]{32}$/` (prevents path traversal).
-   - Respond with `Content-Type: image/webp` and `Cache-Control: public, max-age=31536000, immutable`.
-5. **User artwork replacement (from Track Inspector)**:
-   - User drops a JPG/PNG/WebP onto the Track Inspector art square.
-   - Utility process embeds the image via `node-taglib-sharp` (`file.tag.pictures = [Picture.fromData(ByteVector.fromByteArray(bytes))]`, with echo suppression for the watcher), computes the new `artwork_hash`, writes cached WebP thumbnails, updates `tracks.artwork_hash` in SQLite, and pushes `LIBRARY_TRACKS_UPSERTED`.
+   - `GET /artwork/:hash` (`?size=thumb|full`, default `thumb`), strictly validating `/^[a-f0-9]{32}$/`.
+   - Responds with `Content-Type: image/webp` and `Cache-Control: public, max-age=31536000, immutable`.
+5. **User artwork replacement (from Track Inspector — online tracks only in v1)**:
+   - Disabled if the track's drive is offline.
+   - Embeds image via `node-taglib-sharp` (`file.tag.pictures`), updates `file_size`/`file_mtime_ms` (stat-based watcher suppression), caches resized WebP under the new 32-char `artwork_hash`, updates SQLite, and emits a revisioned delta.
 6. **Cache garbage collection**:
-   - Occasional housekeeping (on startup or manual maintenance): delete any `<hash>.webp` files not referenced by `SELECT DISTINCT artwork_hash FROM tracks WHERE artwork_hash IS NOT NULL`.
+   - Periodic housekeeping deletes `<hash>.webp` files not referenced by any `SELECT DISTINCT artwork_hash FROM tracks WHERE artwork_hash IS NOT NULL`.
 
 ---
 
-## 7. Smart Playlist Rule AST & SQL Compiler
+## 7. Smart Playlist Rule AST & Parameterized SQL Compiler
 
 ### Rule AST (`packages/raga-types/src/models/smartPlaylists.ts`)
 
@@ -402,10 +456,9 @@ export type SmartPlaylistField =
   | "playCount"
   | "dateAdded"
   | "fileStatus"
-  | "playlist"; // Membership check!
+  | "playlist";
 
 export type SmartPlaylistOperator =
-  // String / token operators
   | "contains"
   | "notContains"
   | "equals"
@@ -413,19 +466,16 @@ export type SmartPlaylistOperator =
   | "startsWith"
   | "isEmpty"
   | "isNotEmpty"
-  // Numeric operators
   | "gt"
   | "gte"
   | "lt"
   | "lte"
   | "between"
-  // Date operators
   | "inLastDays"
   | "notInLastDays"
   | "beforeDate"
   | "afterDate"
-  // Set / membership operators
-  | "in" // e.g. format IN ['wav', 'flac']
+  | "in"
   | "notIn"
   | "inPlaylist"
   | "notInPlaylist"
@@ -448,38 +498,36 @@ export interface SmartPlaylistRuleGroup {
 }
 ```
 
-### Parameterized SQL Compilation (`packages/raga-lib/src/smart-playlists/compileSmartPlaylistSql.ts`)
+### Parameterized SQL Compiler (`packages/raga-lib/src/smart-playlists/compileSmartPlaylistSql.ts`)
 
-Compiling the AST lives as a **pure, thoroughly unit-tested function** in `raga-lib` returning `{ whereSql: string; params: unknown[]; orderBySql: string; limitSql: string }`:
+Pure compiler returning `{ sql: string; params: unknown[] }`, tested by **executing compiled SQL against an in-memory SQLite database** (not just string snapshots):
 
-- Every user-supplied value is bound as a `?` parameter (zero SQL string interpolation of values).
-- Field names map through an allowlisted `FIELD_TO_COLUMN` dictionary.
-- **Genre token matching**: Because genres are comma-separated (`"House, Deep House"`), `genre equals "House"` compiles to a trimmed token match (`',' || LOWER(REPLACE(t.genre, ', ', ',')) || ',' LIKE '%,' || LOWER(?) || ',%'`) so `"House"` matches `"House, Tech House"` without falsely matching `"Deep House"` when using `equals`, while `contains` does a standard substring `LIKE`.
+- **Implicit tombstone filter**: Every compiled query wraps the root clause with `t.excluded = 0 AND (...)`.
+- **Allowlisted columns**: Both filter fields AND `smart_sort_by` map through strict allowlists (`FIELD_TO_COLUMN`, `SORT_FIELD_TO_COLUMN`)—raw field/sort strings are never interpolated.
+- **`LIKE` wildcard escaping**: All `contains` / `notContains` / `startsWith` values escape `\`, `%`, and `_` via `escapeLikePattern(v)` and emit `LIKE ? ESCAPE '\'`.
+- **Unicode / accent-insensitive text matching**: SQLite's built-in `LOWER()` and `LIKE` are ASCII-only. Text rules (`title`, `artist`, `album`, `albumArtist`, `grouping`, `comments`) normalize the bound rule value in JS using the exact same `normalizeSearchText()` helper (`NFKD` strip diacritics + lowercase + collapse spaces) and match against the maintained `t.norm_*` column—so `contains "édit"` matches `"Édit"` reliably.
+- **Canonical genre token matching**: Because `tracks.norm_genre` is stored canonicalized on write as `",house,deep house,"` (trimmed, lowercased, comma-wrapped), `genre equals "House"` compiles cleanly to `t.norm_genre LIKE ? ESCAPE '\'` with bound param `'%,house,%'`—zero guesswork about separator spacing.
+- **Deleted-playlist references**: The compiler accepts `existingManualPlaylistIds: ReadonlySet<number>`. If an `inPlaylist` rule references a playlist ID that no longer exists, it compiles to `0 = 1` (matches nothing); `notInPlaylist` compiles to `1 = 1`; and the Smart Playlist editor highlights the rule row as an invalid reference so the user can fix or remove it.
 - **Playlist membership rules**:
   - `inPlaylist` → `EXISTS (SELECT 1 FROM playlist_tracks pt WHERE pt.track_id = t.id AND pt.playlist_id = ?)`
   - `notInAnyManualPlaylist` → `NOT EXISTS (SELECT 1 FROM playlist_tracks pt JOIN playlists p ON p.id = pt.playlist_id WHERE pt.track_id = t.id AND p.kind = 'manual')`
-  - **Cycle guard**: Smart playlist membership rules only allow targeting `manual` playlists in Phase 4 v1 (preventing recursive smart-playlist cycles).
-- **Live evaluation**: Evaluating a smart playlist over 20,000 tracks in SQLite takes ~2–8ms, so live match-count previews in the Rule Editor modal feel instantaneous.
+  - Only `manual` playlists are targetable in v1 (preventing recursive smart-playlist cycles).
 
 ---
 
 ## 8. Duplicate Finder Algorithm
 
-Implemented in `packages/raga-app/src/server/library/findDuplicates.ts`:
+Implemented in `packages/raga-app/src/server/library/findDuplicates.ts` (strictly filtering `WHERE excluded = 0`):
 
-1. **Normalization** (stored on write in `tracks.norm_artist` and `tracks.norm_title`):
-   - Lowercase, NFKD strip diacritics, strip parenthetical noise variants optionally (`(Original Mix)` configurable toggle), collapse whitespace and punctuation.
-2. **Candidate grouping**:
-   - **Mode A — Metadata + Duration (default, catches MP3 vs. AIFF/FLAC)**:
-     - SQL pre-filter: `SELECT norm_artist, norm_title FROM tracks WHERE norm_title != '' GROUP BY norm_artist, norm_title HAVING COUNT(*) > 1`.
-     - Sub-cluster each group by `duration_ms` within ±3,000ms (so a 3:30 Radio Edit and a 7:15 Extended Mix aren't falsely flagged as duplicates).
-   - **Mode B — Exact File Size + Duration**:
-     - SQL `GROUP BY file_size, ROUND(duration_ms / 1000) HAVING COUNT(*) > 1`.
-3. **Quality ranking (for "Merge & Keep Best" default suggestion)**:
-   - Score formats: `aiff` (100) > `flac` (90) > `wav` (80) > `m4a/alac` (75) > `mp3` (scaled by bitrate, e.g., 320kbps = 60, 256kbps = 45, 128kbps = 20).
+1. **Candidate grouping**:
+   - **Mode A — Metadata + Duration (default)**: SQL pre-filter `SELECT norm_artist, norm_title FROM tracks WHERE excluded = 0 AND norm_title != '' GROUP BY norm_artist, norm_title HAVING COUNT(*) > 1`, then sub-cluster each group by `duration_ms` within ±3,000ms (so Radio Edits and Extended Mixes don't collide).
+   - **Mode B — Exact File Size + Duration**: `GROUP BY file_size, ROUND(duration_ms / 1000) HAVING COUNT(*) > 1` (`WHERE excluded = 0`).
+2. **Quality ranking (for "Merge & Keep Best" default pick)**:
+   - Score formats: `aiff` (100) > `flac` (90) > `wav` (80) > `m4a/alac` (75) > `mp3` (scaled by bitrate: 320kbps = 60, 256kbps = 45, 128kbps = 20).
    - Tie-break by: `file_status === 'ok'`, higher `sample_rate`, presence of `artwork_hash`, earlier `date_added`.
-4. **Transactional Merge**:
-   - Given `{ keepTrackId, dropTrackIds }`:
-     - Copy any `playlist_tracks` memberships from `dropTrackIds` to `keepTrackId` (skipping duplicates in the same playlist).
-     - Preserve highest `rating`, non-null `bpm`, and summed `play_count` onto `keepTrackId`.
-     - Delete `dropTrackIds` from `tracks` (never deleting disk files unless the user explicitly clicks "Reveal dropped files in Finder").
+3. **Transactional Merge (with tombstoning)**:
+   - Given `{ keepTrackId, dropTrackIds }` inside one transaction:
+     1. Copy playlist memberships from `dropTrackIds` onto `keepTrackId` via `INSERT OR IGNORE INTO playlist_tracks ...`.
+     2. Merge `rating = MAX(...)`, non-null `bpm`, and summed `play_count` onto `keepTrackId`.
+     3. Delete `playlist_tracks` rows for `dropTrackIds` and set **`UPDATE tracks SET excluded = 1 WHERE id IN (...)`** (tombstoning them so the folder watcher **never re-ingests** the dropped files if they remain on disk).
+     4. Return dropped file paths so the UI can optionally offer `"Reveal dropped files in Finder"` for manual deletion.

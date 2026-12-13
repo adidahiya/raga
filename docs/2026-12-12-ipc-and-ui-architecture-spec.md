@@ -1,7 +1,7 @@
 # IPC Contracts, State Sync, UI Architecture & Verification Spec
 
 **Date:** 2026-12-12
-**Status:** Draft for Review
+**Status:** Revised after Design Review
 **Parent Design Doc:** [Raga as a Swinsian Replacement](./2026-12-12-swinsian-replacement-design.md)
 **Companion Spec:** [Native Library Store, Watcher & Artwork Tech Spec](./2026-12-12-native-library-store-tech-spec.md)
 
@@ -9,104 +9,120 @@
 
 ## 1. IPC & Local HTTP Architecture
 
-### 1.1 Solving Concurrent IPC Races with Request Correlation
+### 1.1 Split Transport: Main (`ipcRenderer.invoke`) vs. Utility (`window.api.request`)
 
-Today, `packages/raga-app/src/preload.ts` exposes `send(channel, data)` and `waitForResponse(serverChannel, timeoutMs)` using a single `ipcRenderer.once(channel, ...)` listener with **no request ID**. That worked when only one operation ran at a time, but once Raga supports:
+Today, `packages/raga-app/src/preload.ts` exposes `send(channel, data)` and `waitForResponse(serverChannel, timeoutMs)` using a single `ipcRenderer.once(channel, ...)` listener with no request ID. To eliminate concurrent-call collisions without duplicating protocol code in the Main process:
 
-- Concurrent playlist mutations + batch tag edits,
-- Background folder watcher pushes (`LIBRARY_TRACKS_UPSERTED`), and
-- Live Smart Playlist preview queries while playback/analysis runs,
+1. **Main-handled OS calls (`dialog:*`, `shell:*`)**: Use Electron's built-in `ipcRenderer.invoke` / `ipcMain.handle` directly (already request-correlated by Electron). Exposed cleanly on `window.api.invokeMain(channel, payload)`.
+2. **Utility-process RPC calls (`window.api.request`)**: Use a thin correlated envelope strictly for **Renderer ↔ Utility Process**:
+   - Outgoing message carries `{ requestId: string; payload: TReq }`.
+   - Utility process replies on `ServerEventChannel.RPC_RESPONSE` with `{ requestId: string; ok: true; data: TRes } | { requestId: string; ok: false; error: ErrorObject }` (using `serialize-error`).
+   - `preload.ts` tracks pending promises in a `Map<requestId, { resolve, reject, timer? }>` and queues requests until `APP_SERVER_READY`, preserving Raga's startup handshake.
+3. **Timeout policy**:
+   - **Mutating RPCs have NO timeout** (`tracks:updateTags`, `tracks:replaceArtwork`, `library:importSwinsianXml`, `library:exportRekordboxXml`, `watchedFolders:rescan`, `duplicates:merge`, `playlists:*`, etc.)—a timeout would falsely tell the renderer a write failed while SQLite commits in the background. Long mutations emit progress push events instead.
+   - **Read RPCs** (`library:loadSnapshot`, `smartPlaylists:preview`, `smartPlaylists:evaluate`, `smartPlaylists:counts`, `tracks:getFormatSwapCandidates`) keep reasonable read timeouts (e.g., 10s).
+4. **Renderer reload (`Cmd-R` / HMR) recovery**:
+   - If the renderer reloads while the utility process keeps running, the renderer calls `library:loadSnapshot`, captures the returned monotonic `revision`, and discards/resyncs pushes using the revision counter (§2.2).
 
-uncorrelated `waitForResponse` calls would collide.
+### 1.2 Complete IPC Channel Catalog (`packages/raga-types`)
 
-**Solution: Request-Correlated RPC Helper (`window.api.request`)**
+#### Utility-Process RPC Channels (`UtilityRpcChannel`)
 
-Add a lightweight `request<TReq, TRes>(channel, payload, timeoutMs?)` method alongside the existing `send` / `handle` event APIs in `preload.ts` and `contextBridgeApi.ts`:
+| Channel                              | Mutates? | Purpose                                                                                                                                                                                                |
+| ------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `library:loadSnapshot`               | Read     | Load `{ revision, tracks, playlists, watchedFolders, flaggedFormats, dirtyTagCount }` (all `excluded = 0`)                                                                                             |
+| `library:getSwinsianImportPreflight` | Read     | Return counts of Raga-created playlists, smart playlists, and tracks modified since `last_swinsian_import_at`                                                                                          |
+| `library:importSwinsianXml`          | Write    | One-way import from `SwinsianLibrary.XML` (`{ filepath, mode: "initial" \| "replace" }`) → WAL-safe backup + import summary + suggested watched folders                                                |
+| `library:getExportPreflight`         | Read     | Return track count & flagged-format breakdown for `selectedPlaylistIds`                                                                                                                                |
+| `library:exportRekordboxXml`         | Write    | Generate Rekordbox Music.app XML from SQLite (`{ outputFilepath, selectedPlaylistIds }`)                                                                                                               |
+| `tracks:updateTags`                  | Write    | Single or batch tag edit (`{ trackIds: number[]; patch: TrackTagPatch }`) → per-track disk+DB write (or `tags_dirty = 1` offline), yields between files, returns `{ revision, updatedTracks, errors }` |
+| `tracks:replaceArtwork`              | Write    | Online-only: embed dropped image bytes via `node-taglib-sharp`, resize via bundled FFmpeg, update `artwork_hash`                                                                                       |
+| `tracks:removeFromLibrary`           | Write    | Tombstone track(s) (`excluded = 1`) and delete their `playlist_tracks` rows (never deletes disk files)                                                                                                 |
+| `tracks:relinkFile`                  | Write    | Manually relink a `missing` track to a chosen file path (`swinsian_location_url = NULL`)                                                                                                               |
+| `tracks:getFormatSwapCandidates`     | Read     | Pure, re-derivable query returning current `FormatSwapCandidate[]` pairs                                                                                                                               |
+| `tracks:applyFormatSwaps`            | Write    | Apply confirmed `pairs: { oldTrackId, newTrackId }[]` in safe `UNIQUE`-preserving transaction order                                                                                                    |
+| `playlists:create`                   | Write    | Create manual playlist, folder, or smart playlist (`origin = 'raga'`)                                                                                                                                  |
+| `playlists:update`                   | Write    | Rename, move (`parentId`, `sortOrder`), or update smart rules / allowlisted sort / limit                                                                                                               |
+| `playlists:delete`                   | Write    | Delete playlist or folder (cascading child playlists & `playlist_tracks`, never deleting tracks)                                                                                                       |
+| `playlists:addTracks`                | Write    | Idempotently append `trackIds: number[]` to a manual playlist (`INSERT OR IGNORE`)                                                                                                                     |
+| `playlists:removeTracks`             | Write    | Remove `trackIds: number[]` from a manual playlist (`PRIMARY KEY (playlist_id, track_id)`)                                                                                                             |
+| `playlists:reorderTracks`            | Write    | Persist new ordered `trackIds: number[]` for a manual playlist (dense `position = 0..N-1`)                                                                                                             |
+| `smartPlaylists:preview`             | Read     | Evaluate a draft `SmartPlaylistRuleGroup` against SQLite → `{ count, sampleTrackIds }`                                                                                                                 |
+| `smartPlaylists:evaluate`            | Read     | Evaluate a saved smart playlist → `{ revision, playlistId, trackIds }`                                                                                                                                 |
+| `smartPlaylists:counts`              | Read     | Batch-evaluate counts for all smart playlists for sidebar badges → `{ revision, countsByPlaylistId }`                                                                                                  |
+| `watchedFolders:add`                 | Write    | Add watched folder, attach `chokidar` v4 if online, trigger initial reconciliation                                                                                                                     |
+| `watchedFolders:remove`              | Write    | Close watcher handle and remove folder (optionally tombstoning or keeping its tracks as unwatched)                                                                                                     |
+| `watchedFolders:rescan`              | Write    | Flush `tags_dirty` tracks on online volumes, then run full reconciliation scan (including sidecar art refresh)                                                                                         |
+| `settings:updateFlaggedFormats`      | Write    | Persist `flagged_formats_json` in `app_meta`                                                                                                                                                           |
+| `duplicates:scan`                    | Read     | On-demand scan (`{ mode: "metadata" \| "exactSize" }`) → `DuplicateGroup[]`                                                                                                                            |
+| `duplicates:merge`                   | Write    | Merge `{ keepTrackId, dropTrackIds }`, copying playlists via `INSERT OR IGNORE` and tombstoning dropped rows (`excluded = 1`)                                                                          |
 
-- Every RPC message carries `{ requestId: string; payload: TReq }`.
-- The utility process (or main process for native OS dialogs) replies on a single `ServerEventChannel.RPC_RESPONSE` channel with `{ requestId: string; ok: true; data: TRes } | { requestId: string; ok: false; error: ErrorObject }` (using `serialize-error`).
-- `preload.ts` keeps a `Map<requestId, { resolve, reject, timer }>` and queues requests until `APP_SERVER_READY`, preserving Raga's existing startup handshake guarantee.
-- Unsolicited server-to-renderer push events (watcher deltas, volume mount changes, scan progress, format swap candidates) continue to use typed `ServerEventChannel` push channels subscribed via `window.api.handle(...)`.
+#### Main-Process `ipcMain.handle` Channels (`MainInvokeChannel`)
 
-### 1.2 New IPC Channels (`packages/raga-types`)
-
-#### Request/Response RPC Channels (`ClientRpcChannel`)
-
-| Channel                         | Handled By | Purpose                                                                                                                                                                                                  |
-| ------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `library:loadSnapshot`          | Utility    | Load initial tracks, playlists, watched folders, and `app_meta` from `raga.db`                                                                                                                           |
-| `library:importSwinsianXml`     | Utility    | One-way import from `SwinsianLibrary.XML` (`{ filepath, mode: "replace" \| "initial" }`) → returns import summary + suggested watched folders                                                            |
-| `library:exportRekordboxXml`    | Utility    | Generate Music.app / Rekordbox XML from SQLite (`{ outputFilepath, selectedPlaylistIds }`) → returns export report + flagged-format summary                                                              |
-| `library:getExportPreflight`    | Utility    | Compute track count & flagged-format warnings for `selectedPlaylistIds` before export                                                                                                                    |
-| `tracks:updateTags`             | Utility    | Single or batch tag edit (`{ trackIds: number[]; patch: TrackTagPatch }`) → updates SQLite + writes audio file tags (returning per-track errors if any file failed)                                      |
-| `tracks:replaceArtwork`         | Utility    | Embed dropped image bytes into track(s), cache WebP thumbnails, update `artwork_hash`                                                                                                                    |
-| `tracks:removeFromLibrary`      | Utility    | Delete track row(s) from SQLite (never deletes disk files)                                                                                                                                               |
-| `tracks:relinkFile`             | Utility    | Manually relink a `missing` track to a chosen file path on disk                                                                                                                                          |
-| `tracks:applyFormatSwaps`       | Utility    | Confirm one or more MediaHuman Format Swap pairs (`{ pairs: { oldTrackId, newTrackId }[] }`)                                                                                                             |
-| `playlists:create`              | Utility    | Create manual playlist, folder, or smart playlist                                                                                                                                                        |
-| `playlists:update`              | Utility    | Rename, move (`parentId`, `sortOrder`), or update smart rules/sort/limit                                                                                                                                 |
-| `playlists:delete`              | Utility    | Delete playlist or folder (cascading child playlists/entries, never deleting library tracks)                                                                                                             |
-| `playlists:addTracks`           | Utility    | Append or insert `trackIds[]` into a manual playlist (with optional `skipDuplicates`)                                                                                                                    |
-| `playlists:removeTracks`        | Utility    | Remove playlist entries (by `playlistTrackIds` or `trackIds`) from a manual playlist                                                                                                                     |
-| `playlists:reorderTracks`       | Utility    | Persist new ordered `playlistTrackIds[]` / `trackIds[]` for a manual playlist                                                                                                                            |
-| `smartPlaylists:preview`        | Utility    | Evaluate a draft `SmartPlaylistRuleGroup` against SQLite → returns `{ count, sampleTrackIds }`                                                                                                           |
-| `smartPlaylists:evaluate`       | Utility    | Return ordered `trackIds[]` for a saved smart playlist                                                                                                                                                   |
-| `watchedFolders:add`            | Utility    | Add a watched folder, attach `chokidar`, trigger initial scan                                                                                                                                            |
-| `watchedFolders:remove`         | Utility    | Stop watching folder (optionally keeping or removing its tracks)                                                                                                                                         |
-| `watchedFolders:rescan`         | Utility    | Trigger immediate stat-only reconciliation scan across online folders                                                                                                                                    |
-| `settings:updateFlaggedFormats` | Utility    | Persist `flagged_formats_json` in `app_meta`                                                                                                                                                             |
-| `duplicates:scan`               | Utility    | Run on-demand Duplicate Finder (`{ mode: "metadata" \| "exactSize" }`) → returns `DuplicateGroup[]`                                                                                                      |
-| `duplicates:merge`              | Utility    | Merge duplicate group (`{ keepTrackId, dropTrackIds }`) preserving playlists/rating/BPM                                                                                                                  |
-| `dialog:openFolder`             | **Main**   | `dialog.showOpenDialog({ properties: ["openDirectory"] })`                                                                                                                                               |
-| `dialog:openAudioFile`          | **Main**   | `dialog.showOpenDialog({ properties: ["openFile"], filters: [audio] })` for manual Relink                                                                                                                |
-| `dialog:openSwinsianXml`        | **Main**   | `dialog.showOpenDialog({ filters: [{ extensions: ["xml"] }] })`                                                                                                                                          |
-| `shell:revealFiles`             | **Main**   | Reveal file(s) in macOS Finder (`shell.showItemInFolder` for 1 file; for multiple files in the same or multiple folders, invoke Finder selection or open parent folder safely without blocking renderer) |
+| Channel                  | Purpose                                                                                                               |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `dialog:openFolder`      | `dialog.showOpenDialog({ properties: ["openDirectory"] })`                                                            |
+| `dialog:openAudioFile`   | `dialog.showOpenDialog({ properties: ["openFile"], filters: [audio] })` for manual Relink                             |
+| `dialog:openSwinsianXml` | `dialog.showOpenDialog({ filters: [{ extensions: ["xml"] }] })`                                                       |
+| `shell:revealFiles`      | Reveal file(s) in macOS Finder (`shell.showItemInFolder` for 1 file; open parent folder / Finder selection for batch) |
 
 #### Server Push Events (`ServerEventChannel`)
 
-| Channel                        | Payload                                                                                          | Purpose                                                                                                       |
-| ------------------------------ | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `libraryTracksUpserted`        | `{ tracks: NativeTrack[] }`                                                                      | Watcher ingested new tracks, re-read modified files, or background enrichment filled `artworkHash`/`bitDepth` |
-| `libraryTracksRemoved`         | `{ trackIds: number[] }`                                                                         | Tracks removed (e.g. after Format Swap or Duplicate Merge)                                                    |
-| `libraryTracksStatusChanged`   | `{ updates: { trackId: number; fileStatus: TrackFileStatus }[] }`                                | Bulk offline/online/missing transitions when external SSD mounts/unmounts                                     |
-| `libraryPlaylistUpdated`       | `{ playlist: NativePlaylist; trackIds?: number[] }`                                              | Playlist metadata, membership, or smart-playlist evaluation changed                                           |
-| `watchedFoldersStatusChanged`  | `{ folders: WatchedFolderStatus[] }`                                                             | Online / Scanning / Volume Offline status transitions                                                         |
-| `watcherScanProgress`          | `{ folderId: number; scanned: number; total?: number; phase: "walking" \| "parsing" \| "done" }` | Non-blocking progress indicator in sidebar footer                                                             |
-| `formatSwapCandidatesDetected` | `{ candidates: FormatSwapCandidate[] }`                                                          | Surfaces MediaHuman WAV/FLAC → AIFF/MP3 swap suggestions                                                      |
+Every library-mutating push carries the utility process's monotonic `revision: number`:
 
-### 1.3 Local HTTP Routes (`audioFilesServer.ts`)
+| Channel                       | Payload                                                                                                        | Purpose                                                                                                                           |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `libraryTracksUpserted`       | `{ revision: number; tracks: NativeTrack[]; dirtyTagCount: number }`                                           | Watcher ingested new tracks, re-read modified files, flushed dirty tags, or background enrichment filled `artworkHash`/`bitDepth` |
+| `libraryTracksRemoved`        | `{ revision: number; trackIds: number[] }`                                                                     | Tracks tombstoned or removed (Format Swap, Remove from Library, Duplicate Merge)                                                  |
+| `libraryPlaylistUpdated`      | `{ revision: number; playlist: NativePlaylist }`                                                               | Playlist metadata or manual membership changed                                                                                    |
+| `watchedFoldersStatusChanged` | `{ folders: WatchedFolderRuntimeStatus[]; volumeStatusByPath: Record<string, "online" \| "offline"> }`         | Runtime-only online/offline/scanning/unavailable status transitions (zero per-track DB writes)                                    |
+| `watcherScanProgress`         | `{ folderId: number; scanned: number; total?: number; phase: "flushing" \| "walking" \| "parsing" \| "done" }` | Non-blocking progress indicator in sidebar footer                                                                                 |
+| `tracksTagWriteProgress`      | `{ completed: number; total: number; failed: number }`                                                         | Progress feedback during multi-track batch tag writes                                                                             |
+| `formatSwapCandidatesUpdated` | `{ count: number }`                                                                                            | Lightweight hint after reconciliation that `tracks:getFormatSwapCandidates` has pending items                                     |
 
-Add to `AudioFilesServerRoutes` in `packages/raga-types/src/api/audioFilesServerAPI.ts`:
+### 1.3 Always-On Local HTTP Server (`audioFilesServer.ts` — Phase 1b)
 
-- `GET /artwork/:hash` (`?size=thumb|full`) — serves cached WebP thumbnails from `userData/artwork/` with immutable caching.
-- **Multi-folder audio file serving**: Today `audioFilesServer.ts` initializes `sirv(options.audioFilesRootFolder)` against a single `longestCommonAudioFilePath`. With multiple watched folders (potentially on different volumes or sibling roots under `/Volumes/DJ_SSD`), replace single-root `sirv` with a dedicated `GET /audio/:trackId` endpoint that looks up `tracks.location` in SQLite (verifying the path is inside a known track row—never arbitrary filesystem read!) and streams the file with HTTP `Range` support (`206 Partial Content`) so WaveSurfer seeking works instantaneously across any watched folder without restarting the audio server when folders change!
+Today, `audioFilesServer.ts` starts on demand via `AUDIO_FILES_SERVER_START`, validates a single `audioFilesRootFolder` (`validateRootFolderOrThrow`), serves static files via `sirv`, and handles `POST /convertToMP3` keyed only by `Track ID`. Because artwork and audio are served from this server even when the external SSD is unplugged:
+
+1. **Unconditional startup**: Start `audioFilesServer` automatically at utility process boot—remove the `AUDIO_FILES_SERVER_START` root-folder gate and remove `validateRootFolderOrThrow` from both startup and `GET /ping`.
+2. **`GET /audio/:trackId`** (replaces `audioFilesRootFolder`-relative URLs in `useSelectedTrackFileURL`):
+   - Look up `track` in SQLite (`excluded = 0`).
+   - If not found or `file_status === 'missing'` → return `404`.
+   - If the track's volume is currently offline (runtime check) → return `409 Conflict`.
+   - **Direct playback** (MP3, WAV, M4A, AAC, FLAC supported by Chromium Web Audio): serve `track.location` via `@tinyhttp/app`'s `res.sendFile(track.location)` (verified in Phase 1b tests to honor HTTP `Range` / `206 Partial Content` for WaveSurfer seeking).
+   - **On-the-fly MP3 conversion** (`GET /audio/:trackId?as=mp3`, used by `useSelectedTrackFileURL` for browser-unsupported formats like AIFF): convert via `AudioFileConverter` with the temporary cache keyed by **`${trackId}-${fileMtimeMs}`** (replacing `track-id-${trackId}` so Format Swaps or file edits never serve stale cached audio) and stream the resulting MP3 via `res.sendFile`.
+3. **`GET /artwork/:hash`** (`?size=thumb|full`, default `thumb`):
+   - Validate `/^[a-f0-9]{32}$/`.
+   - Serve `userData/artwork/${size}/${hash}.webp` with `Content-Type: image/webp` and `Cache-Control: public, max-age=31536000, immutable`.
 
 ### 1.4 Standalone Web Mode (`packages/raga-web-app/src/webApi.ts`)
 
-To preserve Raga's fast `yarn dev:web` workflow and Vitest/browser UI testing:
-
-- Implement an in-memory `MockLibraryBackend` behind `webApi.request(...)` seeded by `generateMockLibrary()` (updated to emit `NativeTrack` / `NativePlaylist` with varied formats including MP3, AIFF, FLAC, and WAV, plus SVG data-URI mock artwork).
-- Support playlist CRUD, track reordering, batch tag edits, smart playlist rule evaluation (via JS fallback evaluator or shared fixture), and simulated volume offline toggling right in browser mode.
+- Implement an in-memory `MockLibraryBackend` behind `webApi.request(...)` and `webApi.invokeMain(...)` seeded by `generateMockLibrary()` (updated to produce `NativeTrack` / `NativePlaylist` across MP3, AIFF, FLAC, and WAV with SVG data-URI mock artwork).
+- **No parallel JS Smart Playlist evaluator**: In standalone web mode, `smartPlaylists:preview`, `smartPlaylists:evaluate`, and `smartPlaylists:counts` return deterministic fixture subsets—avoiding maintaining two diverging rule engines. Real Smart Playlist evaluation is verified by executing compiled SQL against in-memory SQLite in unit tests.
+- Simulated volume offline toggling in web mode flips a single per-folder runtime flag in `watchedFoldersStatusChanged`, mirroring production's runtime-derived offline design.
 
 ---
 
-## 2. Domain Models & Zustand Store Architecture
+## 2. Domain Models & Server-Authoritative State Sync
 
 ### 2.1 Core Native Types (`packages/raga-types/src/models/nativeLibrary.ts`)
 
-Keep `SwinsianLibraryPlist` / `MusicAppLibraryPlist` in `raga-types` strictly for the XML importer and exporter boundary. Inside the app, use clean camelCase native models:
+Keep `SwinsianLibraryPlist` / `MusicAppLibraryPlist` strictly at the XML import/export boundary. Inside the app, use normalized native models:
 
 ```ts
 export type AudioFormat = "mp3" | "aiff" | "flac" | "wav" | "m4a" | "aac" | "ogg";
-export type TrackFileStatus = "ok" | "missing" | "volume_offline";
+export type TrackFileStatus = "ok" | "missing"; // Volume offline is derived at runtime per folder/volume
 export type PlaylistKind = "manual" | "folder" | "smart";
+export type PlaylistOrigin = "swinsian" | "raga";
 
 export interface NativeTrack {
   id: number;
-  persistentId: string;
-  location: string;
+  persistentId: string; // 16-char lowercase hex
+  location: string; // Verbatim POSIX path
+  volumePath: string; // Derived '/Volumes/<Name>' or '/'
   watchedFolderId: number | null;
   fileStatus: TrackFileStatus;
+  tagsDirty: boolean; // True when edited offline and awaiting reconnect flush
   fileSize: number | null;
   fileMtimeMs: number | null;
   format: AudioFormat;
@@ -127,7 +143,7 @@ export interface NativeTrack {
   bpm: number | null;
   rating: number; // 0..100
   playCount: number;
-  artworkHash: string | null;
+  artworkHash: string | null; // 32-char SHA-256 hex
   dateAdded: string; // ISO-8601
   dateModified: string; // ISO-8601
 }
@@ -137,10 +153,12 @@ export interface NativePlaylist {
   persistentId: string;
   name: string;
   kind: PlaylistKind;
+  origin: PlaylistOrigin;
   parentId: number | null;
   sortOrder: number;
   description: string;
-  trackIds: number[]; // Ordered track IDs for manual playlists; cached evaluated IDs for smart playlists
+  /** Populated ONLY for manual playlists. Smart playlists are evaluated via smartPlaylists:evaluate. */
+  trackIds: number[];
   smartRules?: SmartPlaylistRuleGroup;
   smartSortBy?: string | null;
   smartSortDir?: "asc" | "desc" | null;
@@ -157,26 +175,44 @@ export type VirtualViewId =
 export type SelectedCollectionId = VirtualViewId | `playlist:${number}`;
 ```
 
-### 2.2 Zustand Slice Refactor (`packages/raga-web-app/src/store/slices/`)
+### 2.2 Server-Authoritative State Sync with Monotonic `revision`
 
-1. **`librarySlice.ts`** (refactored to normalized maps):
+To avoid fragile rollback races between optimistic mutations and unsolicited watcher deltas:
+
+1. **Server-authoritative by default**: Local SQLite commits + IPC take only a few milliseconds. Mutations wait for the RPC response (which returns the committed delta + new `revision`) and apply it cleanly.
+   - The **only** optimistic interaction is **manual drag-reorder** (where immediate visual snap matters); if `playlists:reorderTracks` fails, the renderer simply re-fetches that playlist from SQLite rather than attempting local slice rollback.
+2. **Monotonic `revision` counter**:
+   - The utility process maintains an in-memory integer `revision` (incremented on every library-mutating transaction).
+   - `library:loadSnapshot` returns `revision`, and every mutation response / push delta includes its `revision`.
+   - Renderer tracks `lastAppliedRevision`:
+     - `delta.revision <= lastAppliedRevision` → drop (already included in snapshot or response).
+     - `delta.revision === lastAppliedRevision + 1` → apply delta and advance `lastAppliedRevision`.
+     - `delta.revision > lastAppliedRevision + 1` (gap detected) → trigger a clean `library:loadSnapshot` resync.
+3. **Smart Playlist evaluation & invalidation**:
+   - Snapshots do **not** cache evaluated smart-playlist `trackIds`.
+   - When the user selects a smart playlist, the renderer calls `smartPlaylists:evaluate({ playlistId })`.
+   - Whenever any library delta advances `lastAppliedRevision`, a debounced effect (150ms) re-calls `smartPlaylists:evaluate` (if a smart playlist is currently selected) and calls `smartPlaylists:counts()` once to refresh all sidebar badge counts.
+
+### 2.3 Zustand Slice Organization (`packages/raga-web-app/src/store/slices/`)
+
+1. **`librarySlice.ts`**:
+   - `lastAppliedRevision: number`
    - `tracksById: Record<number, NativeTrack>`
    - `playlistsById: Record<number, NativePlaylist>`
-   - `playlistIdsByTrackId: Record<number, number[]>` (maintained incrementally on playlist edits so Track Inspector and Unassigned view stay O(1))
+   - `playlistIdsByTrackId: Record<number, number[]>` (maintained incrementally for O(1) Inspector & Unassigned view)
+   - `smartPlaylistTrackIdsById: Record<number, number[]>` + `smartPlaylistCountsById: Record<number, number>`
    - `selectedCollectionId: SelectedCollectionId` (defaults to `"virtual:all"`)
-   - `flaggedFormats: AudioFormat[]` (loaded from `app_meta`, default `["wav"]`)
-   - **Optimistic mutations + rollback**: Playlist add/remove/reorder and tag edits update Zustand immediately for zero-latency UI, then fire `window.api.request(...)`; on error, revert the affected slice keys and show a notification toast.
-   - **Incremental delta handlers**: Registered once at app init via `window.api.handle(...)` to apply `libraryTracksUpserted`, `libraryTracksRemoved`, and `libraryTracksStatusChanged` directly into Immer state without reloading the entire library.
-2. **`inspectorSlice.ts`** (new):
-   - `isInspectorOpen: boolean` (persisted in localStorage, default `false` until opened or `⌘I`)
-   - `inspectorTab: "details" | "playlists"` (or unified vertical scroll)
-3. **`watchedFoldersSlice.ts`** (new):
-   - `watchedFolders: WatchedFolderStatus[]`
-   - `scanProgressByFolderId: Record<number, WatcherScanProgress>`
-   - `formatSwapCandidates: FormatSwapCandidate[]`
-4. **`userSettingsSlice.ts`** (extended):
-   - `showTrackTableThumbnails: boolean` (persisted in localStorage, default `false` — user-toggleable optional small row thumbnails)
    - `flaggedFormats: AudioFormat[]`
+   - `dirtyTagCount: number`
+2. **`inspectorSlice.ts`**:
+   - `isInspectorOpen: boolean` (persisted in localStorage, default `false`, toggled by `⌘I` or clicking Now Playing art)
+3. **`watchedFoldersSlice.ts`**:
+   - `watchedFolders: WatchedFolderRuntimeStatus[]`
+   - `volumeStatusByPath: Record<string, "online" | "offline">` (used by selectors to derive track offline state in O(1))
+   - `scanProgressByFolderId: Record<number, WatcherScanProgress>`
+   - `formatSwapCandidateCount: number`
+4. **`userSettingsSlice.ts`**:
+   - `showTrackTableThumbnails: boolean` (persisted in localStorage, default `false`)
 
 ---
 
@@ -206,97 +242,97 @@ Update `packages/raga-web-app/src/views/libraryView.tsx`:
 │  ⚡ 128+ Peak    │ │  ┌──────────────────────────┐ │ │  Comments / BPM    │
 │                  │ │  │ 3 selected | +Playlist   │ │ │                    │
 │ ──────────────── │ │  │ Edit | Finder | Analyze  │ │ │  Format & Path     │
-│ SSD: Online ✓    │ │  └──────────────────────────┘ │ │  Playlists [x] [+] │
+│ SSD: Offline     │ │  └──────────────────────────┘ │ │  Playlists [x] [+] │
+│ 3 pending writes │                                   │                    │
 │ 4,812 tracks     │                                   │                    │
 └──────────────────┴───────────────────────────────────┴────────────────────┘
 ```
 
-- Right `TrackInspectorPanel` sits inside the existing `react-resizable-panels` `PanelGroup` (`defaultSize={24}`, `minSize={18}`, `maxSize={35}`), conditionally rendered when `isInspectorOpen` is true.
-- Clicking the album art thumbnail in `AudioPlayerNowPlaying` or pressing `⌘I` toggles `isInspectorOpen`.
+- Right `TrackInspectorPanel` sits inside `react-resizable-panels` `PanelGroup` (`defaultSize={24}`, `minSize={18}`, `maxSize={35}`), conditionally rendered when `isInspectorOpen` is true.
 
-### 3.2 Album Art Rendering in Three Scoped Surfaces
+### 3.2 Album Art in Three Scoped Surfaces
 
-1. **`AudioPlayerNowPlaying` (`packages/raga-web-app/src/components/audioPlayer/audioPlayerNowPlaying.tsx`)**:
-   - Render a `36×36px` rounded `<img>` pointing to `http://localhost:${port}/artwork/${selectedTrack.artworkHash}?size=thumb` (with `decoding="async"` and a neutral music-note placeholder using `bg-surface-2` + `text-text-muted` when `artworkHash === null`).
-   - Clicking the thumbnail toggles the Track Inspector.
-2. **`TrackInspectorPanel` (`packages/raga-web-app/src/components/inspector/trackInspectorPanel.tsx`)**:
-   - Single track: `200×200px` rounded artwork loading `?size=full`, wrapped in a drag-and-drop target (`onDragOver` / `onDrop` accepting `image/jpeg`, `image/png`, `image/webp`) with hover overlay `"Drop image to replace"`.
-   - Multi-track selection: shows stacked thumbnail preview (up to 3 unique art hashes from selection) + `"N tracks selected"` badge, and allows dropping an image to apply album art across the whole selection at once.
-3. **Optional Small Row Thumbnails in `TrackTable` (`packages/raga-web-app/src/components/trackTable/trackTable.tsx`)**:
-   - Controlled by `showTrackTableThumbnails` (toggleable in a compact TrackTable view-options menu / settings, defaulting to `false` so existing dense layout is preserved unless enabled).
-   - **Canvas Performance Design** (critical because `@glideapps/glide-data-grid` renders on `<canvas>`):
-     - Register a custom `ArtworkCell` renderer (`kind: "artwork"`, `{ hash: string | null }`) at column width `36px` (rendering a `24×24px` rounded-rect thumbnail centered vertically inside `TRACK_TABLE_ROW_HEIGHT`).
-     - Maintain a bounded module-level LRU cache (`MAX_ENTRIES = 500`) mapping `artworkHash → { status: "loading" | "loaded" | "error"; image?: HTMLImageElement }`.
-     - When `draw()` sees a cached `"loaded"` image, it calls `ctx.drawImage(...)` synchronously at 60fps.
-     - When `draw()` sees an uncached hash, it draws a subtle rounded `--surface-2` placeholder, kicks off an async `new Image()` load from `/artwork/${hash}?size=thumb`, and on `onload` calls `dataEditorRef.current?.updateCells([{ cell: [col, row] }])` (batched via `requestAnimationFrame`) to repaint only the newly loaded visible cells.
+1. **`AudioPlayerNowPlaying` (`audioPlayerNowPlaying.tsx`)**:
+   - 36×36px rounded `<img>` loading `http://localhost:${port}/artwork/${selectedTrack.artworkHash}?size=thumb` (`decoding="async"`), neutral icon placeholder when `artworkHash === null`. Clicking toggles `isInspectorOpen`.
+2. **`TrackInspectorPanel` (`components/inspector/trackInspectorPanel.tsx`)**:
+   - Single track: 200×200px artwork (`?size=full`) wrapped in a dropzone accepting JPG/PNG/WebP. Disabled with tooltip `"Connect external drive to embed artwork"` when the track's volume is offline.
+   - Multi-track selection: stacked preview (up to 3 unique hashes) + `"N tracks selected"` badge, batch tag form with `"Mixed"` placeholders for differing fields, per-track progress bar for large saves, and clear per-track error summary if any file write fails.
+3. **Optional Small Row Thumbnails (`TrackTable`)**:
+   - Toggled via `showTrackTableThumbnails` (default `false`).
+   - Custom Glide Data Grid `ArtworkCell` (`kind: "artwork"`, `{ hash: string | null }`, width `36px`, drawing `24×24px` rounded-rect thumbnail).
+   - Bounded module-level LRU cache (`MAX_ENTRIES = 500`) mapping `hash → { status, image }`. Cache hit draws synchronously at 60fps; cache miss draws a `--surface-2` placeholder, loads `new Image()`, and calls `dataEditorRef.current?.updateCells(...)` batched via `requestAnimationFrame`.
 
-### 3.3 `TrackTable` & `TrackTableActionsDrawer` Enhancements
+### 3.3 `TrackTable` Interactions & Phase 2 Day-1 Glide Spike
 
-- **Format Warning Styling**: Extend the existing `BadgeCell` renderer for the `Type` column: if `flaggedFormats.includes(track.format)`, render the badge with `--semantic-warning` border/background tint and a small warning glyph.
-- **File Status Indicator**: If `track.fileStatus === "missing"`, render a `--semantic-danger` indicator next to the title (tooltip: `"File missing on disk — click to relink"`); if `"volume_offline"`, dim the row subtly and show an offline badge (tooltip: `"External drive offline"`).
-- **Manual Playlist Row Reordering**:
-  - Enabled when `selectedCollectionId` is a `manual` playlist **and** `trackTableSort.sortKey === TrackPropertySortKey.INDEX` and `!trackTableSort.reverse` and filter text is empty.
-  - Use Glide Data Grid's built-in `onRowMoved(startIndex, endIndex)` callback to reorder the track IDs optimistically and call `playlists:reorderTracks`.
-- **Expanding `TrackTableActionsDrawer` (`trackTableActionsDrawer.tsx`)**:
-  - Keep the existing sleek floating pill surface and analysis queue progress bar.
-  - When `hasSelection` is true, expose concise batch action buttons alongside **Analyze (`⇧A`)**:
-    - **Add to Playlist** (opens searchable Radix `Popover` listing all manual playlists + quick `"Create new playlist…"` option)
-    - **Edit Tags** (opens/focuses `TrackInspectorPanel` in batch mode)
-    - **Reveal in Finder** (opens selected file(s) in macOS Finder for MediaHuman conversion)
-    - **Remove** (only when viewing a manual playlist: removes selected tracks from the current playlist)
+- **Phase 2 Day-1 Spike (Glide Data Grid Drag-Out vs. Row Reorder)**:
+  - `TrackTable` currently renders with `rowMarkers="none"`, whereas Glide's `onRowMoved` typically relies on row markers, and §3.4 also requires dragging rows _out_ of the canvas onto `PlaylistTable` (`isDraggable` / `onDragStart`) alongside multi-row range selection.
+  - **Spike goal**: Verify in a quick Phase 2 Day-1 branch whether (a) `onRowMoved` works cleanly with an acceptable marker layout and (b) drag-out + row-reorder + range selection coexist without gesture conflict.
+  - **Documented fallback**: If both gestures conflict, keep **drag-out** for Add-to-Playlist and ship **manual playlist reordering** via keyboard shortcuts (`⌥↑` / `⌥↓`) plus context-menu actions (**Move Up**, **Move Down**, **Move to Top**, **Move to Bottom**).
+- **Format & Status Indicators**:
+  - Flagged formats in the `Type` badge column render with `--semantic-warning` styling.
+  - `fileStatus === "missing"` renders a `--semantic-danger` indicator next to the title; runtime-derived offline volume dims the row subtly with an offline tooltip; `tagsDirty === true` shows a subtle pending-sync dot in the Inspector.
+- **Expanded `TrackTableActionsDrawer` (`trackTableActionsDrawer.tsx`)**:
+  - Alongside existing **Analyze (`⇧A`)**, add concise batch actions when `hasSelection` is true:
+    - **Add to Playlist** (searchable Radix `Popover` + `"Create new playlist…"`)
+    - **Edit Tags** (opens `TrackInspectorPanel` in batch mode)
+    - **Reveal in Finder** (via `shell:revealFiles`)
+    - **Remove** (when viewing a manual playlist: removes selected `trackIds` from the current playlist)
 
-### 3.4 `PlaylistTable` / Editable Tree Enhancements
+### 3.4 `PlaylistTable`, Modals & `ExportView`
 
-- Add a fixed **Library** section above the scrollable **Playlists** tree containing the virtual views: `All Tracks`, `Recently Added`, `Unassigned` (with live count badge), `Flagged Formats` (with warning badge when > 0), and `Missing Files` (shown only when > 0).
-- Add a `+` dropdown in the Playlists header: **New Playlist**, **New Smart Playlist**, **New Folder**.
-- Add right-click context menu on playlist tree nodes: Rename (inline input), New Playlist Inside (for folders), Edit Smart Rules (for smart playlists), Duplicate, Delete (with confirmation dialog).
-- **Drag-and-drop tracks onto playlists**: Support dragging rows from `TrackTable` (`onDragStart` setting `application/x-raga-track-ids`) onto any manual playlist node in `PlaylistTable` (highlighting the drop target row with `--accent-500` ring), and dragging playlist nodes onto folder nodes to reorganize nesting.
-- Update `LibrarySidebarFooter` to replace the Swinsian-only root-folder display with a compact **Watched Folders / SSD status** row (showing `Online`, `Scanning…`, or `Volume offline`, plus a quick button to open Watched Folders settings or Rescan).
-
-### 3.5 Modals & Settings Views
-
-- **Watched Folders Settings** (accessible from Settings dropdown & sidebar footer): List of watched folders with online/offline badge, track count, last scanned timestamp, **Add Folder…** (native picker), **Rescan Now**, **Remove**, and **Flagged Export Formats** checkboxes (`WAV`, `FLAC`, `M4A`, `MP3`, `AIFF`), plus a **Migration** section with **Import / Re-import from SwinsianLibrary.XML**.
-- **Format Swap Review Modal**: Triggered from the non-intrusive `"Format swaps detected"` banner. Displays checkbox table of `Old File (format, playlists)` → `New File (format, bitrate, sample rate)` with **Apply Selected Swaps** and **Dismiss**.
-- **Smart Playlist Editor Modal**: Name input, match-mode selector (`Match ALL` / `Match ANY`), dynamic rule rows (field → operator → type-appropriate value input: text, number/range, multi-select formats, date days, or playlist dropdown), optional nested rule group button, optional sort/limit controls, and a debounced live `"Matches X tracks"` footer pill powered by `smartPlaylists:preview`.
-- **Duplicate Finder Modal**: Accessible from Settings / Tools menu. Mode toggle (`Metadata + Duration` vs. `Exact Size + Duration`), scrollable list of duplicate groups comparing format, bitrate, sample rate, rating, BPM, playlist count, and file path, with per-group **"Keep Best & Merge"** and **"Reveal Dropped Files in Finder"** actions.
-- **`ExportView` Updates (`packages/raga-web-app/src/views/export/`)**:
-  - Column 1 (**Library Source**) switches from picking a `SwinsianLibrary.XML` file to showing the active native Raga library summary (track count, playlist count, last updated, plus a secondary link to import Swinsian XML if needed).
-  - Column 2 (**Select Playlists**) includes both manual and smart playlists (showing a subtle `"Evaluated on export"` badge on smart playlists) and a **Pre-export Format Warning banner** whenever selected playlists contain tracks matching `flaggedFormats` (e.g. `"5 WAV tracks in selected playlists"` with a button to jump directly to `Flagged Formats` filtered to those playlists).
-  - Column 3 (**Export Target**) outputs the standalone Rekordbox-compatible `MusicLibrary.xml` file without overwriting any Swinsian XML.
+- **Virtual Library Views**: Fixed `Library` section above the scrollable `Playlists` tree (`All Tracks`, `Recently Added`, `Unassigned`, `Flagged Formats`, and `Missing Files` when count > 0).
+- **Editable Playlist Tree**: `+` menu (`New Playlist`, `New Smart Playlist`, `New Folder`), right-click context menu (`Rename`, `New Playlist Inside`, `Edit Smart Rules`, `Duplicate`, `Delete`), drag-and-drop track drop targets, and folder nesting drag-and-drop.
+- **Sidebar Footer**: Runtime SSD status pill (`Online`, `Scanning…`, `Volume offline`, or `Unavailable`), `"N pending tag writes"` indicator when `dirtyTagCount > 0`, `"Format swaps available"` shortcut when `formatSwapCandidateCount > 0`, and quick **Rescan** / **Settings** triggers.
+- **Modals**:
+  - `WatchedFoldersSettings`: Watched folder list with runtime status, native **Add Folder…**, **Rescan Now**, **Remove**, **Flagged Export Formats** checkboxes, and **Import / Re-import from SwinsianLibrary.XML** (showing the pre-replace Raga-work loss confirmation dialog).
+  - `FormatSwapReviewModal`: Populated on demand via `tracks:getFormatSwapCandidates`, showing `Old (format, playlists)` → `New (format, bitrate, sample rate)` with **Apply Selected Swaps**.
+  - `SmartPlaylistEditorModal`: All/Any/nested rule builder, invalid/deleted playlist warning highlight, allowlisted sort/limit controls, debounced live `"Matches X tracks"` preview.
+  - `DuplicateFinderModal`: Mode toggle (`Metadata + Duration` vs. `Exact Size + Duration`), side-by-side format/bitrate/rating/playlist comparison, **Keep Best & Merge** (tombstoning dropped rows), and optional **Reveal Dropped Files in Finder**.
+- **`ExportView` (`views/export/`)**: Source column displays active native library stats; Transform column selects manual + smart playlists (with pre-export flagged-format warning banner); Target column writes standalone Rekordbox Music.app XML atomically.
 
 ---
 
 ## 4. Verification, Testing & Rollout Plan (Mission Acceptance Criteria)
 
-This spec is designed to be executed directly as a phased implementation mission. Each phase must pass `yarn check-types && yarn check-lint && yarn check-format && yarn test` plus the phase-specific verification gates below.
+Every phase must pass `yarn check-types && yarn check-lint && yarn check-format && yarn test` (note: `raga-lib` runs `node --test` on compiled output, `raga-web-app` runs Vitest, and Phase 1a adds a test target to `raga-app`).
 
-### Phase 1 Acceptance Gates (SQLite Store & Migration)
+### Phase 1a Acceptance Gates (Store, Importer, Exporter & Parity — No UI)
 
-- [ ] **Driver verification**: Smoke-tested SQLite driver (`node:sqlite` or fallback `better-sqlite3`) works in both `yarn dev:electron` utility process and `yarn test`.
-- [ ] **Schema & migration tests**: Unit tests verify fresh DB creation, pragmas (`WAL`, `foreign_keys = ON`), idempotent migration runner, and automatic backup creation before destructive re-import.
-- [ ] **Swinsian XML round-trip tests**: Fixture `SwinsianLibrary.XML` imports into SQLite and exports to Rekordbox Music.app XML with:
-  - Identical `Track ID` and 16-char uppercase hex `Persistent ID` matching Raga's legacy converter (`convertSwinsianToItunesXmlLibrary`),
-  - Exact nested playlist folder hierarchy and manual track ordering,
-  - Proper NFC path handling and `file://localhost/...` round-tripping.
-- [ ] **RPC correlation tests**: Unit tests verify concurrent `window.api.request()` calls resolve independently without cross-talk and properly propagate serialized errors.
-- [ ] **Standalone web mode**: `yarn dev:web` renders the native library mock store cleanly with no console errors.
+- [ ] **`raga-app` test target & Day-1 SQLite gate**: `packages/raga-app` has a working `test` script wired into Nx `yarn test`; `node:sqlite` (or fallback `better-sqlite3` behind `DatabaseAdapter`) verified in both `yarn test` and `yarn dev:electron` utility process.
+- [ ] **Golden-file Rekordbox parity test**: Given a real-world fixture `SwinsianLibrary.XML` (including Track IDs whose hex contains `a–f`, decomposed accented HFS+ filenames, nested playlist folders, and duplicate track entries inside a playlist), `importSwinsianXml(xml) → exportRekordboxXml()` serializes **byte-identically** to legacy `convertSwinsianToItunesXmlLibrary(xml)` apart from an explicit allowlist (export root `Date` and reported deduped playlist entries).
+- [ ] **WAL-safe backup test**: Running `VACUUM INTO` backup with uncommitted WAL frames creates a self-contained DB file; test **opens the backup DB and asserts exact track and playlist row counts**, and verifies retention prunes beyond 5 backups.
+- [ ] **Replace re-import preflight & scoping test**: Replacing a populated DB reports exact counts of Raga-created playlists, smart playlists, and edited tracks; clears `tracks`/`playlists`/`playlist_tracks`; and **preserves** `watched_folders` and `app_meta`.
 
-### Phase 2 Acceptance Gates (Playlist CRUD, Track Inspector & Album Art)
+### Phase 1b Acceptance Gates (RPC, Always-On Audio Server & Renderer Swap)
 
-- [ ] **Playlist CRUD tests**: Integration tests for creating/renaming/nesting/deleting playlists and folders, adding/removing tracks, and dense-position manual track reordering (`playlist_tracks.position`).
-- [ ] **Multi-format tag write tests**: Unit tests with real fixture audio files (MP3, AIFF, FLAC, WAV) verifying batch `writeAudioFileTags`, format-specific rating writes (ID3v2 POPM vs. Vorbis comment vs. WAV DB-only), and watcher echo-suppression `mtimeMs` sync.
-- [ ] **Artwork pipeline tests**: Unit tests verifying SHA-256 deduplication across tracks sharing cover art, path-traversal validation on `/artwork/:hash`, and cache GC.
-- [ ] **UI & visual tests**: Vitest + browser verification of Now Playing 36px thumbnail, collapsible Track Inspector (`⌘I`) in single and multi-track ("Mixed") batch edit modes, optional TrackTable row thumbnail column toggle, and `TrackTableActionsDrawer` batch Add-to-Playlist / Edit Tags actions.
+- [ ] **Correlated RPC & revision sync tests**: Concurrent `window.api.request()` calls resolve independently without cross-talk; mutating RPCs have no timeout; renderer drops deltas `<= lastAppliedRevision` and triggers `library:loadSnapshot` on a revision gap (including simulated renderer reload).
+- [ ] **Always-on audio server & playback tests**: `audioFilesServer` boots unconditionally without any root folder; `GET /audio/:trackId` honors HTTP `Range` (`206 Partial Content`), returns `404` for `missing` and `409` for offline tracks; `GET /audio/:trackId?as=mp3` converts AIFF and keys cache by `${trackId}-${fileMtimeMs}`.
+- [ ] **Renderer & standalone web mode**: `raga-web-app` renders from `NativeTrack`/`NativePlaylist`; `yarn dev:web` works end-to-end with the mock backend and zero console errors.
+
+### Phase 2 Acceptance Gates (Playlist CRUD, Inspector, Offline Tags & Album Art)
+
+- [ ] **Phase 2 Day-1 Glide spike resolved**: Drag-out + row-reorder compatibility verified (or documented keyboard/context-menu reorder fallback implemented cleanly).
+- [ ] **Playlist CRUD tests**: Creating/renaming/nesting/deleting playlists and folders, idempotent `INSERT OR IGNORE` adds (`PRIMARY KEY (playlist_id, track_id)`), removes by `trackId`, and dense `position` reordering.
+- [ ] **Per-track batch tag writes & offline `tags_dirty` flush tests**:
+  - Fixture MP3, AIFF, FLAC, and WAV tests verify per-track write semantics (disk failure leaves that track unchanged in both disk and DB without rolling back other tracks), FLAC Vorbis rating mirroring, WAV DB-only rating, and event-loop yielding.
+  - **Offline tag edit test**: Edit a track's title while its watched folder is offline (`tags_dirty = 1`), bring the folder back online, trigger reconnect flush + reconciliation, and assert disk tag and DB agree and `tags_dirty === 0`.
+- [ ] **Artwork pipeline & guarded sidecar tests**: Bundled macOS FFmpeg produces 64px and 512px WebP cached under 32-char SHA-256 hash; `/artwork/:hash` validates regex and caches immutably; **flat-folder sidecar test** verifies a folder with unrelated tracks (different albums) plus `cover.jpg` assigns `artwork_hash = null` to all of them, whereas a single-album folder inherits `cover.jpg`.
+- [ ] **UI verification**: Now Playing 36px thumbnail, collapsible Track Inspector (`⌘I`) in single + `"Mixed"` batch mode (with offline artwork replacement disabled), optional TrackTable 24px row thumbnail toggle, and expanded `TrackTableActionsDrawer`.
 
 ### Phase 3 Acceptance Gates (External-SSD Watcher & Format Corralling)
 
-- [ ] **External-volume offline safety tests**: Automated test simulating a watched folder whose `volume_path` disappears verifies all tracks flip to `volume_offline`, **zero** rows are deleted, playlists stay intact, and restoring the directory flips tracks back to `ok`.
-- [ ] **Watcher lifecycle tests**: Adding a new audio file, ignoring `._*.mp3` AppleDouble dotfiles, modifying tags externally, moving a file within the same volume (inode preservation), and deleting a file while volume is online (`file_status = 'missing'`).
-- [ ] **Format Swap tests**: Deleting `track.wav` (in 2 playlists, rated 80, BPM 128) and adding `track.aiff` in the same folder produces a high-confidence `FormatSwapCandidate`; applying it preserves `id`, `persistent_id`, rating, BPM, and both playlist placements while updating `location`, `format`, and audio properties.
-- [ ] **Format corralling UI**: Flagged formats render with warning styling in `TrackTable`, populate the `Flagged Formats` virtual view, trigger pre-export warnings in `ExportView`, and expose batch Reveal in Finder.
+- [ ] **Tombstone non-reingest test**: Call `tracks:removeFromLibrary` on a track inside a watched folder, run `reconcile()`, assert the track stays `excluded = 1` and does **not** reappear.
+- [ ] **Re-read source-of-truth test**: Import a rated track whose audio file has no embedded rating tag, touch the file's `mtime`, run `reconcile()`, and assert `rating` and `play_count` are unchanged.
+- [ ] **External-volume offline safety tests**:
+  - Unmounted `/Volumes/<name>` flips folder runtime status to `offline` with **zero** `tracks` rows modified and **zero** tracks deleted; remounting restores `online`.
+  - Ghost `/Volumes/<name>` directory on boot disk (`st_dev === stat("/").dev`) is treated as `offline`.
+  - Mass-missing circuit breaker (>50% of `>= 20` tracks vanishing in one pass) aborts the pass and marks folder `unavailable`.
+- [ ] **HFS+ rename & Format Swap tests**:
+  - Moving/renaming a file within the same watched folder updates `location` & `location_key` automatically via `file_ino` + `file_size`, clearing `swinsian_location_url`.
+  - Removing `track.wav` (in 2 playlists, rating 80, BPM 128) and adding `track.aiff` in the same folder surfaces a candidate from re-derivable `tracks:getFormatSwapCandidates`; applying it succeeds without violating `UNIQUE(location_key)`, deletes the duplicate row, and preserves `id`, `persistent_id`, rating, BPM, and both playlist entries.
 
 ### Phase 4 Acceptance Gates (Smart Playlists & Duplicate Finder)
 
-- [ ] **Smart Playlist SQL compiler tests**: Exhaustive unit tests in `raga-lib` covering every field, operator, nested All/Any group, comma-separated genre token matching, playlist membership (`inPlaylist`, `notInAnyManualPlaylist`), sort/limit, and SQL parameter safety.
-- [ ] **Rekordbox export materialization test**: Exporting a library containing a Smart Playlist writes its dynamically evaluated track IDs as a standard Rekordbox XML playlist.
-- [ ] **Duplicate Finder tests**: Unit tests verifying MP3 vs. AIFF matching within ±3s duration tolerance, non-matching Radio Edit vs. Extended Mix (>3s delta), quality ranking (`aiff > flac > wav > mp3`), and transactional **Merge & Keep Best** preserving playlists, max rating, and BPM.
+- [ ] **Smart Playlist SQL compiler tests (against real in-memory SQLite)**: Execute compiled SQL against populated in-memory SQLite covering all fields/operators, nested All/Any groups, `LIKE` wildcard escaping (`%`, `_`, `\`), accented/Unicode text matching via `norm_*`, canonical `norm_genre` token matching, allowlisted `ORDER BY`, deleted-playlist references (`0 = 1` / `1 = 1`), and `excluded = 0` filtering.
+- [ ] **Rekordbox smart-playlist materialization test**: Exporting a library with a Smart Playlist writes its dynamically evaluated track IDs as a standard Rekordbox XML playlist.
+- [ ] **Duplicate Finder & tombstone merge test**: Detects MP3 vs. AIFF within ±3s duration (while keeping 3:30 Radio Edit and 7:15 Extended Mix separate), ranks `aiff > flac > wav > mp3`, merges playlists via `INSERT OR IGNORE`, tombstones dropped rows (`excluded = 1`), and asserts a subsequent `reconcile()` does **not** re-ingest the dropped file.
