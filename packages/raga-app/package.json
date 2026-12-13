@@ -9,14 +9,14 @@
     "build": "electron-forge package",
     "check-lint": "eslint .",
     "check-types": "tsc --noEmit",
-    "test": "vitest run",
     "dev": "yarn dev:react-devtools & yarn dev:forge",
     "dev:forge": "cross-env NODE_ENV=development ROARR_LOG=true FLUENTFFMPEG_COV=0 electron-forge start",
     "dev:react-devtools": "react-devtools",
     "clean": "rm -rf .vite/* out/*",
     "dist": "electron-forge make",
     "lint-fix": "eslint --fix .",
-    "publish-electron": "electron-forge publish"
+    "publish-electron": "electron-forge publish",
+    "test": "vitest run"
   },
   "dependencies": {
     "@adahiya/raga-lib": "workspace:^",

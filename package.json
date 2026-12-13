@@ -8,6 +8,7 @@
   "scripts": {
     "build": "nx run-many -t build",
     "build:web": "nx build @adahiya/raga-web-app",
+    "check-fixtures": "node scripts/check-fixture-sizes.mjs",
     "check-format": "prettier --check \"./**/*.{js,json,md,scss,ts,tsx,yaml,yml}\"",
     "check-lint": "nx run-many -t check-lint",
     "check-types": "nx run-many -t check-types",
@@ -31,6 +32,7 @@
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-simple-import-sort": "^12.1.1",
+    "ffmpeg-static": "^5.3.0",
     "globals": "^16.5.0",
     "nx": "^22.3.3",
     "prettier": "^3.7.4",
