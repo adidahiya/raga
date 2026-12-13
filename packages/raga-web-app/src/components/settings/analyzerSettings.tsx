@@ -16,9 +16,12 @@ export function AnalyzerSettings() {
   );
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2.5">
       <span className="text-body-sm font-medium text-text-primary">Analysis</span>
-      <label htmlFor={switchId} className="flex cursor-pointer items-center gap-2 text-body-sm">
+      <label
+        htmlFor={switchId}
+        className="flex cursor-pointer items-center gap-2.5 text-body-sm text-text-secondary"
+      >
         <Switch id={switchId} checked={analyzeBPMPerTrack} onCheckedChange={handleCheckedChange} />
         <span>Analyze BPM per track</span>
       </label>

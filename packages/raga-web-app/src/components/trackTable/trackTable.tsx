@@ -385,22 +385,22 @@ const getBadgeCellRenderer = (tokens: CanvasTokens): CustomRenderer<BadgeCell> =
 
     const bgColor = withHexAlpha(baseColor, hoverAlpha);
     const textColor = baseColor;
+    const label = value.toUpperCase();
 
-    // Measure text to calculate pill dimensions
-    ctx.font = `${theme.baseFontStyle} ${theme.fontFamily}`;
-    const textMetrics = ctx.measureText(value.toUpperCase());
+    // Measure text with a compact bold badge font so pills sit cleanly inside 24px rows
+    ctx.save();
+    ctx.font = `600 10px ${theme.fontFamily}`;
+    const textMetrics = ctx.measureText(label);
     const textWidth = textMetrics.width;
 
     // Pill dimensions
-    const pillHeight = rect.height - theme.cellVerticalPadding * 2;
-    const pillWidth = textWidth + 16; // 8px padding on each side
-    const pillRadius = pillHeight / 4;
+    const pillHeight = Math.min(18, rect.height - theme.cellVerticalPadding * 2);
+    const pillWidth = textWidth + 12; // 6px padding on each side
+    const pillRadius = 4;
 
-    // Center the pill horizontally in the cell
+    // Center the pill horizontally and vertically in the cell
     const pillX = rect.x + (rect.width - pillWidth) / 2;
-    const pillY = rect.y + theme.cellVerticalPadding;
-
-    ctx.save();
+    const pillY = rect.y + (rect.height - pillHeight) / 2;
 
     // Draw rounded rectangle (pill shape)
     ctx.fillStyle = bgColor;
@@ -412,7 +412,7 @@ const getBadgeCellRenderer = (tokens: CanvasTokens): CustomRenderer<BadgeCell> =
     ctx.fillStyle = textColor;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(value.toUpperCase(), pillX + pillWidth / 2, pillY + pillHeight / 2);
+    ctx.fillText(label, pillX + pillWidth / 2, pillY + pillHeight / 2 + 0.5);
 
     ctx.restore();
   },

@@ -1,4 +1,4 @@
-import "@adahiya/raga-design-system/styles/global.css";
+import "./tailwind.css";
 
 import { Toaster, TooltipProvider } from "@adahiya/raga-design-system";
 import classNames from "classnames";

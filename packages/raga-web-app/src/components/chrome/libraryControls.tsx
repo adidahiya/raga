@@ -130,8 +130,8 @@ export default function LibraryControls() {
               <IoChevronDown size={14} />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent sideOffset={10}>
-            <DropdownMenuLabel>
+          <DropdownMenuContent sideOffset={10} align="end">
+            <DropdownMenuLabel className="py-1.5 font-normal normal-case tracking-normal text-text-muted">
               <LibraryLastModifiedText />
             </DropdownMenuLabel>
             <DropdownMenuSeparator />

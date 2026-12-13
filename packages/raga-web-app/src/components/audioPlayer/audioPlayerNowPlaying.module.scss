@@ -1,8 +1,12 @@
 .nowPlaying {
-  max-width: calc(100vw - 480px);
+  max-width: calc(100vw - 520px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .timeProgress {
   // fixed width to avoid shifting during playback
   width: 80px;
+  font-variant-numeric: tabular-nums;
 }

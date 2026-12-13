@@ -27,21 +27,21 @@ export default function UserSettingsDropdown() {
           <IoChevronDown size={14} />
         </Button>
       </PopoverTrigger>
-      <PopoverContent sideOffset={10} align="end" className="p-0">
+      <PopoverContent sideOffset={10} align="end" className="w-[310px] p-0">
         <div className="flex flex-col gap-0">
-          <div className="p-2.5">
+          <div className="px-3.5 py-3">
             <UserEmailFormGroup />
           </div>
           <Separator orientation="horizontal" />
-          <div className="p-2.5">
+          <div className="px-3.5 py-3">
             <UIFontFormGroup />
           </div>
           <Separator orientation="horizontal" />
-          <div className="p-2.5">
+          <div className="px-3.5 py-3">
             <ThemeFormGroup />
           </div>
           <Separator orientation="horizontal" />
-          <div className="p-2.5">
+          <div className="px-3.5 py-3">
             <AnalyzerSettings />
           </div>
         </div>
@@ -86,11 +86,13 @@ function UserEmailFormGroup() {
     );
 
   return (
-    <div className="flex flex-col gap-1">
-      <span className="text-body-sm font-medium text-text-primary">User email</span>
-      <span className="text-caption text-text-muted">
-        Used to write the &apos;Rating&apos; tag on audio files
-      </span>
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-0.5">
+        <span className="text-body-sm font-medium text-text-primary">User email</span>
+        <span className="text-caption text-text-muted">
+          Used to write the &apos;Rating&apos; tag on audio files
+        </span>
+      </div>
       <Input
         autoFocus={true}
         type="email"
@@ -125,7 +127,7 @@ function UIFontFormGroup() {
 
   return (
     <div className="flex items-center justify-between gap-4">
-      <span className="text-body-sm">UI font</span>
+      <span className="shrink-0 text-body-sm font-medium text-text-primary">UI font</span>
       <SegmentedControl
         size="sm"
         onChange={handleValueChange}
@@ -163,7 +165,7 @@ function ThemeFormGroup() {
 
   return (
     <div className="flex items-center justify-between gap-4">
-      <span className="text-body-sm">Theme</span>
+      <span className="shrink-0 text-body-sm font-medium text-text-primary">Theme</span>
       <SegmentedControl
         size="sm"
         onChange={handleValueChange}

@@ -1,0 +1,8 @@
+@import "@adahiya/raga-design-system/styles/global.css";
+
+/*
+ * Ensure downstream bundlers that import raga-web-app from another workspace
+ * package (such as the Electron renderer in raga-app) scan raga-web-app's
+ * source files for Tailwind v4 utility classes.
+ */
+@source "./**/*.{ts,tsx}";
