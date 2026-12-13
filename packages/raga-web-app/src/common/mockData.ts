@@ -68,7 +68,96 @@ const generateMockTrack = (id: number): SwinsianTrackDefinition => {
   };
 };
 
-// Generate mock playlists
+interface MockFolderSpec {
+  name: string;
+  children?: (string | MockFolderSpec)[];
+}
+
+const MOCK_PLAYLIST_FOLDERS: MockFolderSpec[] = [
+  {
+    name: "House",
+    children: [
+      {
+        name: "Deep House",
+        children: [
+          "Warmup Grooves",
+          "Late Night Deep",
+          "Vocal Deep",
+          "Sunset Terrace",
+          "Afterhours",
+        ],
+      },
+      {
+        name: "Tech House",
+        children: ["Peak Tech", "Rolling Basslines", "Minimal Tech", "Club Weapons"],
+      },
+      {
+        name: "Afro & Organic",
+        children: ["Afro Percussive", "Organic Desert", "Tribal Rhythms", "Melodic Afro"],
+      },
+      "Classic House",
+      "Chicago & Detroit",
+    ],
+  },
+  {
+    name: "Techno",
+    children: [
+      {
+        name: "Melodic Techno",
+        children: ["Festival Anthems", "Hypnotic Arps", "Emotional Closers", "Driving Melodic"],
+      },
+      {
+        name: "Peak Time",
+        children: ["Warehouse Tools", "Acid Cuts", "Industrial Drive", "135+ BPM"],
+      },
+      {
+        name: "Minimal & Dub",
+        children: ["Dub Chords", "Microhouse", "Stripped Back", "Deep Minimal"],
+      },
+    ],
+  },
+  {
+    name: "Sets by Year",
+    children: [
+      {
+        name: "2026",
+        children: ["Spring Rooftop", "Summer Solstice", "Warehouse Session", "NYE Warmup"],
+      },
+      {
+        name: "2025",
+        children: ["Desert Campout", "Club Residency Pt. 1", "Club Residency Pt. 2", "Autumn Mix"],
+      },
+      {
+        name: "2024",
+        children: ["Opening Set", "Sunset Boat Party", "Winter Radio Show"],
+      },
+    ],
+  },
+  {
+    name: "Moods & Energy",
+    children: [
+      {
+        name: "Energy Levels",
+        children: ["1 - Opener", "2 - Building", "3 - Groove", "4 - Peak", "5 - Closer"],
+      },
+      "Downtempo & Chill",
+      "Vocal Hooks",
+      "Breakbeat & UKG",
+    ],
+  },
+  {
+    name: "Crates",
+    children: [
+      "Unplayed Promos",
+      "Needs BPM Check",
+      "Rekordbox Export Candidates",
+      "Vinyl Rips",
+      "Edits & Bootlegs",
+    ],
+  },
+];
+
+// Generate mock playlists with nested folders and a realistic DJ library size
 const generateMockPlaylists = (numTracks: number): PlaylistDefinition[] => {
   const playlists: PlaylistDefinition[] = [
     {
@@ -83,43 +172,51 @@ const generateMockPlaylists = (numTracks: number): PlaylistDefinition[] => {
       Name: "Recently Added",
       "Playlist ID": "2",
       "Playlist Persistent ID": uuid(),
-      "Playlist Items": Array.from({ length: 20 }, (_, i) => ({ "Track ID": i + 1 })),
-    },
-    {
-      Name: "House",
-      "Playlist ID": "3",
-      "Playlist Persistent ID": uuid(),
-      "Playlist Items": Array.from({ length: 15 }, (_, i) => ({ "Track ID": i + 1 })),
-    },
-    {
-      Name: "Techno",
-      "Playlist ID": "4",
-      "Playlist Persistent ID": uuid(),
-      "Playlist Items": Array.from({ length: 15 }, (_, i) => ({ "Track ID": i + 16 })),
-    },
-    {
-      Name: "Deep House",
-      "Playlist ID": "5",
-      "Playlist Persistent ID": uuid(),
-      "Playlist Items": Array.from({ length: 15 }, (_, i) => ({ "Track ID": i + 31 })),
+      "Playlist Items": Array.from({ length: Math.min(25, numTracks) }, (_, i) => ({
+        "Track ID": i + 1,
+      })),
     },
   ];
 
-  // Add some random playlists
-  const randomPlaylistCount = faker.number.int({ min: 3, max: 7 });
-  for (let i = 0; i < randomPlaylistCount; i++) {
-    const playlistName = faker.music.genre();
-    const trackCount = faker.number.int({ min: 10, max: 30 });
-    const startTrackId = faker.number.int({ min: 1, max: numTracks - trackCount });
+  const makeRandomItems = (): { "Track ID": number }[] => {
+    const trackCount = faker.number.int({ min: 8, max: Math.min(30, numTracks) });
+    const startTrackId = faker.number.int({ min: 1, max: Math.max(1, numTracks - trackCount + 1) });
+    return Array.from({ length: trackCount }, (_, i) => ({
+      "Track ID": startTrackId + i,
+    }));
+  };
 
+  const addPlaylist = (name: string, parentPersistentId?: string, isFolder = false): string => {
+    const persistentId = uuid();
     playlists.push({
-      Name: playlistName,
+      Name: name,
       "Playlist ID": (playlists.length + 1).toString(),
-      "Playlist Persistent ID": uuid(),
-      "Playlist Items": Array.from({ length: trackCount }, (_, i) => ({
-        "Track ID": startTrackId + i,
-      })),
+      "Playlist Persistent ID": persistentId,
+      ...(parentPersistentId !== undefined ? { "Parent Persistent ID": parentPersistentId } : {}),
+      "Playlist Items": isFolder ? [] : makeRandomItems(),
     });
+    return persistentId;
+  };
+
+  const addFolderTree = (spec: MockFolderSpec, parentPersistentId?: string) => {
+    const folderId = addPlaylist(spec.name, parentPersistentId, true);
+    for (const child of spec.children ?? []) {
+      if (typeof child === "string") {
+        addPlaylist(child, folderId);
+      } else {
+        addFolderTree(child, folderId);
+      }
+    }
+  };
+
+  for (const folder of MOCK_PLAYLIST_FOLDERS) {
+    addFolderTree(folder);
+  }
+
+  // Add additional top-level genre playlists to stress-test tree size
+  const extraPlaylistCount = 15;
+  for (let i = 0; i < extraPlaylistCount; i++) {
+    addPlaylist(`${faker.music.genre()} Mix ${(i + 1).toString()}`);
   }
 
   return playlists;
@@ -127,7 +224,7 @@ const generateMockPlaylists = (numTracks: number): PlaylistDefinition[] => {
 
 // Generate a complete mock library
 export const generateMockLibrary = (): SwinsianLibraryPlist => {
-  const numTracks = faker.number.int({ min: 50, max: 100 });
+  const numTracks = faker.number.int({ min: 120, max: 180 });
   const tracks: Record<number, SwinsianTrackDefinition> = {};
 
   // Generate tracks

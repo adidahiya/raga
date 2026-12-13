@@ -1,6 +1,6 @@
 import { Card, Separator } from "@adahiya/raga-design-system";
 import classNames from "classnames";
-import { useCallback } from "react";
+import { memo, useCallback } from "react";
 import { IoList } from "react-icons/io5";
 import { Panel, PanelGroup } from "react-resizable-panels";
 
@@ -19,9 +19,6 @@ import { appStore } from "../store/appStore";
 import styles from "./libraryView.module.scss";
 
 export default function LibraryView() {
-  const selectedPlaylistId = appStore.use.selectedPlaylistId();
-  const getSelectedTrackDef = appStore.use.getSelectedTrackDef();
-  const selectedTrack = getSelectedTrackDef();
   const setSelectedPlaylistId = appStore.use.setSelectedPlaylistId();
 
   const handlePlaylistSelect = useCallback(
@@ -38,12 +35,7 @@ export default function LibraryView() {
   return (
     <Card className={classNames("p-0", styles.library)}>
       <div className={classNames("flex flex-col gap-0", styles.libraryStack)}>
-        <div className="flex items-center justify-between p-[5px]">
-          {selectedTrack === undefined ? null : (
-            <AudioPlayerNowPlaying selectedTrack={selectedTrack} />
-          )}
-          <AudioPlayerControls />
-        </div>
+        <LibraryAudioPlayerHeader />
         <Separator orientation="horizontal" />
         <AudioPlayer />
         <Separator orientation="horizontal" />
@@ -58,16 +50,7 @@ export default function LibraryView() {
           </Panel>
           <ResizeHandle />
           <Panel minSize={30}>
-            {selectedPlaylistId === undefined ? (
-              <EmptyState
-                className={styles.emptyState}
-                title="Playlist tracks"
-                description="Select a playlist to view tracks"
-                icon={<IoList size={48} />}
-              />
-            ) : (
-              <TrackTable playlistId={selectedPlaylistId} />
-            )}
+            <LibraryTrackTablePanel />
           </Panel>
         </PanelGroup>
       </div>
@@ -76,7 +59,38 @@ export default function LibraryView() {
 }
 LibraryView.displayName = "LibraryView";
 
-function LibrarySidebarFooter() {
+const LibraryAudioPlayerHeader = memo(function LibraryAudioPlayerHeader() {
+  const getSelectedTrackDef = appStore.use.getSelectedTrackDef();
+  const selectedTrack = getSelectedTrackDef();
+
+  return (
+    <div className="flex items-center justify-between p-[5px]">
+      {selectedTrack === undefined ? null : <AudioPlayerNowPlaying selectedTrack={selectedTrack} />}
+      <AudioPlayerControls />
+    </div>
+  );
+});
+LibraryAudioPlayerHeader.displayName = "LibraryAudioPlayerHeader";
+
+const LibraryTrackTablePanel = memo(function LibraryTrackTablePanel() {
+  const selectedPlaylistId = appStore.use.selectedPlaylistId();
+
+  if (selectedPlaylistId === undefined) {
+    return (
+      <EmptyState
+        className={styles.emptyState}
+        title="Playlist tracks"
+        description="Select a playlist to view tracks"
+        icon={<IoList size={48} />}
+      />
+    );
+  }
+
+  return <TrackTable playlistId={selectedPlaylistId} />;
+});
+LibraryTrackTablePanel.displayName = "LibraryTrackTablePanel";
+
+const LibrarySidebarFooter = memo(function LibrarySidebarFooter() {
   const masterPlaylist = useMasterPlaylist();
 
   if (masterPlaylist === undefined) {
@@ -104,5 +118,5 @@ function LibrarySidebarFooter() {
       </div>
     </div>
   );
-}
+});
 LibrarySidebarFooter.displayName = "LibrarySidebarFooter";

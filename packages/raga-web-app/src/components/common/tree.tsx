@@ -8,27 +8,26 @@ import {
   useTree,
 } from "@adahiya/raga-design-system";
 import classNames from "classnames";
-import { memo, useCallback, useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IoChevronDown, IoChevronForward } from "react-icons/io5";
 
 import styles from "./tree.module.scss";
+import {
+  getPathToFirstSelectedNode,
+  handleSingleNodeSelection,
+  mapNodesToMantineFormat,
+  resolveCheckedNodes,
+  resolveSelectedMantineNodes,
+  syncControlledSingleSelection,
+  type TreeNode,
+  type TreeSelectionMode,
+  withoutHoverState,
+} from "./treeUtils";
+
+export type { TreeNode, TreeSelectionMode };
 
 // INTERFACES
 // -------------------------------------------------------------------------------------------------
-
-export type TreeSelectionMode = "single" | "multiple" | "none";
-
-/**
- * Input tree node interface.
- * This keeps the application's node shape independent from the design-system shape.
- */
-export interface TreeNode<T> {
-  children?: TreeNode<T>[];
-  data: T;
-  id: string;
-  label: string;
-  parentId: string | undefined;
-}
 
 export interface ControlledTreeProps<T> {
   /** Tree data nodes. */
@@ -55,9 +54,10 @@ export interface ControlledTreeProps<T> {
  *   slashes) of all the node ids from the root node to the current node.
  *
  * Performance notes:
- * - Event handlers are memoized to prevent re-renders on hover
- * - Component uses custom memo comparison to avoid re-renders when array contents haven't changed
- * - If still experiencing performance issues, check parent components for frequently changing props
+ * - Tree node mapping is memoized solely on `nodes` and builds O(1) lookup maps
+ * - Initial expanded/selected/checked state is computed lazily on mount
+ * - Hover state updates are suppressed on the tree controller so mouseover does not re-render
+ *   the tree (CSS :hover in tree.module.scss handles hover styling)
  */
 function ControlledTree<T extends object>({
   nodes,
@@ -65,53 +65,39 @@ function ControlledTree<T extends object>({
   selectedNodeIds,
   onSelect,
 }: ControlledTreeProps<T>) {
-  // Convert our node structure to the design-system tree format.
-  const { treeNodes, numLeafNodes } = useMemo(() => mapNodesToTreeFormat(nodes), [nodes]);
-
-  const { selectedNodes, selectedTreeNodes } = useMemo(
-    () => ({
-      selectedNodes: filterUndefined(selectedNodeIds.map((id) => findNodeById(nodes, id))),
-      selectedTreeNodes: filterUndefined(
-        selectedNodeIds.map((id) => findTreeNodeById(treeNodes, id)),
-      ),
-    }),
-    [nodes, treeNodes, selectedNodeIds],
+  // Convert our node structure to TreeNodeData once per `nodes` reference
+  const { mantineNodes, numLeafNodes, nodesById, mantineNodesById } = useMemo(
+    () => mapNodesToMantineFormat(nodes),
+    [nodes],
   );
 
-  const pathToFirstSelectedNode = useMemo(() => {
-    if (selectedNodes.length === 0 || selectedTreeNodes.length === 0) {
-      return [];
-    }
-
-    const firstSelectedNode = selectedNodes[0];
-    const firstSelectedTreeNode = selectedTreeNodes[0];
-
-    const path = [];
-    let currentNode: TreeNode<T> | undefined = firstSelectedNode;
-    let currentTreeNode: TreeNodeData | undefined = firstSelectedTreeNode;
-    while (currentNode && currentTreeNode) {
-      path.unshift(currentTreeNode.value);
-      currentNode = findNodeById(nodes, currentNode.parentId);
-      currentTreeNode = findTreeNodeById(treeNodes, currentNode?.id);
-    }
-    return path;
-  }, [treeNodes, nodes, selectedNodes, selectedTreeNodes]);
+  const selectedMantineNodes = useMemo(
+    () => resolveSelectedMantineNodes(selectedNodeIds, mantineNodesById),
+    [selectedNodeIds, mantineNodesById],
+  );
 
   const controlledCheckedState = useMemo(() => {
     const checkedValues = new Set<string>();
-    for (const selectedNode of selectedTreeNodes) {
+    for (const selectedNode of selectedMantineNodes) {
       collectLeafValues(selectedNode, checkedValues);
     }
     return Array.from(checkedValues);
-  }, [selectedTreeNodes]);
+  }, [selectedMantineNodes]);
 
-  const tree = useTree({
-    initialExpandedState: getTreeExpandedState(treeNodes, pathToFirstSelectedNode),
-    initialSelectedState: selectedTreeNodes.map((node) => node.value),
+  // Compute initial tree state lazily on mount only
+  const [initialTreeState] = useState(() => ({
+    initialExpandedState: getTreeExpandedState(
+      mantineNodes,
+      getPathToFirstSelectedNode(selectedNodeIds, nodesById, mantineNodesById),
+    ),
+    initialSelectedState: selectedMantineNodes.map((node) => node.value),
     initialCheckedState: controlledCheckedState,
     multiple: selectionMode === "multiple",
-  });
-  const { select, clearSelected, checkedState, setCheckedState } = tree;
+  }));
+
+  const tree = useTree(initialTreeState);
+  const treeWithoutHover = useMemo(() => withoutHoverState(tree), [tree]);
+  const { select, clearSelected, checkedState, selectedState, setCheckedState } = tree;
 
   const allNodesChecked = checkedState.length === numLeafNodes;
   const someNodesChecked = checkedState.length > 0;
@@ -119,6 +105,7 @@ function ControlledTree<T extends object>({
   const previousControlledCheckedState = useRef(controlledCheckedState);
   const pendingExternalSync = useRef(false);
   const hasMounted = useRef(false);
+
   useEffect(() => {
     if (areStringArraysEqual(previousControlledCheckedState.current, controlledCheckedState)) {
       return;
@@ -148,14 +135,10 @@ function ControlledTree<T extends object>({
       return;
     }
 
-    onSelect?.(
-      filterUndefined(
-        checkedState.map((nodeValue) => findNodeById(nodes, treeNodeValueToId(nodeValue))),
-      ),
-    );
-  }, [checkedState, controlledCheckedState, nodes, onSelect, selectionMode]);
+    onSelect?.(resolveCheckedNodes(checkedState, nodesById));
+  }, [checkedState, controlledCheckedState, nodesById, onSelect, selectionMode]);
 
-  // Memoized event handlers to prevent re-renders
+  // Memoized event handlers to prevent unnecessary closures
   const handleCheckboxChange = useCallback(
     (nodeValue: string, nextChecked: boolean) => {
       if (nextChecked) {
@@ -180,22 +163,16 @@ function ControlledTree<T extends object>({
 
   const handleSingleSelection = useCallback(
     (nodeValue: string, selected: boolean) => {
-      if (selectionMode !== "single") {
-        return;
-      }
-
-      if (selected) {
-        tree.deselect(nodeValue);
-        onSelect?.([]);
-      } else {
-        tree.select(nodeValue);
-        const selectedNode = findNodeById(nodes, treeNodeValueToId(nodeValue));
-        if (selectedNode) {
-          onSelect?.([selectedNode]);
-        }
-      }
+      handleSingleNodeSelection({
+        selectionMode,
+        nodeValue,
+        selected,
+        tree,
+        nodesById,
+        onSelect,
+      });
     },
-    [selectionMode, tree, nodes, onSelect],
+    [selectionMode, tree, nodesById, onSelect],
   );
 
   const handleSelectAllChange = useCallback(
@@ -261,7 +238,7 @@ function ControlledTree<T extends object>({
               variant="ghost"
               size="sm"
               aria-label={expanded ? "Collapse" : "Expand"}
-              className="ml-0.5"
+              className={styles.expandIcon}
               tabIndex={-1}
               onClick={(event) => {
                 event.stopPropagation();
@@ -283,15 +260,14 @@ function ControlledTree<T extends object>({
 
   // Update tree state controlled selection changes
   useEffect(() => {
-    if (selectionMode === "single") {
-      clearSelected();
-      const selectedNode = selectedTreeNodes[0];
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-      if (selectedNode) {
-        select(selectedNode.value);
-      }
-    }
-  }, [selectedTreeNodes, select, clearSelected, selectionMode]);
+    syncControlledSingleSelection({
+      selectionMode,
+      selectedMantineNodes,
+      selectedState,
+      select,
+      clearSelected,
+    });
+  }, [selectedMantineNodes, selectedState, select, clearSelected, selectionMode]);
 
   return (
     <>
@@ -308,10 +284,10 @@ function ControlledTree<T extends object>({
         </div>
       )}
       <Tree
-        data={treeNodes}
+        data={mantineNodes}
         expandOnClick={false}
-        selectOnClick={selectionMode === "single"}
-        tree={tree}
+        selectOnClick={false}
+        tree={treeWithoutHover}
         renderNode={renderTreeNode}
       />
     </>
@@ -322,43 +298,6 @@ export default memo(ControlledTree) as typeof ControlledTree;
 
 // UTILITIES
 // -------------------------------------------------------------------------------------------------
-
-function mapNodesToTreeFormat<T>(
-  nodes: TreeNode<T>[],
-  nodeValuePaths: Map<string, string> = new Map<string, string>(),
-): { treeNodes: TreeNodeData[]; numLeafNodes: number } {
-  let numLeafNodes = 0;
-
-  function getNodeValue(node: TreeNode<T>) {
-    const parentNodeValue = node.parentId ? nodeValuePaths.get(node.parentId) : undefined;
-    const value = parentNodeValue ? `${parentNodeValue}/${node.id}` : node.id;
-    nodeValuePaths.set(node.id, value);
-    return value;
-  }
-
-  const treeNodes = nodes.map((node) => {
-    let children: TreeNodeData[] | undefined;
-
-    if (node.children && node.children.length > 0) {
-      const { treeNodes: childTreeNodes, numLeafNodes: childNumLeafNodes } = mapNodesToTreeFormat(
-        node.children,
-        nodeValuePaths,
-      );
-      children = childTreeNodes;
-      numLeafNodes += childNumLeafNodes;
-    } else {
-      numLeafNodes++;
-    }
-
-    return {
-      label: node.label,
-      value: getNodeValue(node),
-      children,
-    };
-  });
-
-  return { treeNodes, numLeafNodes };
-}
 
 function collectLeafValues(node: TreeNodeData, values: Set<string>): void {
   if (node.children && node.children.length > 0) {
@@ -376,54 +315,4 @@ function areStringArraysEqual(left: string[], right: string[]): boolean {
   }
   const rightValues = new Set(right);
   return left.every((value) => rightValues.has(value));
-}
-
-function findNodeById<T>(nodes: TreeNode<T>[], id: string | undefined): TreeNode<T> | undefined {
-  if (!id) {
-    return undefined;
-  }
-
-  for (const node of nodes) {
-    if (node.id === id) {
-      return node;
-    }
-
-    if (node.children) {
-      const found = findNodeById(node.children, id);
-      if (found) {
-        return found;
-      }
-    }
-  }
-  return undefined;
-}
-
-function findTreeNodeById(nodes: TreeNodeData[], id: string | undefined): TreeNodeData | undefined {
-  if (!id) {
-    return undefined;
-  }
-
-  for (const node of nodes) {
-    const nodeId = treeNodeValueToId(node.value);
-    if (nodeId === id) {
-      return node;
-    }
-
-    if (node.children) {
-      const found = findTreeNodeById(node.children, id);
-      if (found) {
-        return found;
-      }
-    }
-  }
-
-  return undefined;
-}
-
-function treeNodeValueToId(value: string): string {
-  return value.split("/").at(-1) ?? "";
-}
-
-function filterUndefined<T>(arr: (T | undefined)[]): T[] {
-  return arr.filter((item) => item !== undefined) as T[];
 }

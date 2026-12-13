@@ -427,10 +427,9 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
   const numTracksInPlaylist = allTrackDefNodes.nodes.length;
   const containerElement = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<DataEditorRef | null>(null);
-  const tableContainerRef = useRef<HTMLDivElement>(null);
   const { width: containerWidth = 0 } = useResizeObserver({
     // @ts-expect-error - incompatible with stricter React 19 types
-    ref: tableContainerRef,
+    ref: containerElement,
     box: "border-box",
   });
 
@@ -690,7 +689,6 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
 
   const table = (
     <div
-      ref={tableContainerRef}
       className={classNames(styles.trackTable, { [styles.contextMenuIsOpen]: isContextMenuOpen })}
       onClick={(e) => {
         // Clear selection when clicking directly on the container div (empty space)
