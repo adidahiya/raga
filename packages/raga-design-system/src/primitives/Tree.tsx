@@ -145,7 +145,7 @@ export function useTree({
 
   const expand = React.useCallback(
     (value: string) => {
-      setExpandedState((prev) => ({ ...prev, [value]: true }));
+      setExpandedState((prev) => (prev[value] ? prev : { ...prev, [value]: true }));
       onNodeExpand?.(value);
     },
     [onNodeExpand],
@@ -153,7 +153,7 @@ export function useTree({
 
   const collapse = React.useCallback(
     (value: string) => {
-      setExpandedState((prev) => ({ ...prev, [value]: false }));
+      setExpandedState((prev) => (!prev[value] ? prev : { ...prev, [value]: false }));
       onNodeCollapse?.(value);
     },
     [onNodeCollapse],
@@ -182,7 +182,9 @@ export function useTree({
   const select = React.useCallback(
     (value: string) => {
       setSelectedState((prev) => {
-        if (!multiple) return [value];
+        if (!multiple) {
+          return prev.length === 1 && prev[0] === value ? prev : [value];
+        }
         return prev.includes(value) ? prev : [...prev, value];
       });
       setAnchorNode(value);
@@ -191,7 +193,7 @@ export function useTree({
   );
 
   const deselect = React.useCallback((value: string) => {
-    setSelectedState((prev) => prev.filter((v) => v !== value));
+    setSelectedState((prev) => (prev.includes(value) ? prev.filter((v) => v !== value) : prev));
   }, []);
 
   const toggleSelected = React.useCallback(
@@ -207,7 +209,7 @@ export function useTree({
   );
 
   const clearSelected = React.useCallback(() => {
-    setSelectedState([]);
+    setSelectedState((prev) => (prev.length === 0 ? prev : []));
   }, []);
 
   const checkNode = React.useCallback((value: string) => {
@@ -242,21 +244,26 @@ export function useTree({
 
   const isNodeChecked = React.useCallback(
     (value: string): boolean => {
+      const checkedSet = new Set(checkedState);
       const node = findNode(dataRef.current, value);
-      if (!node) return checkedState.includes(value);
+      if (!node) return checkedSet.has(value);
       const leaves = flattenLeafValues([node]);
-      if (leaves.length === 0) return checkedState.includes(value);
-      return leaves.every((v) => checkedState.includes(v));
+      if (leaves.length === 0) return checkedSet.has(value);
+      return leaves.every((v) => checkedSet.has(v));
     },
     [checkedState],
   );
 
   const isNodeIndeterminate = React.useCallback(
     (value: string): boolean => {
+      const checkedSet = new Set(checkedState);
       const node = findNode(dataRef.current, value);
       if (!node?.children || node.children.length === 0) return false;
       const leaves = flattenLeafValues([node]);
-      const matched = leaves.filter((v) => checkedState.includes(v)).length;
+      let matched = 0;
+      for (const v of leaves) {
+        if (checkedSet.has(v)) matched++;
+      }
       return matched > 0 && matched < leaves.length;
     },
     [checkedState],
@@ -305,6 +312,8 @@ export interface RenderTreeNodePayload {
   expanded: boolean;
   hasChildren: boolean;
   selected: boolean;
+  checked: boolean;
+  indeterminate: boolean;
   level: number;
   /**
    * Spread onto the row element to wire up click + keyboard + roving focus
@@ -407,6 +416,143 @@ const defaultRenderNode = ({
   </div>
 );
 
+interface NodeCheckStatus {
+  checked: boolean;
+  indeterminate: boolean;
+}
+
+const UNCHECKED_STATUS: NodeCheckStatus = { checked: false, indeterminate: false };
+
+function computeCheckStatusMap(
+  nodes: TreeNodeData[],
+  checkedValues: ReadonlySet<string>,
+): Map<string, NodeCheckStatus> {
+  const statusMap = new Map<string, NodeCheckStatus>();
+
+  function walk(node: TreeNodeData): { totalLeaves: number; checkedLeaves: number } {
+    const children = node.children;
+    if (!children || children.length === 0) {
+      const isChecked = checkedValues.has(node.value);
+      statusMap.set(node.value, { checked: isChecked, indeterminate: false });
+      return { totalLeaves: 1, checkedLeaves: isChecked ? 1 : 0 };
+    }
+
+    let totalLeaves = 0;
+    let checkedLeaves = 0;
+    for (const child of children) {
+      const childCounts = walk(child);
+      totalLeaves += childCounts.totalLeaves;
+      checkedLeaves += childCounts.checkedLeaves;
+    }
+
+    const checked = totalLeaves > 0 && checkedLeaves === totalLeaves;
+    const indeterminate = checkedLeaves > 0 && checkedLeaves < totalLeaves;
+    statusMap.set(node.value, { checked, indeterminate });
+    return { totalLeaves, checkedLeaves };
+  }
+
+  for (const root of nodes) {
+    walk(root);
+  }
+  return statusMap;
+}
+
+interface TreeRowProps {
+  node: TreeNodeData;
+  depth: number;
+  expanded: boolean;
+  hasChildren: boolean;
+  selected: boolean;
+  checked: boolean;
+  indeterminate: boolean;
+  isRoving: boolean;
+  selectOnClick: boolean;
+  renderNode: (payload: RenderTreeNodePayload) => React.ReactNode;
+  onRowClick: (event: React.MouseEvent, value: string, hasChildren: boolean) => void;
+  onRowKeyDown: (event: React.KeyboardEvent, value: string) => void;
+  onRowFocus: (value: string) => void;
+  tree: UseTreeReturnType;
+}
+
+function areTreeRowPropsEqual(prev: TreeRowProps, next: TreeRowProps): boolean {
+  // `tree` is excluded because its state slices are already decomposed into
+  // primitive boolean props (`expanded`, `selected`, `checked`, `indeterminate`)
+  // and its action methods are stable callbacks.
+  return (
+    prev.node === next.node &&
+    prev.depth === next.depth &&
+    prev.expanded === next.expanded &&
+    prev.hasChildren === next.hasChildren &&
+    prev.selected === next.selected &&
+    prev.checked === next.checked &&
+    prev.indeterminate === next.indeterminate &&
+    prev.isRoving === next.isRoving &&
+    prev.selectOnClick === next.selectOnClick &&
+    prev.renderNode === next.renderNode &&
+    prev.onRowClick === next.onRowClick &&
+    prev.onRowKeyDown === next.onRowKeyDown &&
+    prev.onRowFocus === next.onRowFocus
+  );
+}
+
+const TreeRow = React.memo(function TreeRow({
+  node,
+  depth,
+  expanded,
+  hasChildren,
+  selected,
+  checked,
+  indeterminate,
+  isRoving,
+  selectOnClick,
+  renderNode,
+  onRowClick,
+  onRowKeyDown,
+  onRowFocus,
+  tree,
+}: TreeRowProps) {
+  const elementProps: TreeRowElementProps = {
+    className: cn(
+      "flex items-center gap-control-gap rounded-sm px-1 py-0.5 text-body text-text-primary",
+      "outline-none focus-visible:focus-ring",
+      "hover:bg-overlay-white-subtle cursor-pointer select-none",
+      selected && "bg-accent-500/20 text-text-primary",
+    ),
+    style: {
+      paddingLeft: `calc(var(--tree-level-offset, 16px) * ${depth.toString()} + 6px)`,
+    },
+    tabIndex: isRoving ? 0 : -1,
+    role: "treeitem",
+    "aria-level": depth + 1,
+    "aria-expanded": hasChildren ? expanded : undefined,
+    "aria-selected": selectOnClick ? selected : undefined,
+    "data-selected": selected || undefined,
+    "data-value": node.value,
+    onClick: (event: React.MouseEvent) => {
+      onRowClick(event, node.value, hasChildren);
+    },
+    onKeyDown: (event: React.KeyboardEvent) => {
+      onRowKeyDown(event, node.value);
+    },
+    onFocus: () => {
+      onRowFocus(node.value);
+    },
+  };
+
+  return renderNode({
+    node,
+    depth,
+    expanded,
+    hasChildren,
+    selected,
+    checked,
+    indeterminate,
+    level: depth,
+    elementProps,
+    tree,
+  });
+}, areTreeRowPropsEqual);
+
 export const Tree = React.forwardRef<HTMLUListElement, TreeProps>(
   (
     {
@@ -421,17 +567,39 @@ export const Tree = React.forwardRef<HTMLUListElement, TreeProps>(
     },
     ref,
   ) => {
+    const {
+      initialize,
+      expand,
+      collapse,
+      toggleExpanded,
+      expandAllNodes,
+      select,
+      toggleSelected,
+      expandedState,
+      selectedState,
+      checkedState,
+    } = tree;
+
     React.useEffect(() => {
-      tree.initialize(data);
-    }, [data, tree]);
+      initialize(data);
+    }, [data, initialize]);
 
     const visible = React.useMemo(() => {
       const list: VisibleNode[] = [];
-      buildVisibleList(data, tree.expandedState, 0, list);
+      buildVisibleList(data, expandedState, 0, list);
       return list;
-    }, [data, tree.expandedState]);
+    }, [data, expandedState]);
 
     const visibleValues = React.useMemo(() => visible.map((v) => v.node.value), [visible]);
+
+    const selectedSet = React.useMemo(() => new Set(selectedState), [selectedState]);
+
+    const checkStatusMap = React.useMemo(() => {
+      if (checkedState.length === 0) {
+        return null;
+      }
+      return computeCheckStatusMap(data, new Set(checkedState));
+    }, [data, checkedState]);
 
     const containerRef = React.useRef<HTMLUListElement | null>(null);
     const setContainerRef = React.useCallback(
@@ -459,27 +627,76 @@ export const Tree = React.forwardRef<HTMLUListElement, TreeProps>(
       el?.focus();
     }, []);
 
-    const handleKeyDown = React.useCallback(
+    const keyDownStateRef = React.useRef({
+      data,
+      visible,
+      visibleValues,
+      expandOnClick,
+      selectOnClick,
+      expand,
+      collapse,
+      toggleExpanded,
+      expandAllNodes,
+      select,
+      toggleSelected,
+    });
+
+    React.useEffect(() => {
+      keyDownStateRef.current = {
+        data,
+        visible,
+        visibleValues,
+        expandOnClick,
+        selectOnClick,
+        expand,
+        collapse,
+        toggleExpanded,
+        expandAllNodes,
+        select,
+        toggleSelected,
+      };
+    });
+
+    const handleRowClick = React.useCallback(
+      (event: React.MouseEvent, value: string, hasChildren: boolean) => {
+        setFocusedValue(value);
+        if (expandOnClick && hasChildren) toggleExpanded(value);
+        if (selectOnClick) {
+          if (event.metaKey || event.ctrlKey) toggleSelected(value);
+          else select(value);
+        }
+      },
+      [expandOnClick, selectOnClick, toggleExpanded, toggleSelected, select],
+    );
+
+    const handleRowFocus = React.useCallback((value: string) => {
+      setFocusedValue(value);
+    }, []);
+
+    const handleRowKeyDown = React.useCallback(
       (event: React.KeyboardEvent, value: string) => {
-        const index = visibleValues.indexOf(value);
+        const state = keyDownStateRef.current;
+        const index = state.visibleValues.indexOf(value);
         if (index === -1) return;
-        const item = visible[index];
+        const item = state.visible[index];
 
         switch (event.key) {
           case "ArrowDown": {
             event.preventDefault();
-            if (index + 1 < visibleValues.length) focusValue(visibleValues[index + 1]);
+            if (index + 1 < state.visibleValues.length) {
+              focusValue(state.visibleValues[index + 1]);
+            }
             return;
           }
           case "ArrowUp": {
             event.preventDefault();
-            if (index > 0) focusValue(visibleValues[index - 1]);
+            if (index > 0) focusValue(state.visibleValues[index - 1]);
             return;
           }
           case "ArrowRight": {
             event.preventDefault();
             if (item.hasChildren && !item.expanded) {
-              tree.expand(item.node.value);
+              state.expand(item.node.value);
             } else if (item.hasChildren && item.expanded) {
               const firstChild = item.node.children?.[0]?.value;
               if (firstChild !== undefined) focusValue(firstChild);
@@ -489,49 +706,49 @@ export const Tree = React.forwardRef<HTMLUListElement, TreeProps>(
           case "ArrowLeft": {
             event.preventDefault();
             if (item.hasChildren && item.expanded) {
-              tree.collapse(item.node.value);
+              state.collapse(item.node.value);
             } else {
-              const parent = findParentValue(data, item.node.value, null);
+              const parent = findParentValue(state.data, item.node.value, null);
               if (parent !== null) focusValue(parent);
             }
             return;
           }
           case "Home": {
             event.preventDefault();
-            if (visibleValues.length > 0) focusValue(visibleValues[0]);
+            if (state.visibleValues.length > 0) focusValue(state.visibleValues[0]);
             return;
           }
           case "End": {
             event.preventDefault();
-            if (visibleValues.length > 0) {
-              focusValue(visibleValues[visibleValues.length - 1]);
+            if (state.visibleValues.length > 0) {
+              focusValue(state.visibleValues[state.visibleValues.length - 1]);
             }
             return;
           }
           case "Enter":
           case " ": {
             event.preventDefault();
-            if (selectOnClick) {
-              if (event.metaKey || event.ctrlKey) tree.toggleSelected(item.node.value);
-              else tree.select(item.node.value);
-            } else if (expandOnClick && item.hasChildren) {
-              tree.toggleExpanded(item.node.value);
+            if (state.selectOnClick) {
+              if (event.metaKey || event.ctrlKey) state.toggleSelected(item.node.value);
+              else state.select(item.node.value);
+            } else if (state.expandOnClick && item.hasChildren) {
+              state.toggleExpanded(item.node.value);
             }
             return;
           }
           case "*": {
             event.preventDefault();
-            tree.expandAllNodes();
+            state.expandAllNodes();
             return;
           }
           default:
             return;
         }
       },
-      [data, expandOnClick, focusValue, selectOnClick, tree, visible, visibleValues],
+      [focusValue],
     );
 
-    const firstSelected = tree.selectedState.length > 0 ? tree.selectedState[0] : undefined;
+    const firstSelected = selectedState.length > 0 ? selectedState[0] : undefined;
     const rovingValue: string | undefined =
       focusedValue ??
       (firstSelected !== undefined && visibleValues.includes(firstSelected)
@@ -543,53 +760,29 @@ export const Tree = React.forwardRef<HTMLUListElement, TreeProps>(
     const renderNodes = (nodes: TreeNodeData[], depth: number): React.ReactNode =>
       nodes.map((node) => {
         const hasChildren = (node.children?.length ?? 0) > 0;
-        const expanded = tree.expandedState[node.value] ?? false;
-        const selected = tree.selectedState.includes(node.value);
+        const expanded = expandedState[node.value] ?? false;
+        const selected = selectedSet.has(node.value);
+        const checkStatus = checkStatusMap?.get(node.value) ?? UNCHECKED_STATUS;
         const isRoving = rovingValue === node.value;
-        const elementProps: TreeRowElementProps = {
-          className: cn(
-            "flex items-center gap-control-gap rounded-sm px-1 py-0.5 text-body text-text-primary",
-            "outline-none focus-visible:focus-ring",
-            "hover:bg-overlay-white-subtle cursor-pointer select-none",
-            selected && "bg-accent-500/20 text-text-primary",
-          ),
-          style: {
-            paddingLeft: `calc(var(--tree-level-offset, 16px) * ${depth.toString()} + 6px)`,
-          },
-          tabIndex: isRoving ? 0 : -1,
-          role: "treeitem",
-          "aria-level": depth + 1,
-          "aria-expanded": hasChildren ? expanded : undefined,
-          "aria-selected": selectOnClick ? selected : undefined,
-          "data-selected": selected || undefined,
-          "data-value": node.value,
-          onClick: (event: React.MouseEvent) => {
-            setFocusedValue(node.value);
-            if (expandOnClick && hasChildren) tree.toggleExpanded(node.value);
-            if (selectOnClick) {
-              if (event.metaKey || event.ctrlKey) tree.toggleSelected(node.value);
-              else tree.select(node.value);
-            }
-          },
-          onKeyDown: (event) => {
-            handleKeyDown(event, node.value);
-          },
-          onFocus: () => {
-            setFocusedValue(node.value);
-          },
-        };
+
         return (
           <li key={node.value} role="none" style={{ ["--tree-level" as string]: depth.toString() }}>
-            {renderNode({
-              node,
-              depth,
-              expanded,
-              hasChildren,
-              selected,
-              level: depth,
-              elementProps,
-              tree,
-            })}
+            <TreeRow
+              node={node}
+              depth={depth}
+              expanded={expanded}
+              hasChildren={hasChildren}
+              selected={selected}
+              checked={checkStatus.checked}
+              indeterminate={checkStatus.indeterminate}
+              isRoving={isRoving}
+              selectOnClick={selectOnClick}
+              renderNode={renderNode}
+              onRowClick={handleRowClick}
+              onRowKeyDown={handleRowKeyDown}
+              onRowFocus={handleRowFocus}
+              tree={tree}
+            />
             {hasChildren && expanded ? (
               <ul role="group" className="m-0 list-none p-0">
                 {renderNodes(node.children ?? [], depth + 1)}
@@ -607,7 +800,6 @@ export const Tree = React.forwardRef<HTMLUListElement, TreeProps>(
         style={{ ["--tree-level-offset" as string]: `${levelOffset.toString()}px` }}
         {...props}
       >
-        {/* eslint-disable-next-line react-hooks/refs -- focusValue/handleKeyDown read containerRef only inside event-handler callbacks; the ref is never read during render itself. */}
         {renderNodes(data, 0)}
       </ul>
     );
