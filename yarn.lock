@@ -26,7 +26,7 @@ __metadata:
     "@tailwindcss/vite": "npm:^4.1.14"
     "@tinyhttp/app": "npm:^3.0.1"
     "@types/app-root-dir": "npm:^0.1.4"
-    "@types/node": "npm:^24.10.4"
+    "@types/node": "npm:^26.6.12"
     "@types/react": "npm:^19.2.7"
     "@types/react-devtools": "npm:^3.6.2"
     "@types/react-dom": "npm:^19.2.3"
@@ -64,7 +64,7 @@ __metadata:
   dependencies:
     "@adahiya/raga-lib": "workspace:^"
     "@types/dedent": "npm:^0.7.2"
-    "@types/node": "npm:^24.10.4"
+    "@types/node": "npm:^26.6.12"
     "@types/prompts": "npm:^2.4.9"
     dedent: "npm:^1.7.1"
     eslint: "npm:^9.39.2"
@@ -99,7 +99,7 @@ __metadata:
     "@radix-ui/react-toggle-group": "npm:^1.1.11"
     "@radix-ui/react-tooltip": "npm:^1.2.8"
     "@tailwindcss/vite": "npm:^4.1.14"
-    "@types/node": "npm:^24.10.4"
+    "@types/node": "npm:^26.6.12"
     "@types/react": "npm:^19.2.7"
     "@types/react-dom": "npm:^19.2.3"
     "@vitejs/plugin-react": "npm:^5.1.2"
@@ -126,7 +126,7 @@ __metadata:
     "@adahiya/raga-types": "workspace:*"
     "@types/dedent": "npm:^0.7.2"
     "@types/fluent-ffmpeg": "npm:^2.1.28"
-    "@types/node": "npm:^24.10.4"
+    "@types/node": "npm:^26.6.12"
     "@types/plist": "npm:^3.0.5"
     "@types/prompts": "npm:^2.4.9"
     ansis: "npm:^4.2.0"
@@ -163,7 +163,7 @@ __metadata:
     "@tailwindcss/vite": "npm:^4.1.14"
     "@types/chroma-js": "npm:^3.1.2"
     "@types/lodash": "npm:^4"
-    "@types/node": "npm:^24.10.4"
+    "@types/node": "npm:^26.6.12"
     "@types/pluralize": "npm:^0.0.33"
     "@types/react": "npm:^19.2.7"
     "@types/react-dom": "npm:^19.2.3"
@@ -4571,7 +4571,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/node@npm:*, @types/node@npm:^24.10.4":
+"@types/node@npm:*":
   version: 24.10.4
   resolution: "@types/node@npm:24.10.4"
   dependencies:
@@ -4602,6 +4602,15 @@ __metadata:
   dependencies:
     undici-types: "npm:~6.21.0"
   checksum: 10/ffee06ce6d741fde98a40bc65a57394ed2283c521f57f9143d2356513181162bd4108809be6902a861d098b35e35569f61f14c64d3032e48a0289b74f917669a
+  languageName: node
+  linkType: hard
+
+"@types/node@npm:^26.6.12":
+  version: 26.6.12
+  resolution: "@types/node@npm:26.6.12"
+  dependencies:
+    undici-types: "npm:~8.9.0"
+  checksum: 10/118a36a9f5d69ca8b2d4e7ced7ea3c79d283f6be064da4775235c7bc0917cb44257be1d4e75811da494a7434e52a7c687a0c1513b01ddd4197385e2ce1f40fe2
   languageName: node
   linkType: hard
 
@@ -14021,6 +14030,13 @@ __metadata:
   version: 7.16.0
   resolution: "undici-types@npm:7.16.0"
   checksum: 10/db43439f69c2d94cc29f75cbfe9de86df87061d6b0c577ebe9bb3255f49b22c50162a7d7eb413b0458b6510b8ca299ac7cff38c3a29fbd31af9f504bcf7fbc0d
+  languageName: node
+  linkType: hard
+
+"undici-types@npm:~8.9.0":
+  version: 8.9.0
+  resolution: "undici-types@npm:8.9.0"
+  checksum: 10/8785591929de2b71d281c684e915c4a8c41becc225adbf42a3e89148f8b384724a21533494c30a1cbb85b4cbccd088d020788ff4f2d605013eb2863cd47a1639
   languageName: node
   linkType: hard
 

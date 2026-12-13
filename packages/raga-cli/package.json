@@ -25,13 +25,13 @@
   },
   "devDependencies": {
     "@types/dedent": "^0.7.2",
-    "@types/node": "^24.10.4",
+    "@types/node": "^26.6.12",
     "@types/prompts": "^2.4.9",
     "eslint": "^9.39.2",
     "typescript": "^5.9.3"
   },
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "author": {
     "name": "Adi Dahiya",

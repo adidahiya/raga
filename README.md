@@ -1,4 +1,4 @@
-# raga [![CircleCI](https://dl.circleci.com/status-badge/img/gh/adidahiya/raga/tree/main.svg?style=svg)](https://dl.circleci.com/status-badge/redirect/gh/adidahiya/raga/tree/main)
+# raga [![CI](https://github.com/adidahiya/raga/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/adidahiya/raga/actions/workflows/ci.yml)
 
 > Tools for managing a large digital music library, designed for DJs
 
@@ -79,13 +79,13 @@ Rekordbox-compatible Music.app XML format.
 
 Requirements:
 
-- Node.js v24.x (see version specified in `.nvmrc`)
+- Node.js v26.x (see version specified in `.nvmrc`)
 - Yarn v4.x (see version specified in `package.json`)
 - Deno v2.x (see [installation docs](https://docs.deno.com/runtime/manual/getting_started/installation))
 
 Getting started:
 
-- `corepack enable` - configures the Yarn package manager
+- `npm install -g corepack && corepack enable` - installs and enables Corepack for Yarn v4 (Node 25+ no longer bundles Corepack)
 - Set up [Discogs API](https://www.discogs.com/developers) credentials, add your key & secret to `packages/raga-app/.env` with the following keys:
   - `DISCOGS_CONSUMER_KEY`
   - `DISCOGS_CONSUMER_SECRET`

@@ -1,0 +1,38 @@
+name: Setup Node.js and Yarn
+description: Install Node.js 26, enable Corepack/Yarn v4, and restore cached dependencies
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 26
+
+    - name: Enable Corepack
+      shell: bash
+      run: |
+        command -v corepack >/dev/null || npm install -g --force corepack
+        corepack enable yarn
+
+    - name: Restore Yarn cache
+      uses: actions/cache@v4
+      with:
+        path: .yarn/cache
+        key: yarn-cache-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
+        restore-keys: |
+          yarn-cache-${{ runner.os }}-
+
+    - name: Restore node_modules cache
+      id: node-modules-cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          node_modules
+          packages/*/node_modules
+          .yarn/install-state.gz
+        key: node-modules-${{ runner.os }}-node26-${{ hashFiles('yarn.lock') }}
+
+    - name: Install dependencies
+      if: steps.node-modules-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: yarn install --immutable
