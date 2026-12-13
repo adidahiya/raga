@@ -129,11 +129,12 @@ export const ImportSwinsianXmlModal: React.FC<ImportSwinsianXmlModalProps> = ({
     <div
       role="dialog"
       aria-label="Import Swinsian XML"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
     >
-      <div className="flex max-h-[85vh] w-full max-w-xl flex-col gap-4 overflow-y-auto rounded-lg border border-border-default bg-surface-base p-5 shadow-xl">
+      <div className="flex max-h-[85vh] w-full max-w-xl flex-col gap-4 overflow-y-auto rounded-lg border border-border bg-surface-1 p-5 shadow-xl">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold">Import Swinsian Library XML</h2>
+          <h2 className="text-base font-semibold text-text-primary">Import Swinsian Library XML</h2>
           <Button size="sm" variant="ghost" onClick={onClose}>
             Close
           </Button>
@@ -141,7 +142,7 @@ export const ImportSwinsianXmlModal: React.FC<ImportSwinsianXmlModalProps> = ({
 
         {summary !== null ? (
           <div className="flex flex-col gap-3">
-            <div className="rounded border border-border-default bg-surface-subtle p-3 text-sm">
+            <div className="rounded border border-border bg-surface-2 p-3 text-sm">
               <div className="font-medium">Import complete</div>
               <div className="mt-1 text-xs text-text-muted">
                 Imported {summary.importedTracksCount} tracks, {summary.importedPlaylistsCount}{" "}
@@ -170,7 +171,7 @@ export const ImportSwinsianXmlModal: React.FC<ImportSwinsianXmlModalProps> = ({
                   return (
                     <div
                       key={folder.path}
-                      className="flex items-center justify-between gap-2 rounded border border-border-default px-3 py-2 text-xs"
+                      className="flex items-center justify-between gap-2 rounded border border-border px-3 py-2 text-xs"
                     >
                       <div className="min-w-0">
                         <div className="font-medium">{folder.label}</div>
