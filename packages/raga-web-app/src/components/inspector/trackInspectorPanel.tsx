@@ -162,9 +162,31 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
     });
   };
 
+  const lastTrackKeyRef = useRef<string>(activeTrackKey);
+  const dirtyFieldsRef = useRef<Set<keyof DraftFields>>(dirtyFields);
+  dirtyFieldsRef.current = dirtyFields;
+
   useEffect(() => {
-    setDraft(initialComputed.draft);
-    setDirtyFields(new Set());
+    if (lastTrackKeyRef.current !== activeTrackKey) {
+      lastTrackKeyRef.current = activeTrackKey;
+      setDraft(initialComputed.draft);
+      setDirtyFields(new Set());
+      return;
+    }
+    // Same track selection updated in the background (e.g. scan/delta): only refresh
+    // untouched fields so unsaved user edits are preserved.
+    const dirty = dirtyFieldsRef.current;
+    if (dirty.size === 0) {
+      setDraft(initialComputed.draft);
+      return;
+    }
+    setDraft((prev) => {
+      const next = { ...initialComputed.draft };
+      for (const field of dirty) {
+        next[field] = prev[field];
+      }
+      return next;
+    });
   }, [activeTrackKey, initialComputed.draft]);
 
   const updateField = (field: keyof DraftFields, value: string) => {

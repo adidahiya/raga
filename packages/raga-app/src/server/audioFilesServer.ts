@@ -398,12 +398,17 @@ function initServerApp(
       return;
     }
 
-    const inflightKey = `${String(trackId)}:${size}`;
+    // Deduplicate concurrent thumb/full requests for the same trackId so
+    // cacheArtworkVariants (which writes both variants) never races itself.
+    const store = options.store;
+    const artworkDir = options.artworkDir;
+    const inflightKey = String(trackId);
     let pending = inFlightArtwork.get(inflightKey);
+    const joinedExisting = pending !== undefined;
     if (pending === undefined) {
-      pending = resolveOrExtractTrackArtwork(options.store, options.volumeStatus, {
+      pending = resolveOrExtractTrackArtwork(store, options.volumeStatus, {
         trackId,
-        artworkDir: options.artworkDir,
+        artworkDir,
         size,
       }).finally(() => {
         inFlightArtwork.delete(inflightKey);
@@ -411,7 +416,17 @@ function initServerApp(
       inFlightArtwork.set(inflightKey, pending);
     }
 
-    void pending
+    const resolvedPromise = joinedExisting
+      ? pending.then(() =>
+          resolveOrExtractTrackArtwork(store, options.volumeStatus, {
+            trackId,
+            artworkDir,
+            size,
+          }),
+        )
+      : pending;
+
+    void resolvedPromise
       .then((resolved) => {
         if (resolved === null) {
           if (
@@ -424,10 +439,18 @@ function initServerApp(
           return;
         }
         if (resolved.kind === "cached") {
+          const stream = createReadStream(resolved.filePath);
+          stream.on("error", () => {
+            if (!res.headersSent) {
+              res.status(404).send("Artwork not found");
+            } else {
+              res.destroy();
+            }
+          });
           res.setHeader("Content-Type", resolved.contentType);
           res.setHeader("Cache-Control", "public, max-age=3600");
           res.status(200);
-          createReadStream(resolved.filePath).pipe(res);
+          stream.pipe(res);
         } else {
           res.setHeader("Content-Type", resolved.contentType);
           res.setHeader("Cache-Control", "public, max-age=3600");
@@ -435,7 +458,9 @@ function initServerApp(
         }
       })
       .catch(() => {
-        res.status(404).send("Artwork not found");
+        if (!res.headersSent) {
+          res.status(404).send("Artwork not found");
+        }
       });
   }
 

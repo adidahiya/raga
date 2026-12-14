@@ -4,6 +4,7 @@ import { useState } from "react";
 import { IoMusicalNotes, IoWarning } from "react-icons/io5";
 
 import { useTaskEffect } from "../../hooks";
+import { useHasNativeLibrary } from "../../hooks/useHasNativeLibrary";
 import { appStore } from "../../store/appStore";
 import EmptyState from "../common/emptyState";
 import { ImportSwinsianXmlModal } from "../import/importSwinsianXmlModal";
@@ -16,11 +17,9 @@ export default function LibraryLoader(props: { children: React.ReactNode }) {
   const loadLibrary = appStore.use.loadSwinsianLibrary();
   const useMockData = appStore.use.useMockData();
   const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
-  const tracksById = appStore.use.tracksById();
+  const hasNativeLibrary = useHasNativeLibrary();
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
-  const hasNativeLibrary =
-    !useMockData && nativeLibraryStatus === "ready" && Object.keys(tracksById).length > 0;
   const isNativeBooting =
     !useMockData && (nativeLibraryStatus === "idle" || nativeLibraryStatus === "loading");
 

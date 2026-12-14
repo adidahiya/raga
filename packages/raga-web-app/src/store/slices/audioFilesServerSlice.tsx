@@ -295,6 +295,7 @@ export const createAudioFilesServerSlice: AppStoreSliceCreator<
           });
         } catch (e) {
           log.error(`[client] Failed to write native audio file tag: ${(e as Error).message}`);
+          throw e;
         }
         return;
       }

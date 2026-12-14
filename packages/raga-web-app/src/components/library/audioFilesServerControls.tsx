@@ -21,15 +21,14 @@ import {
 import { useInterval } from "usehooks-ts";
 
 import { AUDIO_FILES_SERVER_PING_INTERVAL } from "../../common/constants";
+import { useHasNativeLibrary } from "../../hooks/useHasNativeLibrary";
 import { appStore } from "../../store/appStore";
 import SimpleTooltip from "../common/SimpleTooltip";
 
 export default function AudioFilesServerControls() {
   const status = appStore.use.audioFilesServerStatus();
   const isLibraryWriting = appStore.use.libraryWriteState() === "busy";
-  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
-  const tracksById = appStore.use.tracksById();
-  const isNativeMode = nativeLibraryStatus === "ready" && Object.keys(tracksById).length > 0;
+  const isNativeMode = useHasNativeLibrary();
   const rootFolder = appStore.use.audioFilesRootFolder();
   const setAudioFilesRootFolder = appStore.use.setAudioTracksRootFolder();
   const handleRootFolderInputChange = useCallback(

@@ -5,6 +5,7 @@ import { useCallback, useRef, useState } from "react";
 import { IoCheckmark, IoSave } from "react-icons/io5";
 
 import { useOperationCallback } from "../../hooks";
+import { useHasNativeLibrary } from "../../hooks/useHasNativeLibrary";
 import { appStore } from "../../store/appStore";
 
 export function Output() {
@@ -12,10 +13,8 @@ export function Output() {
   const setLibraryOutputFilepath = appStore.use.setLibraryOutputFilepath();
   const writeModifiedLibrary = appStore.use.writeModifiedLibrary();
   const libraryWriteState = appStore.use.libraryWriteState();
-  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
-  const tracksById = appStore.use.tracksById();
   const selectedPlaylistIdsForExport = appStore.use.selectedPlaylistIdsForExport();
-  const hasNativeLibrary = nativeLibraryStatus === "ready" && Object.keys(tracksById).length > 0;
+  const hasNativeLibrary = useHasNativeLibrary();
   // isCompletingRef prevents overlapping export triggers without causing rerenders;
   // isExportComplete drives the UI state for showing the completion message.
   const isCompletingRef = useRef(false);

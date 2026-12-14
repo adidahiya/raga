@@ -180,4 +180,36 @@ describe("TrackInspectorPanel", () => {
       expect.objectContaining({ trackId: 3, mimeType: "image/jpeg" }),
     );
   });
+
+  it("preserves unsaved dirty edits when tracksById updates in the background", () => {
+    act(() => {
+      useAppStore.getState().setInspectorOpen(true);
+      useAppStore.getState().setInspectedTrackIds([1]);
+      root.render(<TrackInspectorPanel />);
+    });
+
+    const genreInput = container.querySelector<HTMLInputElement>('input[aria-label="Genre"]');
+    expect(genreInput).not.toBeNull();
+    act(() => {
+      const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+      descriptor?.set?.call(genreInput, "Unsaved Custom Genre");
+      genreInput?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(genreInput?.value).toBe("Unsaved Custom Genre");
+
+    // Simulate a background delta updating another track (or another field on track 1)
+    act(() => {
+      useAppStore.setState((state) => ({
+        tracksById: {
+          ...state.tracksById,
+          1: { ...state.tracksById[1], bpm: 132 },
+        },
+      }));
+    });
+
+    const genreInputAfter = container.querySelector<HTMLInputElement>('input[aria-label="Genre"]');
+    const bpmInputAfter = container.querySelector<HTMLInputElement>('input[aria-label="BPM"]');
+    expect(genreInputAfter?.value).toBe("Unsaved Custom Genre");
+    expect(bpmInputAfter?.value).toBe("132");
+  });
 });

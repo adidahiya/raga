@@ -229,11 +229,17 @@ export const NativeSidebarSection: React.FC = () => {
         request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
       };
       if (typeof api.request === "function") {
-        await api.request(UtilityRpcChannel.PLAYLISTS_UPDATE, {
-          playlistId,
-          name: trimmed,
-        });
-        toast.success(`Renamed playlist to "${trimmed}"`);
+        try {
+          await api.request(UtilityRpcChannel.PLAYLISTS_UPDATE, {
+            playlistId,
+            name: trimmed,
+          });
+          toast.success(`Renamed playlist to "${trimmed}"`);
+        } catch (err) {
+          toast.error(
+            `Failed to rename playlist: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
       }
     },
     [renameDraft],

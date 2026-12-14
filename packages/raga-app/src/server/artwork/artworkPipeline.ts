@@ -1,5 +1,14 @@
 import crypto from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 
 import { toLocationKey } from "@adahiya/raga-lib";
@@ -99,24 +108,34 @@ export async function cacheArtworkVariants(options: {
   }
 
   const resizer = options.resizeToWebp ?? resizeImageToWebpWithFfmpeg;
-  const tempInputPath = path.join(options.artworkDir, `.tmp-${hash}-${String(Date.now())}`);
+  const nonce = `${String(process.pid)}-${String(Date.now())}-${Math.random().toString(36).slice(2, 8)}`;
+  const tempInputPath = path.join(options.artworkDir, `.tmp-${hash}-${nonce}`);
+  const tempThumbPath = path.join(thumbDir, `.${hash}.${nonce}.tmp.webp`);
+  const tempFullPath = path.join(fullDir, `.${hash}.${nonce}.tmp.webp`);
   writeFileSync(tempInputPath, options.imageBytes);
 
   try {
     if (!existsSync(thumbPath)) {
-      await resizer({ inputPath: tempInputPath, outputPath: thumbPath, size: 64, quality: 80 });
+      await resizer({ inputPath: tempInputPath, outputPath: tempThumbPath, size: 64, quality: 80 });
+      if (existsSync(tempThumbPath)) {
+        renameSync(tempThumbPath, thumbPath);
+      }
     }
     if (!existsSync(fullPath)) {
-      await resizer({ inputPath: tempInputPath, outputPath: fullPath, size: 512, quality: 85 });
+      await resizer({ inputPath: tempInputPath, outputPath: tempFullPath, size: 512, quality: 85 });
+      if (existsSync(tempFullPath)) {
+        renameSync(tempFullPath, fullPath);
+      }
     }
   } finally {
-    try {
-      if (existsSync(tempInputPath)) {
-        const fs = await import("node:fs");
-        fs.unlinkSync(tempInputPath);
+    for (const p of [tempInputPath, tempThumbPath, tempFullPath]) {
+      try {
+        if (existsSync(p)) {
+          unlinkSync(p);
+        }
+      } catch {
+        // Ignore temp cleanup errors
       }
-    } catch {
-      // Ignore temp cleanup errors
     }
   }
 

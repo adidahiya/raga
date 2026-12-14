@@ -1,6 +1,7 @@
 import { Separator } from "@adahiya/raga-design-system";
 import classNames from "classnames";
 
+import { useHasNativeLibrary } from "../../hooks/useHasNativeLibrary";
 import { appStore } from "../../store/appStore";
 import UserSettingsDropdown from "../settings/userSettingsDropdown";
 import styles from "./appChrome.module.scss";
@@ -9,12 +10,7 @@ import WorkspaceModeControl from "./workspaceModeControl";
 
 export default function AppChrome() {
   const isLegacyLoaded = appStore.use.libraryLoadingState() === "loaded";
-  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
-  const tracksById = appStore.use.tracksById();
-  const playlistsById = appStore.use.playlistsById();
-  const hasNativeLibrary =
-    nativeLibraryStatus === "ready" &&
-    (Object.keys(tracksById).length > 0 || Object.keys(playlistsById).length > 0);
+  const hasNativeLibrary = useHasNativeLibrary();
   const isLibraryLoaded = hasNativeLibrary || isLegacyLoaded;
   const isMacOS = window.api.platform === "darwin";
   const isWindows = window.api.platform === "win32";
