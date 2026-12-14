@@ -40,7 +40,7 @@ describe("TrackInspectorPanel", () => {
     const seed = generateMockNativeLibrary();
     const snapshot: LibrarySnapshot = { epoch: "test-ep", revision: 1, ...seed };
     useAppStore.getState().applyLibrarySnapshot(snapshot);
-    useAppStore.getState().setSelectedTrackId(1);
+    useAppStore.getState().setInspectedTrackIds([1]);
   });
 
   afterEach(() => {
@@ -49,6 +49,7 @@ describe("TrackInspectorPanel", () => {
     });
     container.remove();
     useAppStore.getState().setInspectorOpen(false);
+    useAppStore.getState().setInspectedTrackIds([]);
   });
 
   it("stays collapsed by default and renders artwork, metadata, and playlist pills when opened", () => {
@@ -99,5 +100,31 @@ describe("TrackInspectorPanel", () => {
       trackIds: [1, 2],
       patch: { genre: "Minimal Techno" },
     });
+  });
+
+  it("reflects inspectedTrackIds independently of Now Playing and shows fanned art with & N more badge", () => {
+    act(() => {
+      useAppStore.getState().setInspectorOpen(true);
+      useAppStore.getState().setSelectedTrackId(1);
+      useAppStore.getState().setInspectedTrackIds([]);
+      root.render(<TrackInspectorPanel />);
+    });
+
+    // Empty table selection shows empty state, not Now Playing track #1
+    expect(container.textContent).toContain("Select one or more tracks in the table");
+
+    // Multi-select 5 tracks shows 3 fanned cards, "& 2 more" badge, and "Multiple values" placeholder
+    act(() => {
+      useAppStore.getState().setInspectedTrackIds([1, 2, 3, 4, 5]);
+    });
+    expect(container.textContent).toContain("Editing 5 Tracks");
+    expect(container.querySelector('[data-testid="batch-selection-badge"]')?.textContent).toBe(
+      "5 tracks selected",
+    );
+    expect(container.querySelector('[data-testid="batch-artwork-more-badge"]')?.textContent).toBe(
+      "& 2 more",
+    );
+    const titleInput = container.querySelector<HTMLInputElement>('input[aria-label="Title"]');
+    expect(titleInput?.placeholder).toBe("Multiple values");
   });
 });

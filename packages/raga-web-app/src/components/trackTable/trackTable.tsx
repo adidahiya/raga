@@ -489,6 +489,11 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
     selectAll,
   } = useTableInteractions(playlistId, filteredTrackDefNodes);
 
+  const setInspectedTrackIds = appStore.use.setInspectedTrackIds();
+  useEffect(() => {
+    setInspectedTrackIds(selectedTrackIds);
+  }, [selectedTrackIds, setInspectedTrackIds]);
+
   const audioFilesServerStatus = appStore.use.audioFilesServerStatus();
   const enqueueTracksForAnalysis = appStore.use.enqueueTracksForAnalysis();
   const enqueueTracksForGenreFetch = appStore.use.enqueueTracksForGenreFetch();

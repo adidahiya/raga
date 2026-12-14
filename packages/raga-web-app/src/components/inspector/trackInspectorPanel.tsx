@@ -113,7 +113,7 @@ export interface TrackInspectorPanelProps {
 export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ selectedTrackIds }) => {
   const isInspectorOpen = appStore.use.isInspectorOpen();
   const setInspectorOpen = appStore.use.setInspectorOpen();
-  const selectedTrackId = appStore.use.selectedTrackId();
+  const inspectedTrackIds = appStore.use.inspectedTrackIds();
   const tracksById = appStore.use.tracksById();
   const playlistsById = appStore.use.playlistsById();
   const playlistIdsByTrackId = appStore.use.playlistIdsByTrackId();
@@ -121,18 +121,11 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
   const volumeStatusByPath = appStore.use.volumeStatusByPath();
 
   const activeTracks = useMemo(() => {
-    const ids =
-      selectedTrackIds !== undefined && selectedTrackIds.length > 0
-        ? selectedTrackIds
-        : selectedTrackId !== undefined
-          ? [selectedTrackId]
-          : Object.keys(tracksById).length > 0
-            ? [Number(Object.keys(tracksById)[0])]
-            : [];
+    const ids = selectedTrackIds ?? inspectedTrackIds;
     return ids
       .map((id) => tracksById[id] as NativeTrack | undefined)
       .filter((t): t is NativeTrack => t !== undefined);
-  }, [selectedTrackIds, selectedTrackId, tracksById]);
+  }, [selectedTrackIds, inspectedTrackIds, tracksById]);
 
   const primaryTrack = activeTracks.at(0);
   const isMultiSelect = activeTracks.length > 1;
@@ -145,14 +138,25 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
   const [saveErrors, setSaveErrors] = useState<{ trackId: number; message: string }[]>([]);
   const [isReplacingArtwork, setIsReplacingArtwork] = useState(false);
   const [isDragOverArtwork, setIsDragOverArtwork] = useState(false);
-  const [failedArtworkUrl, setFailedArtworkUrl] = useState<string | null>(null);
+  const [failedArtworkUrls, setFailedArtworkUrls] = useState<Set<string>>(() => new Set());
   const artworkFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const primaryArtworkUrl =
     primaryTrack !== undefined
       ? resolveArtworkUrl(primaryTrack.artworkHash, "full", primaryTrack.id)
       : null;
-  const artworkLoadFailed = primaryArtworkUrl !== null && failedArtworkUrl === primaryArtworkUrl;
+  const artworkLoadFailed = primaryArtworkUrl !== null && failedArtworkUrls.has(primaryArtworkUrl);
+
+  const markArtworkUrlFailed = (url: string) => {
+    setFailedArtworkUrls((prev) => {
+      if (prev.has(url)) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.add(url);
+      return next;
+    });
+  };
 
   useEffect(() => {
     setDraft(initialComputed.draft);
@@ -191,13 +195,15 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
             <IoClose />
           </Button>
         </div>
-        <p className="mt-4 text-body-sm text-text-muted">Select a track to inspect or edit tags.</p>
+        <p className="mt-4 text-body-sm text-text-muted">
+          Select one or more tracks in the table to inspect or edit tags.
+        </p>
       </aside>
     );
   }
 
   const artworkUrl = primaryArtworkUrl;
-  const isOffline = volumeStatusByPath[primaryTrack.volumePath] === "offline";
+  const isOffline = activeTracks.some((t) => volumeStatusByPath[t.volumePath] === "offline");
   const memberPlaylistIds = playlistIdsByTrackId[primaryTrack.id] ?? [];
 
   const handleSave = async () => {
@@ -414,18 +420,33 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
 
       <div className="flex flex-col items-center gap-2">
         {isMultiSelect ? (
-          <div className="flex flex-col items-center gap-2" data-testid="batch-artwork-stack">
-            <div className="relative h-32 w-36">
-              {activeTracks.slice(0, 3).map((t, idx) => {
+          <div className="flex flex-col items-center gap-2 pt-1" data-testid="batch-artwork-stack">
+            <div className="relative flex h-32 w-44 items-center justify-center">
+              {activeTracks.slice(0, 3).map((t, idx, arr) => {
                 const url = resolveArtworkUrl(t.artworkHash, "thumb", t.id);
+                const cardFailed = url !== null && failedArtworkUrls.has(url);
+                const centerOffset = idx - (arr.length - 1) / 2;
+                const rotateDeg = centerOffset * 8;
+                const translateX = centerOffset * 20;
+                const translateY = Math.abs(centerOffset) * 4;
                 return (
                   <div
                     key={t.id}
-                    className="absolute top-0 flex h-28 w-28 items-center justify-center overflow-hidden rounded-md border border-border-default bg-surface-2 shadow-sm"
-                    style={{ left: `${String(idx * 14)}px`, zIndex: 3 - idx }}
+                    className="absolute flex h-24 w-24 items-center justify-center overflow-hidden rounded-md border border-border-default bg-surface-2 shadow-md transition-transform"
+                    style={{
+                      transform: `translate(${String(translateX)}px, ${String(translateY)}px) rotate(${String(rotateDeg)}deg)`,
+                      zIndex: arr.length - idx,
+                    }}
                   >
-                    {url !== null ? (
-                      <img src={url} alt={t.title} className="h-full w-full object-cover" />
+                    {url !== null && !cardFailed ? (
+                      <img
+                        src={url}
+                        alt={t.title}
+                        className="h-full w-full object-cover"
+                        onError={() => {
+                          markArtworkUrlFailed(url);
+                        }}
+                      />
                     ) : (
                       <IoMusicalNote size={28} className="text-text-muted" />
                     )}
@@ -433,12 +454,25 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
                 );
               })}
             </div>
-            <span
-              data-testid="batch-selection-badge"
-              className="rounded-full bg-accent-600/20 px-2.5 py-0.5 text-xs font-medium text-accent-300"
-            >
-              {String(activeTracks.length)} tracks selected
-            </span>
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              <span
+                data-testid="batch-selection-badge"
+                className="rounded-full bg-accent-600/20 px-2.5 py-0.5 text-xs font-medium text-accent-300"
+              >
+                {String(activeTracks.length)} tracks selected
+              </span>
+              {activeTracks.length > 3 && (
+                <span
+                  data-testid="batch-artwork-more-badge"
+                  className="rounded-full border border-border-default bg-surface-2 px-2 py-0.5 text-xs text-text-muted"
+                >
+                  &amp; {String(activeTracks.length - 3)} more
+                </span>
+              )}
+            </div>
+            <p className="text-center text-body-xs text-text-muted">
+              Only fields you edit will be updated across selected tracks.
+            </p>
           </div>
         ) : (
           <div
@@ -475,7 +509,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
                 alt={`${primaryTrack.album || primaryTrack.title} artwork`}
                 className="h-full w-full object-cover"
                 onError={() => {
-                  setFailedArtworkUrl(artworkUrl);
+                  markArtworkUrlFailed(artworkUrl);
                 }}
               />
             ) : (
@@ -590,7 +624,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
           <Input
             aria-label="Title"
             value={draft.title}
-            placeholder={initialComputed.mixed.has("title") ? "— Mixed —" : "Title"}
+            placeholder={initialComputed.mixed.has("title") ? "Multiple values" : "Title"}
             onChange={(e) => {
               updateField("title", e.target.value);
             }}
@@ -601,7 +635,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
           <Input
             aria-label="Artist"
             value={draft.artist}
-            placeholder={initialComputed.mixed.has("artist") ? "— Mixed —" : "Artist"}
+            placeholder={initialComputed.mixed.has("artist") ? "Multiple values" : "Artist"}
             onChange={(e) => {
               updateField("artist", e.target.value);
             }}
@@ -612,7 +646,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
           <Input
             aria-label="Album"
             value={draft.album}
-            placeholder={initialComputed.mixed.has("album") ? "— Mixed —" : "Album"}
+            placeholder={initialComputed.mixed.has("album") ? "Multiple values" : "Album"}
             onChange={(e) => {
               updateField("album", e.target.value);
             }}
@@ -623,7 +657,9 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
           <Input
             aria-label="Album Artist"
             value={draft.albumArtist}
-            placeholder={initialComputed.mixed.has("albumArtist") ? "— Mixed —" : "Album Artist"}
+            placeholder={
+              initialComputed.mixed.has("albumArtist") ? "Multiple values" : "Album Artist"
+            }
             onChange={(e) => {
               updateField("albumArtist", e.target.value);
             }}
@@ -635,7 +671,9 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
             <Input
               aria-label="Genre"
               value={draft.genre}
-              placeholder={initialComputed.mixed.has("genre") ? "— Mixed —" : "Deep House, Minimal"}
+              placeholder={
+                initialComputed.mixed.has("genre") ? "Multiple values" : "Deep House, Minimal"
+              }
               onChange={(e) => {
                 updateField("genre", e.target.value);
               }}
@@ -646,7 +684,9 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
             <Input
               aria-label="Grouping"
               value={draft.grouping}
-              placeholder={initialComputed.mixed.has("grouping") ? "— Mixed —" : "Energy / Crate"}
+              placeholder={
+                initialComputed.mixed.has("grouping") ? "Multiple values" : "Energy / Crate"
+              }
               onChange={(e) => {
                 updateField("grouping", e.target.value);
               }}
@@ -704,7 +744,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
           <Input
             aria-label="Comments"
             value={draft.comments}
-            placeholder={initialComputed.mixed.has("comments") ? "— Mixed —" : "DJ notes..."}
+            placeholder={initialComputed.mixed.has("comments") ? "Multiple values" : "DJ notes..."}
             onChange={(e) => {
               updateField("comments", e.target.value);
             }}
@@ -717,7 +757,9 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
             ? `Saving ${String(activeTracks.length)} track(s)...`
             : isOffline
               ? "Queue Offline Save"
-              : "Save Tags"}
+              : isMultiSelect
+                ? `Save Tags (${String(activeTracks.length)} tracks)`
+                : "Save Tags"}
         </Button>
 
         {saveErrors.length > 0 && (
