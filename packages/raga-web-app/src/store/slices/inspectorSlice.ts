@@ -15,6 +15,7 @@ export interface InspectorActions {
 
 export const createInspectorSlice: AppStoreSliceCreator<InspectorState & InspectorActions> = (
   set,
+  get,
 ) => ({
   isInspectorOpen: false,
   inspectedTrackIds: [],
@@ -30,6 +31,13 @@ export const createInspectorSlice: AppStoreSliceCreator<InspectorState & Inspect
   },
 
   setInspectedTrackIds: (inspectedTrackIds) => {
+    const prev = get().inspectedTrackIds;
+    if (
+      prev.length === inspectedTrackIds.length &&
+      prev.every((id, i) => id === inspectedTrackIds[i])
+    ) {
+      return;
+    }
     set({ inspectedTrackIds });
   },
 });

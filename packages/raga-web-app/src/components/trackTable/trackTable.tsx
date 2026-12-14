@@ -1084,7 +1084,9 @@ function useTrackDefinitionNodes(playlistId: string): { nodes: TrackDefinitionNo
   ]);
 
   const legacyTrackDefs = useAppStore(
-    useShallow((state) => state.getPlaylistTrackDefs(playlistId)),
+    useShallow((state) =>
+      state.nativeLibraryStatus === "ready" ? undefined : state.getPlaylistTrackDefs(playlistId),
+    ),
   );
 
   return useMemo(() => {
