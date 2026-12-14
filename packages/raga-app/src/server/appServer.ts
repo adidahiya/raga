@@ -31,13 +31,16 @@ import { verifyNodeSqliteBoot } from "./db/adapter";
 import { NativeLibraryStore } from "./db/libraryStore";
 import { computeLibraryMetadata } from "./libraryMeta/computeLibraryMetadata";
 import { UtilityRpcRouter } from "./rpcRouter";
+import { getFormatSwapCandidates } from "./swaps/formatSwapService";
 import { flushDirtyTagsForVolumes } from "./tags/tagService";
 import { VolumeStatusMonitor } from "./volumeStatus";
+import { WatcherManager } from "./watcher/watcherManager";
 import { writeAudioFileTag } from "./writeAudioFileTag";
 
 let library: SwinsianLibraryPlist | undefined;
 let libraryStore: NativeLibraryStore | undefined;
 let volumeStatusMonitor: VolumeStatusMonitor | undefined;
+let watcherManager: WatcherManager | undefined;
 let rpcRouter: UtilityRpcRouter | undefined;
 
 function resolveUserDataDir(): string {
@@ -60,6 +63,8 @@ export function initAppServer() {
         channel: ServerEventChannel.VOLUME_STATUS_CHANGED,
         data: { volumeStatusByPath },
       });
+      watcherManager?.syncAllWatchers();
+      rpcRouter?.emitWatchedFoldersStatus();
       if (
         transitionedOnline.length > 0 &&
         libraryStore !== undefined &&
@@ -69,16 +74,41 @@ export function initAppServer() {
           onTrackCommitted: (trackId) => {
             rpcRouter?.emitTracksUpserted([trackId]);
           },
-        });
+        }).then(() => watcherManager?.enqueueReconcileForVolumes(transitionedOnline));
       }
     },
   });
   volumeStatusMonitor.start();
 
+  watcherManager = new WatcherManager({
+    store: libraryStore,
+    volumeStatus: volumeStatusMonitor,
+    artworkDir,
+    onTrackCommitted: (trackId) => {
+      rpcRouter?.emitTracksUpserted([trackId]);
+    },
+    onProgress: (progress) => {
+      process.parentPort.postMessage({
+        channel: ServerEventChannel.WATCHER_SCAN_PROGRESS,
+        data: progress,
+      });
+    },
+    onReconcileComplete: () => {
+      if (libraryStore !== undefined) {
+        process.parentPort.postMessage({
+          channel: ServerEventChannel.FORMAT_SWAP_CANDIDATES_UPDATED,
+          data: { count: getFormatSwapCandidates(libraryStore).length },
+        });
+      }
+    },
+  });
+  watcherManager.syncAllWatchers();
+
   rpcRouter = new UtilityRpcRouter({
     store: libraryStore,
     volumeStatus: volumeStatusMonitor,
     artworkDir,
+    watcherManager,
     emitPush: (channel, data) => {
       process.parentPort.postMessage({ channel, data });
     },

@@ -27,6 +27,7 @@ import {
   reorderPlaylistTracks,
   updatePlaylist,
 } from "./playlists/playlistOperations.js";
+import { applyFormatSwaps, getFormatSwapCandidates } from "./swaps/formatSwapService.js";
 import {
   relinkTrackFile,
   removeTracksFromLibrary,
@@ -34,6 +35,8 @@ import {
   updateTrackTags,
 } from "./tags/tagService.js";
 import type { VolumeStatusMonitor } from "./volumeStatus.js";
+import { addWatchedFolder, reconcileScope, removeWatchedFolder } from "./watcher/reconcileScope.js";
+import type { WatcherManager } from "./watcher/watcherManager.js";
 
 export type PushEventEmitter = <C extends ServerEventChannel>(
   channel: C,
@@ -45,6 +48,7 @@ export interface UtilityRpcRouterOptions {
   volumeStatus: VolumeStatusMonitor;
   emitPush: PushEventEmitter;
   artworkDir?: string;
+  watcherManager?: WatcherManager;
 }
 
 /**
@@ -59,6 +63,7 @@ export class UtilityRpcRouter {
   private readonly volumeStatus: VolumeStatusMonitor;
   private readonly emitPush: PushEventEmitter;
   private readonly artworkDir: string;
+  private readonly watcherManager?: WatcherManager;
 
   constructor(options: UtilityRpcRouterOptions) {
     this.epoch = crypto.randomUUID();
@@ -66,6 +71,7 @@ export class UtilityRpcRouter {
     this.volumeStatus = options.volumeStatus;
     this.emitPush = options.emitPush;
     this.artworkDir = options.artworkDir ?? "";
+    this.watcherManager = options.watcherManager;
   }
 
   getRevision(): number {
@@ -148,6 +154,15 @@ export class UtilityRpcRouter {
       ...rev,
       playlistIds,
     });
+  }
+
+  emitWatchedFoldersStatus(): void {
+    const volumeStatusByPath = this.volumeStatus.refreshNow(false);
+    const folders: WatchedFolderRuntimeStatus[] = this.store.getWatchedFolders().map((folder) => ({
+      ...folder,
+      status: volumeStatusByPath[folder.volumePath] === "offline" ? "offline" : "online",
+    }));
+    this.emitPush(ServerEventChannel.WATCHED_FOLDERS_STATUS_CHANGED, { folders });
   }
 
   buildSnapshot(): LibrarySnapshot {
@@ -382,6 +397,100 @@ export class UtilityRpcRouter {
         return {
           ok: true,
         } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.PLAYLISTS_REORDER_TRACKS];
+      }
+
+      case UtilityRpcChannel.TRACKS_GET_FORMAT_SWAP_CANDIDATES:
+        return {
+          candidates: getFormatSwapCandidates(this.store),
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.TRACKS_GET_FORMAT_SWAP_CANDIDATES];
+
+      case UtilityRpcChannel.TRACKS_APPLY_FORMAT_SWAPS: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.TRACKS_APPLY_FORMAT_SWAPS];
+        return applyFormatSwaps(this.store, this.volumeStatus, {
+          pairs: req.pairs,
+          oldFileAction: req.oldFileAction,
+          onTrackRemoved: (trackId) => {
+            this.emitTracksRemoved([trackId]);
+          },
+          onTrackUpdated: (trackId) => {
+            this.emitTracksUpserted([trackId]);
+          },
+        }).then((res) => {
+          this.emitPush(ServerEventChannel.FORMAT_SWAP_CANDIDATES_UPDATED, {
+            count: getFormatSwapCandidates(this.store).length,
+          });
+          return {
+            appliedCount: res.appliedCount,
+          } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.TRACKS_APPLY_FORMAT_SWAPS];
+        });
+      }
+
+      case UtilityRpcChannel.WATCHED_FOLDERS_ADD: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WATCHED_FOLDERS_ADD];
+        const { folderId, folder } = addWatchedFolder(this.store, req);
+        this.volumeStatus.refreshNow(true);
+        this.watcherManager?.attachFolder(folder);
+        return reconcileScope(this.store, this.volumeStatus, {
+          folders: [folder],
+          artworkDir: this.artworkDir,
+          onTrackCommitted: (trackId) => {
+            this.emitTracksUpserted([trackId]);
+          },
+          onProgress: (progress) => {
+            this.emitPush(ServerEventChannel.WATCHER_SCAN_PROGRESS, progress);
+          },
+        }).then(() => {
+          this.emitWatchedFoldersStatus();
+          this.emitPush(ServerEventChannel.FORMAT_SWAP_CANDIDATES_UPDATED, {
+            count: getFormatSwapCandidates(this.store).length,
+          });
+          return {
+            folderId,
+          } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.WATCHED_FOLDERS_ADD];
+        });
+      }
+
+      case UtilityRpcChannel.WATCHED_FOLDERS_REMOVE: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WATCHED_FOLDERS_REMOVE];
+        this.watcherManager?.detachFolder(req.folderId);
+        const { removedTrackIds } = removeWatchedFolder(this.store, req);
+        if (removedTrackIds.length > 0) {
+          this.emitTracksRemoved(removedTrackIds);
+        }
+        this.emitWatchedFoldersStatus();
+        return {
+          ok: true,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.WATCHED_FOLDERS_REMOVE];
+      }
+
+      case UtilityRpcChannel.WATCHED_FOLDERS_RESCAN: {
+        const req = (payload ??
+          {}) as UtilityRpcRequestMap[typeof UtilityRpcChannel.WATCHED_FOLDERS_RESCAN];
+        const targetFolders =
+          req.folderId !== undefined
+            ? this.store.getWatchedFolders().filter((f) => f.id === req.folderId)
+            : undefined;
+        return reconcileScope(this.store, this.volumeStatus, {
+          folders: targetFolders,
+          bypassCircuitBreaker: req.bypassCircuitBreaker,
+          artworkDir: this.artworkDir,
+          onTrackCommitted: (trackId) => {
+            this.emitTracksUpserted([trackId]);
+          },
+          onProgress: (progress) => {
+            this.emitPush(ServerEventChannel.WATCHER_SCAN_PROGRESS, progress);
+          },
+        }).then(() => {
+          this.emitWatchedFoldersStatus();
+          this.emitPush(ServerEventChannel.FORMAT_SWAP_CANDIDATES_UPDATED, {
+            count: getFormatSwapCandidates(this.store).length,
+          });
+          return {
+            ok: true,
+          } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.WATCHED_FOLDERS_RESCAN];
+        });
       }
 
       default:
