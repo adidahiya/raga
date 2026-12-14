@@ -1,5 +1,11 @@
 import {
   Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -14,12 +20,10 @@ import {
   UtilityRpcChannel,
   type VirtualViewId,
 } from "@adahiya/raga-types";
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   IoAdd,
   IoCheckmark,
-  IoChevronDown,
-  IoChevronForward,
   IoClose,
   IoCloudOffline,
   IoFolderOutline,
@@ -32,6 +36,7 @@ import {
 
 import { formatStatNumber } from "../../common/format";
 import { appStore } from "../../store/appStore";
+import Tree, { type TreeNode } from "../common/tree";
 import { DuplicateFinderModal } from "../duplicates/duplicateFinderModal";
 import { ImportSwinsianXmlModal } from "../import/importSwinsianXmlModal";
 import { SmartPlaylistEditorModal } from "../smartPlaylists/smartPlaylistEditorModal";
@@ -46,16 +51,9 @@ const VIRTUAL_VIEWS: { id: VirtualViewId; label: string }[] = [
   { id: "virtual:removed", label: "Removed" },
 ];
 
-interface PlaylistTreeRow {
-  playlist: NativePlaylist;
-  depth: number;
-  hasChildren: boolean;
-}
-
-function buildFlattenedPlaylistTree(
+function buildNativePlaylistTreeNodes(
   playlistsById: Record<number, NativePlaylist>,
-  expandedFolderIds: ReadonlySet<number>,
-): PlaylistTreeRow[] {
+): TreeNode<NativePlaylist>[] {
   const childrenByParent = new Map<number | null, NativePlaylist[]>();
   const allPlaylists = Object.values(playlistsById);
 
@@ -70,30 +68,59 @@ function buildFlattenedPlaylistTree(
     list.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
   }
 
-  const rows: PlaylistTreeRow[] = [];
   const visited = new Set<number>();
 
-  const visit = (parentId: number | null, depth: number) => {
+  const buildLevel = (parentId: number | null): TreeNode<NativePlaylist>[] => {
     const children = childrenByParent.get(parentId);
     if (children === undefined) {
-      return;
+      return [];
     }
+    const result: TreeNode<NativePlaylist>[] = [];
     for (const pl of children) {
       if (visited.has(pl.id)) {
         continue;
       }
       visited.add(pl.id);
-      const nestedChildren = childrenByParent.get(pl.id);
-      const hasChildren = nestedChildren !== undefined && nestedChildren.length > 0;
-      rows.push({ playlist: pl, depth, hasChildren });
-      if (pl.kind === "folder" && hasChildren && expandedFolderIds.has(pl.id)) {
-        visit(pl.id, depth + 1);
-      }
+      const childNodes = buildLevel(pl.id);
+      result.push({
+        id: String(pl.id),
+        label: pl.name,
+        parentId: parentId !== null ? String(parentId) : undefined,
+        data: pl,
+        children: childNodes.length > 0 ? childNodes : undefined,
+      });
     }
+    return result;
   };
 
-  visit(null, 0);
-  return rows;
+  return buildLevel(null);
+}
+
+function countDescendants(playlistsById: Record<number, NativePlaylist>, rootId: number): number {
+  const childrenByParent = new Map<number, number[]>();
+  for (const pl of Object.values(playlistsById)) {
+    if (pl.parentId !== null) {
+      const list = childrenByParent.get(pl.parentId) ?? [];
+      list.push(pl.id);
+      childrenByParent.set(pl.parentId, list);
+    }
+  }
+  let count = 0;
+  const stack = [...(childrenByParent.get(rootId) ?? [])];
+  const seen = new Set<number>([rootId]);
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    if (seen.has(id)) {
+      continue;
+    }
+    seen.add(id);
+    count += 1;
+    const nested = childrenByParent.get(id);
+    if (nested !== undefined) {
+      stack.push(...nested);
+    }
+  }
+  return count;
 }
 
 export const NativeSidebarSection: React.FC = () => {
@@ -112,9 +139,10 @@ export const NativeSidebarSection: React.FC = () => {
   const [creatingKind, setCreatingKind] = useState<"manual" | "folder" | null>(null);
   const [newPlaylistName, setNewPlaylistName] = useState("");
   const [isCreating, setIsCreating] = useState(false);
-  const [expandedFolderIds, setExpandedFolderIds] = useState<Set<number>>(() => new Set());
   const [renamingPlaylistId, setRenamingPlaylistId] = useState<number | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [pendingDeletePlaylist, setPendingDeletePlaylist] = useState<NativePlaylist | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [isSmartEditorOpen, setIsSmartEditorOpen] = useState(false);
   const [isDuplicateFinderOpen, setIsDuplicateFinderOpen] = useState(false);
   const [isFoldersSwapsOpen, setIsFoldersSwapsOpen] = useState(false);
@@ -137,22 +165,29 @@ export const NativeSidebarSection: React.FC = () => {
   }, [tracksById, playlistIdsByTrackId, flaggedFormats, excludedTracksCount]);
 
   const totalPlaylistCount = useMemo(() => Object.keys(playlistsById).length, [playlistsById]);
-  const treeRows = useMemo(
-    () => buildFlattenedPlaylistTree(playlistsById, expandedFolderIds),
-    [playlistsById, expandedFolderIds],
+  const playlistTreeNodes = useMemo(
+    () => buildNativePlaylistTreeNodes(playlistsById),
+    [playlistsById],
   );
 
-  const toggleFolderExpanded = (folderId: number) => {
-    setExpandedFolderIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(folderId)) {
-        next.delete(folderId);
-      } else {
-        next.add(folderId);
+  const selectedPlaylistNodeIds = useMemo(() => {
+    if (!selectedCollectionId.startsWith("playlist:")) {
+      return [];
+    }
+    return [selectedCollectionId.slice("playlist:".length)];
+  }, [selectedCollectionId]);
+
+  const handleSelectPlaylistNodes = useCallback(
+    (nodes: TreeNode<NativePlaylist>[]) => {
+      if (nodes.length === 0) {
+        setSelectedCollectionId("virtual:all");
+        return;
       }
-      return next;
-    });
-  };
+      const first = nodes[0];
+      setSelectedCollectionId(`playlist:${first.id}` as SelectedCollectionId);
+    },
+    [setSelectedCollectionId],
+  );
 
   const handleCreatePlaylist = async (kind: "manual" | "folder") => {
     const trimmed = newPlaylistName.trim();
@@ -182,37 +217,163 @@ export const NativeSidebarSection: React.FC = () => {
     }
   };
 
-  const handleRenamePlaylist = async (playlistId: number, currentName: string) => {
-    const trimmed = renameDraft.trim();
-    setRenamingPlaylistId(null);
-    // No-op if empty or unchanged
-    if (trimmed.length === 0 || trimmed === currentName.trim()) {
+  const handleRenamePlaylist = useCallback(
+    async (playlistId: number, currentName: string) => {
+      const trimmed = renameDraft.trim();
+      setRenamingPlaylistId(null);
+      // No-op if empty or unchanged
+      if (trimmed.length === 0 || trimmed === currentName.trim()) {
+        return;
+      }
+      const api = window.api as {
+        request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
+      };
+      if (typeof api.request === "function") {
+        await api.request(UtilityRpcChannel.PLAYLISTS_UPDATE, {
+          playlistId,
+          name: trimmed,
+        });
+        toast.success(`Renamed playlist to "${trimmed}"`);
+      }
+    },
+    [renameDraft],
+  );
+
+  const handleConfirmDeletePlaylist = async () => {
+    if (pendingDeletePlaylist === null) {
       return;
     }
-    const api = window.api as {
-      request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
-    };
-    if (typeof api.request === "function") {
-      await api.request(UtilityRpcChannel.PLAYLISTS_UPDATE, {
-        playlistId,
-        name: trimmed,
-      });
-      toast.success(`Renamed playlist to "${trimmed}"`);
+    const target = pendingDeletePlaylist;
+    setIsDeleting(true);
+    try {
+      const api = window.api as {
+        request?: (
+          channel: UtilityRpcChannel,
+          payload: unknown,
+        ) => Promise<{ deletedPlaylistIds?: number[] }>;
+      };
+      if (typeof api.request === "function") {
+        const res = await api.request(UtilityRpcChannel.PLAYLISTS_DELETE, {
+          playlistId: target.id,
+        });
+        const deletedIds = new Set(res.deletedPlaylistIds ?? [target.id]);
+        if (
+          selectedCollectionId.startsWith("playlist:") &&
+          deletedIds.has(Number(selectedCollectionId.slice("playlist:".length)))
+        ) {
+          setSelectedCollectionId("virtual:all");
+        }
+        toast.success(`Deleted "${target.name}"`);
+      }
+      setPendingDeletePlaylist(null);
+    } catch (err) {
+      toast.error(
+        `Failed to delete "${target.name}": ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setIsDeleting(false);
     }
   };
 
-  const handleDeletePlaylist = async (playlistId: number, name: string) => {
-    const api = window.api as {
-      request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
-    };
-    if (typeof api.request === "function") {
-      await api.request(UtilityRpcChannel.PLAYLISTS_DELETE, { playlistId });
-      if (selectedCollectionId === `playlist:${String(playlistId)}`) {
-        setSelectedCollectionId("virtual:all");
+  const renderPlaylistNodeContent = useCallback(
+    (node: TreeNode<NativePlaylist>) => {
+      const pl = node.data;
+      const isRenaming = renamingPlaylistId === pl.id;
+      if (isRenaming) {
+        return (
+          <div
+            className="flex flex-1 items-center gap-1"
+            onClick={(e) => {
+              e.stopPropagation();
+            }}
+          >
+            <Input
+              autoFocus
+              aria-label="Rename playlist input"
+              className="h-5 py-0 text-xs"
+              value={renameDraft}
+              onChange={(e) => {
+                setRenameDraft(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void handleRenamePlaylist(pl.id, pl.name);
+                } else if (e.key === "Escape") {
+                  setRenamingPlaylistId(null);
+                }
+              }}
+              onBlur={() => {
+                void handleRenamePlaylist(pl.id, pl.name);
+              }}
+            />
+            <button
+              type="button"
+              aria-label="Save playlist rename"
+              onMouseDown={(e) => {
+                e.preventDefault();
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleRenamePlaylist(pl.id, pl.name);
+              }}
+            >
+              <IoCheckmark />
+            </button>
+          </div>
+        );
       }
-      toast.success(`Deleted "${name}"`);
+
+      return (
+        <div className="flex min-w-0 flex-1 items-center justify-between gap-1 text-xs">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
+            {pl.kind === "folder" ? (
+              <IoFolderOutline className="shrink-0 text-text-muted" />
+            ) : pl.kind === "smart" ? (
+              <IoSparklesOutline className="shrink-0 text-text-muted" />
+            ) : (
+              <IoListOutline className="shrink-0 text-text-muted" />
+            )}
+            <span className="truncate">{pl.name}</span>
+          </div>
+          <div className="ml-1 flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+            <button
+              type="button"
+              aria-label={`Rename playlist ${pl.name}`}
+              className="text-text-muted hover:text-text-primary"
+              onClick={(e) => {
+                e.stopPropagation();
+                setRenamingPlaylistId(pl.id);
+                setRenameDraft(pl.name);
+              }}
+            >
+              <IoPencilOutline />
+            </button>
+            <button
+              type="button"
+              aria-label={`Delete playlist ${pl.name}`}
+              className="text-text-muted hover:text-red-400"
+              onClick={(e) => {
+                e.stopPropagation();
+                setPendingDeletePlaylist(pl);
+              }}
+            >
+              <IoTrashOutline />
+            </button>
+          </div>
+        </div>
+      );
+    },
+    [renamingPlaylistId, renameDraft, handleRenamePlaylist],
+  );
+
+  const pendingDeleteDescendantCount = useMemo(() => {
+    if (pendingDeletePlaylist?.kind !== "folder") {
+      return 0;
     }
-  };
+    return countDescendants(playlistsById, pendingDeletePlaylist.id);
+  }, [pendingDeletePlaylist, playlistsById]);
 
   const webApi = window.api as {
     platform?: string;
@@ -405,133 +566,71 @@ export const NativeSidebarSection: React.FC = () => {
           </div>
         )}
 
-        <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto" role="tree">
-          {treeRows.map(({ playlist: pl, depth, hasChildren }) => {
-            const colId = `playlist:${String(pl.id)}` as SelectedCollectionId;
-            const active = selectedCollectionId === colId;
-            const isRenaming = renamingPlaylistId === pl.id;
-            const isFolder = pl.kind === "folder";
-            const isExpanded = isFolder && expandedFolderIds.has(pl.id);
-            return (
-              <div
-                key={pl.id}
-                role="treeitem"
-                aria-expanded={isFolder && hasChildren ? isExpanded : undefined}
-                aria-selected={active}
-                style={{ paddingLeft: `${String(6 + depth * 14)}px` }}
-                className={`group flex shrink-0 items-center justify-between rounded py-1 pr-2 text-xs ${
-                  active
-                    ? "bg-surface-2 font-medium text-text-primary"
-                    : "text-text-muted hover:bg-surface-2/60 hover:text-text-primary"
-                }`}
-              >
-                {isRenaming ? (
-                  <div className="flex flex-1 items-center gap-1">
-                    <Input
-                      autoFocus
-                      aria-label="Rename playlist input"
-                      value={renameDraft}
-                      onChange={(e) => {
-                        setRenameDraft(e.target.value);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          void handleRenamePlaylist(pl.id, pl.name);
-                        } else if (e.key === "Escape") {
-                          setRenamingPlaylistId(null);
-                        }
-                      }}
-                      onBlur={() => {
-                        void handleRenamePlaylist(pl.id, pl.name);
-                      }}
-                    />
-                    <button
-                      type="button"
-                      aria-label="Save playlist rename"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                      }}
-                      onClick={() => {
-                        void handleRenamePlaylist(pl.id, pl.name);
-                      }}
-                    >
-                      <IoCheckmark />
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <div className="flex min-w-0 flex-1 items-center gap-1">
-                      {isFolder && hasChildren ? (
-                        <button
-                          type="button"
-                          aria-label={isExpanded ? `Collapse ${pl.name}` : `Expand ${pl.name}`}
-                          className="flex h-4 w-4 shrink-0 items-center justify-center rounded hover:bg-surface-3/60"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleFolderExpanded(pl.id);
-                          }}
-                        >
-                          {isExpanded ? (
-                            <IoChevronDown size={11} />
-                          ) : (
-                            <IoChevronForward size={11} />
-                          )}
-                        </button>
-                      ) : (
-                        <span className="inline-block w-4 shrink-0" />
-                      )}
-                      <button
-                        type="button"
-                        className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left"
-                        onClick={() => {
-                          if (isFolder && hasChildren) {
-                            toggleFolderExpanded(pl.id);
-                          } else {
-                            setSelectedCollectionId(colId);
-                          }
-                        }}
-                      >
-                        {isFolder ? (
-                          <IoFolderOutline className="shrink-0" />
-                        ) : pl.kind === "smart" ? (
-                          <IoSparklesOutline className="shrink-0" />
-                        ) : (
-                          <IoListOutline className="shrink-0" />
-                        )}
-                        <span className="truncate">{pl.name}</span>
-                      </button>
-                    </div>
-                    <div className="ml-1 flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                      <button
-                        type="button"
-                        aria-label={`Rename playlist ${pl.name}`}
-                        className="hover:text-text-primary"
-                        onClick={() => {
-                          setRenamingPlaylistId(pl.id);
-                          setRenameDraft(pl.name);
-                        }}
-                      >
-                        <IoPencilOutline />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Delete playlist ${pl.name}`}
-                        className="hover:text-red-400"
-                        onClick={() => {
-                          void handleDeletePlaylist(pl.id, pl.name);
-                        }}
-                      >
-                        <IoTrashOutline />
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            );
-          })}
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <Tree
+            nodes={playlistTreeNodes}
+            selectionMode="single"
+            selectedNodeIds={selectedPlaylistNodeIds}
+            onSelect={handleSelectPlaylistNodes}
+            renderNodeContent={renderPlaylistNodeContent}
+          />
         </div>
       </div>
+
+      <Dialog
+        open={pendingDeletePlaylist !== null}
+        onOpenChange={(open) => {
+          if (!open && !isDeleting) {
+            setPendingDeletePlaylist(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              Delete {pendingDeletePlaylist?.kind === "folder" ? "folder" : "playlist"} &ldquo;
+              {pendingDeletePlaylist?.name}&rdquo;?
+            </DialogTitle>
+            <DialogDescription>
+              {pendingDeletePlaylist?.kind === "folder" && pendingDeleteDescendantCount > 0 ? (
+                <>
+                  This will permanently delete this folder and{" "}
+                  {formatStatNumber(pendingDeleteDescendantCount)} nested{" "}
+                  {pendingDeleteDescendantCount === 1 ? "item" : "items"} inside it. This action is
+                  irreversible and cannot be undone.
+                </>
+              ) : (
+                <>This action is irreversible and cannot be undone.</>
+              )}{" "}
+              Your tracks and audio files in the library will not be deleted.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={isDeleting}
+              onClick={() => {
+                setPendingDeletePlaylist(null);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={isDeleting}
+              onClick={() => {
+                void handleConfirmDeletePlaylist();
+              }}
+            >
+              {isDeleting
+                ? "Deleting..."
+                : `Delete ${pendingDeletePlaylist?.kind === "folder" ? "Folder" : "Playlist"}`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <SmartPlaylistEditorModal
         open={isSmartEditorOpen}

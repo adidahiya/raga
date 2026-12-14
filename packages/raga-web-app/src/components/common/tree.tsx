@@ -41,6 +41,9 @@ export interface ControlledTreeProps<T> {
 
   /** Callback invoked when one or more nodes are selected. */
   onSelect?: (nodes: TreeNode<T>[]) => void;
+
+  /** Optional custom renderer for a node's label content area. */
+  renderNodeContent?: (node: TreeNode<T>) => React.ReactNode;
 }
 
 const EMPTY_STRING_ARRAY: string[] = [];
@@ -68,6 +71,7 @@ function ControlledTree<T extends object>({
   selectionMode,
   selectedNodeIds,
   onSelect,
+  renderNodeContent,
 }: ControlledTreeProps<T>) {
   // Convert our node structure to TreeNodeData once per `nodes` reference
   const { mantineNodes, numLeafNodes, nodesById, mantineNodesById } = useMemo(
@@ -220,19 +224,27 @@ function ControlledTree<T extends object>({
       hasChildren,
       elementProps,
     }: RenderTreeNodePayload) => {
+      const nodeId = node.value.split("/").at(-1);
+      const treeNode = nodeId !== undefined ? nodesById.get(nodeId) : undefined;
       return (
         <div
           key={node.value}
           {...elementProps}
-          className={classNames(styles.node, elementProps.className, {
+          className={classNames("group", styles.node, elementProps.className, {
             [styles.selectOnClick]: selectionMode === "single",
             [styles.selectedPath]: selected,
           })}
           onClick={(event: React.MouseEvent<HTMLDivElement>) => {
+            if (event.target instanceof HTMLInputElement) {
+              return;
+            }
             elementProps.onClick(event);
             handleSingleSelection(node.value, selected);
           }}
           onKeyDown={(event) => {
+            if (event.target instanceof HTMLInputElement) {
+              return;
+            }
             elementProps.onKeyDown(event);
             if (selectionMode === "single" && (event.key === "Enter" || event.key === " ")) {
               handleSingleSelection(node.value, selected);
@@ -280,13 +292,24 @@ function ControlledTree<T extends object>({
             <span aria-hidden="true" className={styles.expandIconSpacer} />
           )}
 
-          <div className={styles.labelContainer}>
-            <span>{node.label}</span>
+          <div className={classNames("flex-1", styles.labelContainer)}>
+            {renderNodeContent !== undefined && treeNode !== undefined ? (
+              renderNodeContent(treeNode)
+            ) : (
+              <span>{node.label}</span>
+            )}
           </div>
         </div>
       );
     },
-    [selectionMode, handleCheckboxChange, handleExpandClick, handleSingleSelection],
+    [
+      selectionMode,
+      nodesById,
+      renderNodeContent,
+      handleCheckboxChange,
+      handleExpandClick,
+      handleSingleSelection,
+    ],
   );
 
   // Update tree state controlled selection changes
