@@ -17,6 +17,7 @@ import { serializeError } from "serialize-error";
 
 import { replaceTrackArtwork } from "./artwork/artworkPipeline.js";
 import type { NativeLibraryStore } from "./db/libraryStore.js";
+import { mergeDuplicates, scanDuplicates } from "./duplicates/duplicateFinder.js";
 import { exportRekordboxXml } from "./export/exportRekordboxXml.js";
 import { importSwinsianXml } from "./import/importSwinsianXml.js";
 import {
@@ -27,6 +28,12 @@ import {
   reorderPlaylistTracks,
   updatePlaylist,
 } from "./playlists/playlistOperations.js";
+import {
+  evaluateAllSmartPlaylistCounts,
+  evaluateSmartPlaylist,
+  evaluateSmartRules,
+  validateSmartRules,
+} from "./smartPlaylists/smartPlaylistCompiler.js";
 import { applyFormatSwaps, getFormatSwapCandidates } from "./swaps/formatSwapService.js";
 import {
   relinkTrackFile,
@@ -271,6 +278,7 @@ export class UtilityRpcRouter {
         return updateTrackTags(this.store, this.volumeStatus, {
           trackIds: req.trackIds,
           patch: req.patch,
+          userEmail: req.userEmail,
           onTrackCommitted: (trackId) => {
             this.emitTracksUpserted([trackId]);
           },
@@ -333,6 +341,15 @@ export class UtilityRpcRouter {
 
       case UtilityRpcChannel.PLAYLISTS_CREATE: {
         const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.PLAYLISTS_CREATE];
+        if (req.kind === "smart") {
+          if (req.smartRules === undefined) {
+            throw new Error("Smart playlists require valid smartRules");
+          }
+          const validation = validateSmartRules(req.smartRules);
+          if (!validation.valid) {
+            throw new Error(validation.errors.join("; "));
+          }
+        }
         const { playlistId, playlist } = createPlaylist(this.store, req);
         this.emitPlaylistUpdated(playlist);
         return {
@@ -342,6 +359,12 @@ export class UtilityRpcRouter {
 
       case UtilityRpcChannel.PLAYLISTS_UPDATE: {
         const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.PLAYLISTS_UPDATE];
+        if (req.smartRules !== undefined) {
+          const validation = validateSmartRules(req.smartRules);
+          if (!validation.valid) {
+            throw new Error(validation.errors.join("; "));
+          }
+        }
         const playlist = updatePlaylist(this.store, req);
         this.emitPlaylistUpdated(playlist);
         return {
@@ -493,8 +516,69 @@ export class UtilityRpcRouter {
         });
       }
 
+      case UtilityRpcChannel.SMART_PLAYLISTS_EVALUATE: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.SMART_PLAYLISTS_EVALUATE];
+        const trackIds = evaluateSmartPlaylist(this.store, req.playlistId);
+        return {
+          epoch: this.epoch,
+          revision: this.revision,
+          playlistId: req.playlistId,
+          trackIds,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.SMART_PLAYLISTS_EVALUATE];
+      }
+
+      case UtilityRpcChannel.SMART_PLAYLISTS_PREVIEW: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.SMART_PLAYLISTS_PREVIEW];
+        const trackIds = evaluateSmartRules(this.store, req.rules, {
+          sortBy: req.sortBy ?? null,
+          sortDir: req.sortDir ?? null,
+          limit: req.limit ?? null,
+        });
+        return {
+          count: trackIds.length,
+          sampleTrackIds: trackIds.slice(0, 50),
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.SMART_PLAYLISTS_PREVIEW];
+      }
+
+      case UtilityRpcChannel.SMART_PLAYLISTS_COUNTS:
+        return {
+          epoch: this.epoch,
+          revision: this.revision,
+          countsByPlaylistId: evaluateAllSmartPlaylistCounts(this.store),
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.SMART_PLAYLISTS_COUNTS];
+
+      case UtilityRpcChannel.DUPLICATES_SCAN: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.DUPLICATES_SCAN];
+        return {
+          groups: scanDuplicates(this.store, req.mode),
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.DUPLICATES_SCAN];
+      }
+
+      case UtilityRpcChannel.DUPLICATES_MERGE: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.DUPLICATES_MERGE];
+        const merged = mergeDuplicates(this.store, req);
+        if (merged.tombstonedTrackIds.length > 0) {
+          this.emitTracksRemoved(merged.tombstonedTrackIds);
+        }
+        this.emitTracksUpserted([merged.keepTrackId]);
+        if (merged.affectedPlaylistIds.length > 0) {
+          const playlistsById = new Map(this.store.getAllPlaylists().map((p) => [p.id, p]));
+          for (const playlistId of merged.affectedPlaylistIds) {
+            const updatedPl = playlistsById.get(playlistId);
+            if (updatedPl !== undefined) {
+              this.emitPlaylistUpdated(updatedPl);
+            }
+          }
+        }
+        return {
+          droppedFilePaths: merged.droppedFilePaths,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.DUPLICATES_MERGE];
+      }
+
       default:
-        throw new Error(`RPC channel '${channel}' is not yet implemented`);
+        throw new Error(`RPC channel '${String(channel)}' is not yet implemented`);
     }
   }
 }

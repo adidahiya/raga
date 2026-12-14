@@ -141,6 +141,43 @@ function computeSuggestedWatchedFolders(
   const suggestions: SuggestedWatchedFolder[] = [];
   for (const [volumePath, paths] of pathsByVolume.entries()) {
     const commonDir = computeCommonDirectory(paths);
+    // Avoid suggesting an overly broad bare volume root (e.g. /Volumes/CZSSD or /)
+    // when tracks live in subdirectories: group by top-level directory under volumePath instead.
+    const normalizedVol =
+      volumePath.endsWith("/") && volumePath !== "/" ? volumePath.slice(0, -1) : volumePath;
+    if (commonDir === normalizedVol) {
+      const volPrefix = normalizedVol === "/" ? "/" : `${normalizedVol}/`;
+      const byTopSubdir = new Map<string, string[]>();
+      for (const filePath of paths) {
+        const dir = path.dirname(filePath);
+        if (dir === normalizedVol || !dir.startsWith(volPrefix)) {
+          continue;
+        }
+        const rel = dir.slice(volPrefix.length);
+        const topSeg = rel.split("/")[0];
+        if (!topSeg) {
+          continue;
+        }
+        const bucketKey = normalizedVol === "/" ? `/${topSeg}` : `${normalizedVol}/${topSeg}`;
+        const bucket = byTopSubdir.get(bucketKey) ?? [];
+        bucket.push(filePath);
+        byTopSubdir.set(bucketKey, bucket);
+      }
+
+      if (byTopSubdir.size > 0) {
+        for (const bucketPaths of byTopSubdir.values()) {
+          const subdirCommon = computeCommonDirectory(bucketPaths);
+          suggestions.push({
+            path: subdirCommon,
+            volumePath,
+            label: path.basename(subdirCommon) || volumePath,
+            trackCount: bucketPaths.length,
+          });
+        }
+        continue;
+      }
+    }
+
     suggestions.push({
       path: commonDir,
       volumePath,

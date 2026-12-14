@@ -1,6 +1,7 @@
 import { Separator } from "@adahiya/raga-design-system";
 import classNames from "classnames";
 
+import { useHasNativeLibrary } from "../../hooks/useHasNativeLibrary";
 import { appStore } from "../../store/appStore";
 import UserSettingsDropdown from "../settings/userSettingsDropdown";
 import styles from "./appChrome.module.scss";
@@ -8,7 +9,9 @@ import LibraryControls from "./libraryControls";
 import WorkspaceModeControl from "./workspaceModeControl";
 
 export default function AppChrome() {
-  const isLibraryLoaded = appStore.use.libraryLoadingState() === "loaded";
+  const isLegacyLoaded = appStore.use.libraryLoadingState() === "loaded";
+  const hasNativeLibrary = useHasNativeLibrary();
+  const isLibraryLoaded = hasNativeLibrary || isLegacyLoaded;
   const isMacOS = window.api.platform === "darwin";
   const isWindows = window.api.platform === "win32";
   // use left padding on macOS to account for window traffic light buttons

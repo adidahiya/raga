@@ -49,12 +49,17 @@ AudioPlayer.displayName = "AudioPlayer";
 
 function StartAudioFilesServerButton() {
   const audioFilesRootFolder = appStore.use.audioFilesRootFolder();
+  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
   const startAudioFilesServer = appStore.use.startAudioFilesServer();
+  const label =
+    nativeLibraryStatus === "ready" || !audioFilesRootFolder
+      ? "Start audio server"
+      : `Start serving files from ${audioFilesRootFolder}`;
 
   return (
     <Button variant="secondary" size="sm" onClick={startAudioFilesServer}>
       <IoPlay />
-      Start serving files from {audioFilesRootFolder}
+      {label}
     </Button>
   );
 }

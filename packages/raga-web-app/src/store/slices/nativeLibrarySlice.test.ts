@@ -1,4 +1,5 @@
-import type { LibrarySnapshot, NativeTrack } from "@adahiya/raga-types";
+import { type LibrarySnapshot, type NativeTrack, UtilityRpcChannel } from "@adahiya/raga-types";
+import { run } from "effection";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAppStore } from "../appStore";
@@ -125,33 +126,36 @@ describe("nativeLibrarySlice epoch/revision sync & non-persisted cursors", () =>
   });
 
   it("triggers snapshot resync on revision gap (> lastAppliedRevision + 1) or epoch mismatch", () => {
-    const resyncSpy = vi.spyOn(useAppStore.getState(), "loadNativeSnapshot").mockResolvedValue();
+    const originalLoadNativeSnapshot = useAppStore.getState().loadNativeSnapshot;
+    const resyncMock = vi.fn().mockResolvedValue(undefined);
+    useAppStore.setState({ loadNativeSnapshot: resyncMock });
+    try {
+      const gapResult = useAppStore.getState().applyLibraryDelta({
+        kind: "tracksRemoved",
+        payload: {
+          epoch: "epoch-A",
+          revision: 9,
+          trackIds: [1],
+          excludedTracksCount: 1,
+        },
+      });
+      expect(gapResult).toBe("resync");
+      expect(resyncMock).toHaveBeenCalledTimes(1);
 
-    const gapResult = useAppStore.getState().applyLibraryDelta({
-      kind: "tracksRemoved",
-      payload: {
-        epoch: "epoch-A",
-        revision: 9,
-        trackIds: [1],
-        excludedTracksCount: 1,
-      },
-    });
-    expect(gapResult).toBe("resync");
-    expect(resyncSpy).toHaveBeenCalledTimes(1);
-
-    const epochResult = useAppStore.getState().applyLibraryDelta({
-      kind: "tracksRemoved",
-      payload: {
-        epoch: "epoch-B-restarted",
-        revision: 1,
-        trackIds: [1],
-        excludedTracksCount: 1,
-      },
-    });
-    expect(epochResult).toBe("resync");
-    expect(resyncSpy).toHaveBeenCalledTimes(2);
-
-    resyncSpy.mockRestore();
+      const epochResult = useAppStore.getState().applyLibraryDelta({
+        kind: "tracksRemoved",
+        payload: {
+          epoch: "epoch-B-restarted",
+          revision: 1,
+          trackIds: [1],
+          excludedTracksCount: 1,
+        },
+      });
+      expect(epochResult).toBe("resync");
+      expect(resyncMock).toHaveBeenCalledTimes(2);
+    } finally {
+      useAppStore.setState({ loadNativeSnapshot: originalLoadNativeSnapshot });
+    }
   });
 
   it("never persists serverEpoch or lastAppliedRevision in localStorage partialize", () => {
@@ -161,5 +165,21 @@ describe("nativeLibrarySlice epoch/revision sync & non-persisted cursors", () =>
     expect("tracksById" in persisted).toBe(false);
     expect("playlistsById" in persisted).toBe(false);
     expect("volumeStatusByPath" in persisted).toBe(false);
+  });
+
+  it("updates native track rating optimistically and calls TRACKS_UPDATE_TAGS RPC", async () => {
+    const mockRequest = vi.fn().mockResolvedValue({ updatedTrackIds: [1], errors: [] });
+    vi.stubGlobal("window", { api: { request: mockRequest } });
+
+    await run(function* () {
+      yield* useAppStore.getState().setTrackRating(1, 80);
+    });
+
+    expect(useAppStore.getState().tracksById[1].rating).toBe(80);
+    expect(mockRequest).toHaveBeenCalledWith(UtilityRpcChannel.TRACKS_UPDATE_TAGS, {
+      trackIds: [1],
+      patch: { rating: 80 },
+      userEmail: useAppStore.getState().userEmail,
+    });
   });
 });

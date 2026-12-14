@@ -411,4 +411,79 @@ describe("audioAnalyzerSlice queue", () => {
     expect(rehydrated?.state.userThemePreference).toBe("dark");
     expect(rehydrated?.state.previouslyUsedLibraries).toEqual(new Set(["/music/library.xml"]));
   });
+
+  it("loads audio from /audio/:id and updates native tracksById BPM in native mode", async () => {
+    const requestedUrls: string[] = [];
+    mockLoadAudioBuffer.mockImplementation(function* (options: {
+      fileOrResourceURL: string;
+    }): Operation<AudioBuffer> {
+      requestedUrls.push(options.fileOrResourceURL);
+      return yield* call(() => Promise.resolve({} as AudioBuffer));
+    });
+    mockAnalyzeBPM.mockImplementation(function* (): Operation<number> {
+      return yield* call(() => Promise.resolve(128.4));
+    });
+
+    const mockRpcRequest = vi.fn().mockResolvedValue({ updatedTrackIds: [77], errors: [] });
+    vi.stubGlobal("window", { api: { request: mockRpcRequest } });
+
+    appStore.setState({
+      library: undefined,
+      nativeLibraryStatus: "ready",
+      writeAudioFileTag: originalWriteTag,
+      tracksById: {
+        77: {
+          id: 77,
+          persistentId: "000000000000004d",
+          location: "/Volumes/CZSSD/music/track77.aiff",
+          volumePath: "/Volumes/CZSSD",
+          watchedFolderId: null,
+          fileStatus: "ok",
+          tagsDirty: false,
+          format: "aiff",
+          codec: "pcm",
+          bitDepth: 16,
+          grouping: "",
+          volumeAdjustment: null,
+          title: "Native Track",
+          artist: "DJ Test",
+          albumArtist: "",
+          album: "EP",
+          genre: "",
+          comments: "",
+          bpm: null,
+          rating: 0,
+          trackNumber: null,
+          year: null,
+          durationMs: 300_000,
+          bitrate: 1411,
+          sampleRate: 44100,
+          fileSize: 50_000_000,
+          fileMtimeMs: 1_700_000_000_000,
+          playCount: 0,
+          dateAdded: "2026-12-12T00:00:00.000Z",
+          dateModified: "2026-12-12T00:00:00.000Z",
+          artworkHash: null,
+          artworkSource: null,
+        },
+      },
+    });
+
+    try {
+      appStore.getState().enqueueTracksForAnalysis([77]);
+      await waitForQueueIdle();
+
+      expect(convertTrackToMP3Mock).not.toHaveBeenCalled();
+      expect(requestedUrls).toEqual(["http://localhost:8457/audio/77?as=mp3"]);
+      expect(mockRpcRequest).toHaveBeenCalledWith("tracks:updateTags", {
+        trackIds: [77],
+        patch: { bpm: 128 },
+        userEmail: appStore.getState().userEmail,
+      });
+      expect(appStore.getState().tracksById[77].bpm).toBe(128);
+    } finally {
+      vi.unstubAllGlobals();
+      appStore.setState({ nativeLibraryStatus: "idle", tracksById: {} });
+    }
+  });
 });

@@ -1,6 +1,12 @@
 import "@glideapps/glide-data-grid/dist/index.css";
 
-import type { TrackDefinition } from "@adahiya/raga-types";
+import { Button } from "@adahiya/raga-design-system";
+import {
+  type NativePlaylist,
+  type NativeTrack,
+  type TrackDefinition,
+  UtilityRpcChannel,
+} from "@adahiya/raga-types";
 import {
   type CellClickedEventArgs,
   CompactSelection,
@@ -32,6 +38,7 @@ import { TrackPropertySortKey } from "../../common/trackPropertySortKey";
 import { getTrackFileSource, getTrackFileType } from "../../common/trackUtils";
 import { appStore, useAppStore } from "../../store/appStore";
 import EmptyState from "../common/emptyState";
+import { resolveArtworkUrl } from "../inspector/trackInspectorPanel";
 import styles from "./trackTable.module.scss";
 import { TrackTableActionsDrawer } from "./trackTableActionsDrawer";
 import { TrackTableFilterBar } from "./trackTableFilterBar";
@@ -56,6 +63,8 @@ export interface TrackTableProps {
 interface TrackDefinitionNode extends TrackDefinition {
   id: number;
   indexInPlaylist: number;
+  artworkHash?: string | null;
+  isFlaggedFormat?: boolean;
 }
 
 interface RatingCellData {
@@ -480,6 +489,11 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
     selectAll,
   } = useTableInteractions(playlistId, filteredTrackDefNodes);
 
+  const setInspectedTrackIds = appStore.use.setInspectedTrackIds();
+  useEffect(() => {
+    setInspectedTrackIds(selectedTrackIds);
+  }, [selectedTrackIds, setInspectedTrackIds]);
+
   const audioFilesServerStatus = appStore.use.audioFilesServerStatus();
   const enqueueTracksForAnalysis = appStore.use.enqueueTracksForAnalysis();
   const enqueueTracksForGenreFetch = appStore.use.enqueueTracksForGenreFetch();
@@ -505,13 +519,92 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
     onAnalyzeSelected: handleAnalyzeSelected,
     onFetchGenresSelected: handleFetchGenresSelected,
   });
+
+  // Column definitions & native collection state
+  const showTrackTableThumbnails = appStore.use.showTrackTableThumbnails();
+  const setShowTrackTableThumbnails = appStore.use.setShowTrackTableThumbnails();
+  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
+  const selectedCollectionId = appStore.use.selectedCollectionId();
+  const playlistsById = appStore.use.playlistsById();
+
+  // ⌥↑ / ⌥↓ keyboard reorder for manual playlists
+  useEffect(() => {
+    const el = containerElement.current;
+    if (
+      el === null ||
+      nativeLibraryStatus !== "ready" ||
+      !selectedCollectionId.startsWith("playlist:")
+    ) {
+      return;
+    }
+    const plId = Number(selectedCollectionId.slice("playlist:".length));
+    const pl = playlistsById[plId] as NativePlaylist | undefined;
+    if (pl?.kind !== "manual" || selectedTrackIds.length !== 1) {
+      return;
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) {
+        return;
+      }
+      const direction = e.key === "ArrowUp" ? -1 : 1;
+      const trackId = selectedTrackIds[0];
+      const idx = pl.trackIds.indexOf(trackId);
+      const targetIdx = idx + direction;
+      if (idx < 0 || targetIdx < 0 || targetIdx >= pl.trackIds.length) {
+        return;
+      }
+      e.preventDefault();
+      const nextIds = [...pl.trackIds];
+      const [moved] = nextIds.splice(idx, 1);
+      nextIds.splice(targetIdx, 0, moved);
+      const api = window.api as {
+        request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
+      };
+      if (typeof api.request === "function") {
+        void api.request(UtilityRpcChannel.PLAYLISTS_REORDER_TRACKS, {
+          playlistId: pl.id,
+          trackIds: nextIds,
+        });
+      }
+    };
+
+    el.addEventListener("keydown", onKeyDown);
+    return () => {
+      el.removeEventListener("keydown", onKeyDown);
+    };
+  }, [nativeLibraryStatus, selectedCollectionId, playlistsById, selectedTrackIds]);
   const { handleContextMenu, isContextMenuOpen, contextMenuElement } = useTrackTableContextMenu({
     containerElement,
     sortedTrackDefs,
   });
 
-  // Column definitions
-  const columns = useColumns(numTracksInPlaylist);
+  const columns = useColumns(numTracksInPlaylist, showTrackTableThumbnails);
+
+  const activeCollectionLabel = useMemo(() => {
+    switch (selectedCollectionId) {
+      case "virtual:all":
+        return "All Tracks";
+      case "virtual:recent":
+        return "Recently Added";
+      case "virtual:unassigned":
+        return "Unassigned";
+      case "virtual:flagged":
+        return "Flagged Formats";
+      case "virtual:missing":
+        return "Missing Files";
+      case "virtual:removed":
+        return "Removed";
+      default: {
+        if (selectedCollectionId.startsWith("playlist:")) {
+          const id = Number(selectedCollectionId.slice("playlist:".length));
+          const pl = playlistsById[id] as NativePlaylist | undefined;
+          return pl?.name ?? "Playlist";
+        }
+        return "Library";
+      }
+    }
+  }, [selectedCollectionId, playlistsById]);
 
   const trackIdsWithoutDiscogsGenres = appStore.use.libraryTrackIdsWithoutDiscogsGenres();
   const trackIdsWithoutDiscogsGenresSet = useMemo(
@@ -587,15 +680,21 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
           } satisfies RatingCell;
         }
         case 6: {
-          // File Type (badge cell)
+          // File Type (badge cell, highlighted when format is in flaggedFormats)
           const fileType = getTrackFileType(track) ?? "--";
-          const fileTypeColor =
-            (BADGE_COLORS[fileType.toLowerCase() as keyof typeof BADGE_COLORS] as
-              | string
-              | undefined) ?? "gray";
+          const isFlagged = track.isFlaggedFormat === true;
+          const fileTypeColor = isFlagged
+            ? "orange"
+            : ((BADGE_COLORS[fileType.toLowerCase() as keyof typeof BADGE_COLORS] as
+                | string
+                | undefined) ?? "gray");
           return {
             kind: GridCellKind.Custom,
-            data: { kind: "badge", value: fileType, colorKey: fileTypeColor },
+            data: {
+              kind: "badge",
+              value: isFlagged ? `${fileType} !` : fileType,
+              colorKey: fileTypeColor,
+            },
             allowOverlay: false,
             copyData: fileType,
           } satisfies BadgeCell;
@@ -624,6 +723,16 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
             displayData: dateStr,
             allowOverlay: true,
             readonly: true,
+          };
+        }
+        case 9: {
+          // Optional 24x24px Album Art thumbnail column (when showTrackTableThumbnails is enabled)
+          const thumbUrl = resolveArtworkUrl(track.artworkHash ?? null, "thumb", track.id);
+          return {
+            kind: GridCellKind.Image,
+            data: thumbUrl !== null ? [thumbUrl] : [],
+            allowOverlay: false,
+            rounding: 4,
           };
         }
         default:
@@ -767,6 +876,30 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
       className={classNames("flex h-full w-full flex-col gap-0", styles.trackTableContainer)}
       ref={containerElement}
     >
+      {nativeLibraryStatus === "ready" && (
+        <div
+          className="flex shrink-0 items-center justify-between border-b border-border-default bg-surface-1 px-3 py-1.5 text-body-xs"
+          data-testid="active-collection-header"
+        >
+          <span className="font-medium text-text-primary">
+            {activeCollectionLabel}{" "}
+            <span className="font-normal text-text-muted">
+              ({String(filteredTrackDefNodes.nodes.length)}{" "}
+              {filteredTrackDefNodes.nodes.length === 1 ? "track" : "tracks"})
+            </span>
+          </span>
+          <Button
+            size="sm"
+            variant={showTrackTableThumbnails ? "secondary" : "ghost"}
+            aria-label="Toggle track thumbnails"
+            onClick={() => {
+              setShowTrackTableThumbnails(!showTrackTableThumbnails);
+            }}
+          >
+            {showTrackTableThumbnails ? "Art: On" : "Art: Off"}
+          </Button>
+        </div>
+      )}
       <TrackTableFilterBar
         query={filterQuery}
         onClose={clearFilterQuery}
@@ -787,7 +920,30 @@ TrackTable.displayName = "TrackTable";
 export default TrackTable;
 
 const TrackTableEmpty = memo(({ playlistId }: TrackTableProps) => {
+  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
+  const selectedCollectionId = appStore.use.selectedCollectionId();
   const libraryPlaylists = appStore.use.libraryPlaylists();
+
+  if (nativeLibraryStatus === "ready") {
+    const emptyTitle =
+      selectedCollectionId === "virtual:removed"
+        ? "No removed tracks"
+        : selectedCollectionId === "virtual:missing"
+          ? "No missing files"
+          : selectedCollectionId === "virtual:flagged"
+            ? "No flagged-format tracks"
+            : "No tracks in this view";
+    return (
+      <div className={styles.trackTableEmpty}>
+        <EmptyState title={emptyTitle}>
+          <p className="text-body-sm text-text-secondary">
+            Select tracks from All Tracks to add them to playlists or adjust your filters.
+          </p>
+        </EmptyState>
+      </div>
+    );
+  }
+
   if (libraryPlaylists === undefined) {
     throw new Error(ClientErrors.libraryNoTracksFoundForPlaylist(playlistId));
   }
@@ -799,14 +955,7 @@ const TrackTableEmpty = memo(({ playlistId }: TrackTableProps) => {
       {playlistDef === undefined ? (
         <EmptyState title="No playlist selected" />
       ) : (
-        <EmptyState title={`No tracks found in playlist "${playlistDef.Name}"`}>
-          <p className="text-body-sm text-text-secondary">
-            <em>
-              Raga does not currently support playlist editing. You may add tracks to this playlist
-              in Swinsian and re-import your library.
-            </em>
-          </p>
-        </EmptyState>
+        <EmptyState title={`No tracks found in playlist "${playlistDef.Name}"`} />
       )}
     </div>
   );
@@ -816,32 +965,201 @@ TrackTableEmpty.displayName = "TrackTableEmpty";
 // HOOKS
 // -------------------------------------------------------------------------------------------------
 
-/** Gets the list of track definitions for the given playlist as data nodes for the table */
-function useTrackDefinitionNodes(playlistId: string): { nodes: TrackDefinitionNode[] } {
-  const trackDefs = useAppStore(useShallow((state) => state.getPlaylistTrackDefs(playlistId)));
-  if (trackDefs === undefined) {
-    throw new Error(ClientErrors.libraryNoTracksFoundForPlaylist(playlistId));
-  }
+function nativeTrackToDefinitionNode(
+  track: NativeTrack,
+  indexInPlaylist: number,
+  flaggedSet: ReadonlySet<string>,
+): TrackDefinitionNode {
+  return {
+    "Track ID": track.id,
+    "Persistent ID": track.persistentId,
+    Name: track.title,
+    Artist: track.artist,
+    Album: track.album,
+    "Album Artist": track.albumArtist,
+    Genre: track.genre,
+    Grouping: track.grouping,
+    Comments: track.comments,
+    Year: track.year ?? undefined,
+    "Track Number": track.trackNumber ?? undefined,
+    BPM: track.bpm ?? undefined,
+    Rating: track.rating,
+    "Play Count": track.playCount,
+    "Bit Rate": track.bitrate ?? undefined,
+    "Sample Rate": track.sampleRate ?? undefined,
+    Size: track.fileSize ?? undefined,
+    "Total Time": track.durationMs ?? undefined,
+    "Date Added": new Date(track.dateAdded),
+    "Date Modified": new Date(track.dateModified),
+    Location: track.location,
+    id: track.id,
+    indexInPlaylist,
+    artworkHash: track.artworkHash,
+    isFlaggedFormat: flaggedSet.has(track.format),
+  };
+}
 
-  // filter out duplicates since a track may appear multiple times in a playlist
-  // (this is more common in playlist folders which aggregate playlists)
-  return useMemo(
-    () => ({
-      nodes: unique(trackDefs, (d) => d["Track ID"]).map((d, indexInPlaylist) => ({
+/** Gets the list of track definitions for the active native collection or legacy Swinsian playlist */
+function useTrackDefinitionNodes(playlistId: string): { nodes: TrackDefinitionNode[] } {
+  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
+  const selectedCollectionId = appStore.use.selectedCollectionId();
+  const tracksById = appStore.use.tracksById();
+  const playlistsById = appStore.use.playlistsById();
+  const playlistIdsByTrackId = appStore.use.playlistIdsByTrackId();
+  const smartPlaylistTrackIdsById = appStore.use.smartPlaylistTrackIdsById();
+  const setSmartPlaylistTrackIds = appStore.use.setSmartPlaylistTrackIds();
+  const flaggedFormats = appStore.use.flaggedFormats();
+  const excludedTracksCount = appStore.use.excludedTracksCount();
+
+  const [removedTracks, setRemovedTracks] = useState<NativeTrack[]>([]);
+  const [recentCutoffMs] = useState(() => Date.now() - 30 * 86_400_000);
+
+  // Fetch tombstoned tracks when viewing Removed
+  useEffect(() => {
+    if (nativeLibraryStatus !== "ready" || selectedCollectionId !== "virtual:removed") {
+      return;
+    }
+    let cancelled = false;
+    const api = window.api as {
+      request?: <T>(channel: UtilityRpcChannel, payload?: unknown) => Promise<T>;
+    };
+    if (typeof api.request !== "function") {
+      return;
+    }
+    void api
+      .request<{ tracks: NativeTrack[] }>(UtilityRpcChannel.TRACKS_LIST_REMOVED, undefined)
+      .then((res) => {
+        if (!cancelled) {
+          setRemovedTracks(res.tracks);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRemovedTracks([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [nativeLibraryStatus, selectedCollectionId, excludedTracksCount]);
+
+  // Evaluate smart playlist when selected
+  useEffect(() => {
+    if (nativeLibraryStatus !== "ready" || !selectedCollectionId.startsWith("playlist:")) {
+      return;
+    }
+    const id = Number(selectedCollectionId.slice("playlist:".length));
+    const pl = playlistsById[id] as NativePlaylist | undefined;
+    if (pl?.kind !== "smart") {
+      return;
+    }
+    let cancelled = false;
+    const api = window.api as {
+      request?: <T>(channel: UtilityRpcChannel, payload?: unknown) => Promise<T>;
+    };
+    if (typeof api.request !== "function") {
+      return;
+    }
+    void api
+      .request<{ trackIds: number[] }>(UtilityRpcChannel.SMART_PLAYLISTS_EVALUATE, {
+        playlistId: id,
+      })
+      .then((res) => {
+        if (!cancelled) {
+          setSmartPlaylistTrackIds(id, res.trackIds);
+        }
+      })
+      .catch(() => {
+        // Ignore transient evaluation errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    nativeLibraryStatus,
+    selectedCollectionId,
+    playlistsById,
+    tracksById,
+    setSmartPlaylistTrackIds,
+  ]);
+
+  const legacyTrackDefs = useAppStore(
+    useShallow((state) =>
+      state.nativeLibraryStatus === "ready" ? undefined : state.getPlaylistTrackDefs(playlistId),
+    ),
+  );
+
+  return useMemo(() => {
+    if (nativeLibraryStatus === "ready") {
+      const flaggedSet = new Set<string>(flaggedFormats);
+      const allActive = Object.values(tracksById);
+      let selected: NativeTrack[] = [];
+
+      if (selectedCollectionId === "virtual:all") {
+        selected = allActive;
+      } else if (selectedCollectionId === "virtual:recent") {
+        selected = allActive.filter((t) => Date.parse(t.dateAdded) >= recentCutoffMs);
+      } else if (selectedCollectionId === "virtual:unassigned") {
+        selected = allActive.filter((t) => {
+          const list = playlistIdsByTrackId[t.id] as number[] | undefined;
+          return list === undefined || list.length === 0;
+        });
+      } else if (selectedCollectionId === "virtual:flagged") {
+        selected = allActive.filter((t) => flaggedSet.has(t.format));
+      } else if (selectedCollectionId === "virtual:missing") {
+        selected = allActive.filter((t) => t.fileStatus === "missing");
+      } else if (selectedCollectionId === "virtual:removed") {
+        selected = removedTracks;
+      } else if (selectedCollectionId.startsWith("playlist:")) {
+        const id = Number(selectedCollectionId.slice("playlist:".length));
+        const pl = playlistsById[id] as NativePlaylist | undefined;
+        if (pl !== undefined) {
+          const ids =
+            pl.kind === "smart"
+              ? ((smartPlaylistTrackIdsById[id] as number[] | undefined) ?? [])
+              : pl.trackIds;
+          selected = ids
+            .map((tid) => tracksById[tid] as NativeTrack | undefined)
+            .filter((t): t is NativeTrack => t !== undefined);
+        }
+      }
+
+      return {
+        nodes: selected.map((track, idx) => nativeTrackToDefinitionNode(track, idx, flaggedSet)),
+      };
+    }
+
+    if (legacyTrackDefs === undefined) {
+      throw new Error(ClientErrors.libraryNoTracksFoundForPlaylist(playlistId));
+    }
+
+    return {
+      nodes: unique(legacyTrackDefs, (d) => d["Track ID"]).map((d, indexInPlaylist) => ({
         ...d,
         id: d["Track ID"],
         indexInPlaylist,
       })),
-    }),
-    [trackDefs],
-  );
+    };
+  }, [
+    nativeLibraryStatus,
+    selectedCollectionId,
+    tracksById,
+    playlistsById,
+    playlistIdsByTrackId,
+    smartPlaylistTrackIdsById,
+    flaggedFormats,
+    removedTracks,
+    recentCutoffMs,
+    legacyTrackDefs,
+    playlistId,
+  ]);
 }
 
 /** Configures columns */
-function useColumns(numTracksInPlaylist: number): GridColumn[] {
+function useColumns(numTracksInPlaylist: number, showThumbnails: boolean): GridColumn[] {
   const trackTableSort = appStore.use.trackTableSort();
 
-  const indexColumnWidth = Math.log10(numTracksInPlaylist) * 10 + 25;
+  const indexColumnWidth = Math.log10(Math.max(1, numTracksInPlaylist)) * 10 + 25;
   const bpmColumnWidth = 60;
   const genresColumnWidth = 120;
   const ratingColumnWidth = 100;
@@ -859,8 +1177,8 @@ function useColumns(numTracksInPlaylist: number): GridColumn[] {
     [trackTableSort],
   );
 
-  return useMemo(
-    () => [
+  return useMemo(() => {
+    const baseColumns: GridColumn[] = [
       {
         title: "#",
         width: indexColumnWidth,
@@ -908,9 +1226,15 @@ function useColumns(numTracksInPlaylist: number): GridColumn[] {
         width: dateAddedColumnWidth,
         icon: getSortIcon(TrackPropertySortKey.DATE_ADDED),
       },
-    ],
-    [indexColumnWidth, getSortIcon],
-  );
+    ];
+    if (showThumbnails) {
+      baseColumns.push({
+        title: "Art",
+        width: 38,
+      });
+    }
+    return baseColumns;
+  }, [indexColumnWidth, getSortIcon, showThumbnails]);
 }
 
 /** Configures grid theme */

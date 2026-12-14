@@ -40,7 +40,7 @@ describe("TrackInspectorPanel", () => {
     const seed = generateMockNativeLibrary();
     const snapshot: LibrarySnapshot = { epoch: "test-ep", revision: 1, ...seed };
     useAppStore.getState().applyLibrarySnapshot(snapshot);
-    useAppStore.getState().setSelectedTrackId(1);
+    useAppStore.getState().setInspectedTrackIds([1]);
   });
 
   afterEach(() => {
@@ -49,6 +49,7 @@ describe("TrackInspectorPanel", () => {
     });
     container.remove();
     useAppStore.getState().setInspectorOpen(false);
+    useAppStore.getState().setInspectedTrackIds([]);
   });
 
   it("stays collapsed by default and renders artwork, metadata, and playlist pills when opened", () => {
@@ -99,5 +100,116 @@ describe("TrackInspectorPanel", () => {
       trackIds: [1, 2],
       patch: { genre: "Minimal Techno" },
     });
+  });
+
+  it("reflects inspectedTrackIds independently of Now Playing and shows fanned art with & N more badge", () => {
+    act(() => {
+      useAppStore.getState().setInspectorOpen(true);
+      useAppStore.getState().setSelectedTrackId(1);
+      useAppStore.getState().setInspectedTrackIds([]);
+      root.render(<TrackInspectorPanel />);
+    });
+
+    // Empty table selection shows empty state, not Now Playing track #1
+    expect(container.textContent).toContain("Select one or more tracks in the table");
+
+    // Multi-select 5 tracks shows 3 fanned cards, "& 2 more" badge, and "Multiple values" placeholder
+    act(() => {
+      useAppStore.getState().setInspectedTrackIds([1, 2, 3, 4, 5]);
+    });
+    expect(container.textContent).toContain("Editing 5 Tracks");
+    expect(container.querySelector('[data-testid="batch-selection-badge"]')?.textContent).toBe(
+      "5 tracks selected",
+    );
+    expect(container.querySelector('[data-testid="batch-artwork-more-badge"]')?.textContent).toBe(
+      "& 2 more",
+    );
+    const titleInput = container.querySelector<HTMLInputElement>('input[aria-label="Title"]');
+    expect(titleInput?.placeholder).toBe("Multiple values");
+  });
+
+  it("supports batch Replace Art across all selected tracks", async () => {
+    const mockRequest = vi.fn().mockResolvedValue({ artworkHash: "new-hash-123" });
+    (window as unknown as { api: Record<string, unknown> }).api = {
+      platform: "web",
+      request: mockRequest,
+    };
+
+    act(() => {
+      useAppStore.getState().setInspectorOpen(true);
+      useAppStore.getState().setInspectedTrackIds([1, 2, 3]);
+      root.render(<TrackInspectorPanel />);
+    });
+
+    const replaceBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Replace Artwork"]',
+    );
+    expect(replaceBtn).not.toBeNull();
+    expect(replaceBtn?.textContent).toContain("Replace Art (3 tracks)");
+
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fileInput).not.toBeNull();
+
+    const fakeImage = new File([new Uint8Array([1, 2, 3, 4])], "cover.jpg", {
+      type: "image/jpeg",
+    });
+    Object.defineProperty(fileInput, "files", {
+      value: [fakeImage],
+      configurable: true,
+    });
+
+    await act(async () => {
+      fileInput?.dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    expect(mockRequest).toHaveBeenCalledTimes(3);
+    expect(mockRequest).toHaveBeenNthCalledWith(
+      1,
+      UtilityRpcChannel.TRACKS_REPLACE_ARTWORK,
+      expect.objectContaining({ trackId: 1, mimeType: "image/jpeg" }),
+    );
+    expect(mockRequest).toHaveBeenNthCalledWith(
+      2,
+      UtilityRpcChannel.TRACKS_REPLACE_ARTWORK,
+      expect.objectContaining({ trackId: 2, mimeType: "image/jpeg" }),
+    );
+    expect(mockRequest).toHaveBeenNthCalledWith(
+      3,
+      UtilityRpcChannel.TRACKS_REPLACE_ARTWORK,
+      expect.objectContaining({ trackId: 3, mimeType: "image/jpeg" }),
+    );
+  });
+
+  it("preserves unsaved dirty edits when tracksById updates in the background", () => {
+    act(() => {
+      useAppStore.getState().setInspectorOpen(true);
+      useAppStore.getState().setInspectedTrackIds([1]);
+      root.render(<TrackInspectorPanel />);
+    });
+
+    const genreInput = container.querySelector<HTMLInputElement>('input[aria-label="Genre"]');
+    expect(genreInput).not.toBeNull();
+    act(() => {
+      const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+      descriptor?.set?.call(genreInput, "Unsaved Custom Genre");
+      genreInput?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(genreInput?.value).toBe("Unsaved Custom Genre");
+
+    // Simulate a background delta updating another track (or another field on track 1)
+    act(() => {
+      useAppStore.setState((state) => ({
+        tracksById: {
+          ...state.tracksById,
+          1: { ...state.tracksById[1], bpm: 132 },
+        },
+      }));
+    });
+
+    const genreInputAfter = container.querySelector<HTMLInputElement>('input[aria-label="Genre"]');
+    const bpmInputAfter = container.querySelector<HTMLInputElement>('input[aria-label="BPM"]');
+    expect(genreInputAfter?.value).toBe("Unsaved Custom Genre");
+    expect(bpmInputAfter?.value).toBe("132");
   });
 });

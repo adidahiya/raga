@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { createReadStream, existsSync, renameSync, statSync, unlinkSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -18,6 +18,7 @@ import sirv from "sirv";
 import { withTimeout } from "../common/asyncUtils";
 import { DEFAULT_AUDIO_FILES_SERVER_PORT } from "../common/constants";
 import { ServerErrors } from "../common/errorMessages";
+import { type ResolvedTrackArtwork, resolveOrExtractTrackArtwork } from "./artwork/artworkPipeline";
 import ffmpeg from "./common/ffmpeg";
 import { log } from "./common/serverLogger";
 import type { NativeLibraryStore } from "./db/libraryStore";
@@ -219,6 +220,8 @@ function initServerApp(
 ): App {
   const app = new App();
   const inFlightTranscodes = new Map<string, Promise<string>>();
+  const inFlightArtwork = new Map<string, Promise<ResolvedTrackArtwork | null>>();
+  const noArtworkKeys = new Set<string>();
 
   // Restrict CORS to Raga's local renderer origins (Vite dev server & Electron file:// app origin)
   app.use((req, res, next) => {
@@ -277,21 +280,23 @@ function initServerApp(
     if (asFormat === "mp3" && track.format !== "mp3") {
       const mtimeKey = track.file_mtime_ms ?? 0;
       const cacheKey = `${String(track.id)}-${String(mtimeKey)}`;
-      const existingConverted = converter.getAllConvertedMP3s()[cacheKey] as string | undefined;
-      if (existingConverted !== undefined && existsSync(existingConverted)) {
-        streamFileWithRange(req, res, existingConverted, "audio/mpeg");
+      const onDemandDir = path.join(converter.temporaryOutputDir, "on-demand");
+      const cachedOutputPath = path.join(onDemandDir, `${cacheKey}.mp3`);
+      if (existsSync(cachedOutputPath)) {
+        streamFileWithRange(req, res, cachedOutputPath, "audio/mpeg");
         return;
       }
 
       const transcode =
         options.transcodeToMp3 ??
         (async ({ inputFilepath, cacheKey: key }: { inputFilepath: string; cacheKey: string }) => {
-          const outputPath = path.join(converter.temporaryOutputDir, `${key}.mp3`);
+          mkdirSync(onDemandDir, { recursive: true });
+          const outputPath = path.join(onDemandDir, `${key}.mp3`);
           if (existsSync(outputPath)) {
             return outputPath;
           }
           const tempPath = path.join(
-            converter.temporaryOutputDir,
+            onDemandDir,
             `${key}.${String(process.pid)}.${String(Date.now())}.tmp.mp3`,
           );
           return new Promise<string>((resolve, reject) => {
@@ -368,6 +373,97 @@ function initServerApp(
     createReadStream(artworkPath).pipe(res);
   }
 
+  function handleGetArtworkByTrackId(req: Request, res: Response) {
+    if (options.store === undefined || options.artworkDir === undefined) {
+      res.status(404).send("Artwork cache not configured");
+      return;
+    }
+
+    const trackId = Number.parseInt(req.params.trackId, 10);
+    if (Number.isNaN(trackId)) {
+      res.status(400).send("Invalid track ID");
+      return;
+    }
+
+    const track = options.store.getTrackRowById(trackId);
+    if (track === undefined || track.excluded === 1) {
+      res.status(404).send("Track not found");
+      return;
+    }
+
+    const size = req.query.size === "full" ? "full" : "thumb";
+    const negativeKey = `${String(trackId)}:${String(track.file_mtime_ms ?? 0)}`;
+    if (track.artwork_hash === null && noArtworkKeys.has(negativeKey)) {
+      res.status(404).send("Artwork not found");
+      return;
+    }
+
+    // Deduplicate concurrent thumb/full requests for the same trackId so
+    // cacheArtworkVariants (which writes both variants) never races itself.
+    const store = options.store;
+    const artworkDir = options.artworkDir;
+    const inflightKey = String(trackId);
+    let pending = inFlightArtwork.get(inflightKey);
+    const joinedExisting = pending !== undefined;
+    if (pending === undefined) {
+      pending = resolveOrExtractTrackArtwork(store, options.volumeStatus, {
+        trackId,
+        artworkDir,
+        size,
+      }).finally(() => {
+        inFlightArtwork.delete(inflightKey);
+      });
+      inFlightArtwork.set(inflightKey, pending);
+    }
+
+    const resolvedPromise = joinedExisting
+      ? pending.then(() =>
+          resolveOrExtractTrackArtwork(store, options.volumeStatus, {
+            trackId,
+            artworkDir,
+            size,
+          }),
+        )
+      : pending;
+
+    void resolvedPromise
+      .then((resolved) => {
+        if (resolved === null) {
+          if (
+            options.volumeStatus === undefined ||
+            options.volumeStatus.isVolumeOnline(track.volume_path)
+          ) {
+            noArtworkKeys.add(negativeKey);
+          }
+          res.status(404).send("Artwork not found");
+          return;
+        }
+        if (resolved.kind === "cached") {
+          const stream = createReadStream(resolved.filePath);
+          stream.on("error", () => {
+            if (!res.headersSent) {
+              res.status(404).send("Artwork not found");
+            } else {
+              res.destroy();
+            }
+          });
+          res.setHeader("Content-Type", resolved.contentType);
+          res.setHeader("Cache-Control", "public, max-age=3600");
+          res.status(200);
+          stream.pipe(res);
+        } else {
+          res.setHeader("Content-Type", resolved.contentType);
+          res.setHeader("Cache-Control", "public, max-age=3600");
+          res.status(200).send(resolved.bytes);
+        }
+      })
+      .catch(() => {
+        if (!res.headersSent) {
+          res.status(404).send("Artwork not found");
+        }
+      });
+  }
+
   function handleGetConvertedMP3ByTrackId(req: Request, res: Response) {
     const trackId = req.params.trackId;
     if (!CONVERTED_TRACK_ID_REGEX.test(trackId)) {
@@ -396,6 +492,7 @@ function initServerApp(
     .get(ServerRoutes.GET_PING, handlePingRequest)
     .get("/audio/:trackId", handleGetAudioByTrackId)
     .get("/artwork/:hash", handleGetArtworkByHash)
+    .get("/track-artwork/:trackId", handleGetArtworkByTrackId)
     .get("/converted/:trackId", handleGetConvertedMP3ByTrackId)
     .get(ServerRoutes.GET_ALL_CONVERTED_MP3S, handleGetAllConvertedMP3s)
     .post(ServerRoutes.POST_CONVERT_TO_MP3, getConvertToMP3RequestHandler(converter))

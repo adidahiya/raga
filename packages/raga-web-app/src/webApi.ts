@@ -126,12 +126,50 @@ class MockLibraryBackend {
 
       case UtilityRpcChannel.LIBRARY_GET_SWINSIAN_IMPORT_PREFLIGHT:
         return Promise.resolve({
+          hasExistingLibrary: this.tracks.length > 0,
           existingTrackCount: this.tracks.length,
-          ragaPlaylistCount: this.playlists.filter((p) => p.origin === "raga" && p.kind !== "smart")
-            .length,
+          ragaCreatedPlaylistCount: this.playlists.filter((p) => p.origin === "raga").length,
           smartPlaylistCount: this.playlists.filter((p) => p.kind === "smart").length,
-          tracksModifiedSinceLastImport: 0,
+          editedTracksSinceImportCount: 0,
+          dirtyTagCount: this.tracks.filter((t) => t.tagsDirty).length,
+          lastSwinsianImportAt: this.tracks.length > 0 ? new Date().toISOString() : null,
         } as unknown as UtilityRpcResponseMap[C]);
+
+      case UtilityRpcChannel.LIBRARY_IMPORT_SWINSIAN_XML: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.LIBRARY_IMPORT_SWINSIAN_XML];
+        this.revision += 2;
+        this.emitPush(ServerEventChannel.LIBRARY_TRACKS_UPSERTED, {
+          epoch: this.epoch,
+          revision: this.revision,
+          tracks: [],
+          dirtyTagCount: this.tracks.filter((t) => t.tagsDirty).length,
+          excludedTracksCount: this.removedTracks.length,
+        });
+        return Promise.resolve({
+          importedTracksCount: this.tracks.length,
+          importedPlaylistsCount: this.playlists.filter((p) => p.kind === "manual").length,
+          importedFoldersCount: this.playlists.filter((p) => p.kind === "folder").length,
+          dedupedPlaylistEntriesCount: 0,
+          duplicateLocationCount: 0,
+          danglingTrackRefsCount: 0,
+          backupPath: req.mode === "replace" ? "/tmp/raga-backups/raga-backup-pre-import.db" : null,
+          suggestedWatchedFolders: [
+            {
+              path: "/Users/dj/Music",
+              volumePath: "/",
+              label: "Music",
+              trackCount: Math.ceil(this.tracks.length / 2),
+            },
+            {
+              path: "/Volumes/DJ_SSD/Music",
+              volumePath: "/Volumes/DJ_SSD",
+              label: "DJ_SSD",
+              trackCount: Math.floor(this.tracks.length / 2),
+            },
+          ],
+        } as unknown as UtilityRpcResponseMap[C]);
+      }
 
       case UtilityRpcChannel.LIBRARY_GET_EXPORT_PREFLIGHT: {
         const flaggedCounts: Record<string, number> = {};
@@ -379,6 +417,194 @@ class MockLibraryBackend {
           playlistId: req.playlistId,
           trackIds,
         } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.SMART_PLAYLISTS_PREVIEW: {
+        // Deterministic fixture subset in web mode (spec §1.4: no parallel JS Smart Playlist evaluator)
+        const sampleTrackIds = this.tracks
+          .filter((t) => t.rating >= 80)
+          .slice(0, 12)
+          .map((t) => t.id);
+        return Promise.resolve({
+          count: sampleTrackIds.length,
+          sampleTrackIds,
+        } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.DUPLICATES_SCAN: {
+        const buckets = new Map<string, NativeTrack[]>();
+        for (const t of this.tracks) {
+          const key = `${t.artist.toLowerCase().trim()}::${t.title.toLowerCase().trim()}`;
+          const list = buckets.get(key) ?? [];
+          list.push(t);
+          buckets.set(key, list);
+        }
+        const groups = Array.from(buckets.entries())
+          .filter(([, list]) => list.length >= 2)
+          .map(([key, list]) => ({
+            key,
+            recommendedKeepTrackId: list[0].id,
+            trackIds: list.map((t) => t.id),
+          }));
+        // If seed library has no natural duplicates, expose first two tracks as a synthetic demo group when >= 2 tracks exist
+        if (groups.length === 0 && this.tracks.length >= 2) {
+          groups.push({
+            key: "demo-duplicate-group",
+            recommendedKeepTrackId: this.tracks[0].id,
+            trackIds: [this.tracks[0].id, this.tracks[1].id],
+          });
+        }
+        return Promise.resolve({ groups } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.DUPLICATES_MERGE: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.DUPLICATES_MERGE];
+        const dropSet = new Set(req.dropTrackIds);
+        const removed: number[] = [];
+        const droppedFilePaths: string[] = [];
+        const remaining: NativeTrack[] = [];
+        for (const t of this.tracks) {
+          if (dropSet.has(t.id)) {
+            this.removedTracks.push({ ...t });
+            removed.push(t.id);
+            droppedFilePaths.push(t.location);
+          } else {
+            remaining.push(t);
+          }
+        }
+        this.tracks = remaining;
+        if (removed.length > 0) {
+          this.emitPush(ServerEventChannel.LIBRARY_TRACKS_REMOVED, {
+            ...this.nextRev(),
+            trackIds: removed,
+            excludedTracksCount: this.removedTracks.length,
+          });
+        }
+        return Promise.resolve({ droppedFilePaths } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.TRACKS_GET_FORMAT_SWAP_CANDIDATES: {
+        const flaggedSet = new Set(this.flaggedFormats);
+        const flagged = this.tracks.filter((t) => flaggedSet.has(t.format));
+        const targets = this.tracks.filter((t) => !flaggedSet.has(t.format));
+        const candidates = [];
+        if (flagged.length > 0 && targets.length > 0) {
+          candidates.push({
+            oldTrackId: flagged[0].id,
+            newTrackId: targets[0].id,
+            confidence: "high" as const,
+            reason: `Format upgrade (${flagged[0].format.toUpperCase()} -> ${targets[0].format.toUpperCase()})`,
+          });
+        }
+        return Promise.resolve({ candidates } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.TRACKS_APPLY_FORMAT_SWAPS: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.TRACKS_APPLY_FORMAT_SWAPS];
+        const updated: NativeTrack[] = [];
+        const removedIds: number[] = [];
+        for (const pair of req.pairs) {
+          const oldTrack = this.tracks.find((t) => t.id === pair.oldTrackId);
+          const newTrack = this.tracks.find((t) => t.id === pair.newTrackId);
+          if (oldTrack !== undefined && newTrack !== undefined) {
+            oldTrack.location = newTrack.location;
+            oldTrack.format = newTrack.format;
+            oldTrack.bitrate = newTrack.bitrate;
+            updated.push({ ...oldTrack });
+            removedIds.push(newTrack.id);
+          }
+        }
+        if (removedIds.length > 0) {
+          const dropSet = new Set(removedIds);
+          this.tracks = this.tracks.filter((t) => !dropSet.has(t.id));
+          this.emitPush(ServerEventChannel.LIBRARY_TRACKS_REMOVED, {
+            ...this.nextRev(),
+            trackIds: removedIds,
+            excludedTracksCount: this.removedTracks.length,
+          });
+        }
+        if (updated.length > 0) {
+          this.emitPush(ServerEventChannel.LIBRARY_TRACKS_UPSERTED, {
+            ...this.nextRev(),
+            tracks: updated,
+            excludedTracksCount: this.removedTracks.length,
+            dirtyTagCount: this.tracks.filter((t) => t.tagsDirty).length,
+          });
+        }
+        return Promise.resolve({
+          appliedCount: updated.length,
+        } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.TRACKS_REPLACE_ARTWORK: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.TRACKS_REPLACE_ARTWORK];
+        const track = this.tracks.find((t) => t.id === req.trackId);
+        if (track === undefined) {
+          return Promise.reject(new Error(`Track ${String(req.trackId)} not found`));
+        }
+        const artworkHash = `custom-${String(req.trackId)}-${Date.now().toString(16)}`;
+        track.artworkHash = artworkHash;
+        track.artworkSource = "embedded";
+        this.emitPush(ServerEventChannel.LIBRARY_TRACKS_UPSERTED, {
+          ...this.nextRev(),
+          tracks: [{ ...track }],
+          excludedTracksCount: this.removedTracks.length,
+          dirtyTagCount: this.tracks.filter((t) => t.tagsDirty).length,
+        });
+        return Promise.resolve({ artworkHash } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.WATCHED_FOLDERS_ADD: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WATCHED_FOLDERS_ADD];
+        const folderId = Math.max(0, ...this.watchedFolders.map((f) => f.id)) + 1;
+        const parts = req.folderPath.split("/").filter(Boolean);
+        const trimmedLabel = req.label?.trim();
+        const label =
+          trimmedLabel !== undefined && trimmedLabel.length > 0
+            ? trimmedLabel
+            : (parts[parts.length - 1] ?? req.folderPath);
+        const volumePath =
+          parts.length >= 2 && parts[0] === "Volumes" ? `/Volumes/${parts[1]}` : "/";
+        const now = new Date().toISOString();
+        this.watchedFolders = [
+          ...this.watchedFolders,
+          {
+            id: folderId,
+            path: req.folderPath,
+            locationKey: req.folderPath.toLowerCase(),
+            volumePath,
+            label,
+            enabled: true,
+            lastScanAt: now,
+            createdAt: now,
+            status: this.volumeStatusByPath[volumePath] === "offline" ? "offline" : "online",
+          },
+        ];
+        this.emitPush(ServerEventChannel.WATCHED_FOLDERS_STATUS_CHANGED, {
+          folders: this.watchedFolders.map((f) => ({ ...f })),
+        });
+        return Promise.resolve({ folderId } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.WATCHED_FOLDERS_REMOVE: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WATCHED_FOLDERS_REMOVE];
+        this.watchedFolders = this.watchedFolders.filter((f) => f.id !== req.folderId);
+        this.emitPush(ServerEventChannel.WATCHED_FOLDERS_STATUS_CHANGED, {
+          folders: this.watchedFolders.map((f) => ({ ...f })),
+        });
+        return Promise.resolve({ ok: true } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.WATCHED_FOLDERS_RESCAN: {
+        const now = new Date().toISOString();
+        this.watchedFolders = this.watchedFolders.map((f) => ({ ...f, lastScanAt: now }));
+        this.emitPush(ServerEventChannel.WATCHED_FOLDERS_STATUS_CHANGED, {
+          folders: this.watchedFolders.map((f) => ({ ...f })),
+        });
+        return Promise.resolve({ ok: true } as unknown as UtilityRpcResponseMap[C]);
       }
 
       case UtilityRpcChannel.SMART_PLAYLISTS_COUNTS: {

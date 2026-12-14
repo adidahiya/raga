@@ -1,5 +1,14 @@
 import crypto from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 
 import { toLocationKey } from "@adahiya/raga-lib";
@@ -99,24 +108,34 @@ export async function cacheArtworkVariants(options: {
   }
 
   const resizer = options.resizeToWebp ?? resizeImageToWebpWithFfmpeg;
-  const tempInputPath = path.join(options.artworkDir, `.tmp-${hash}-${String(Date.now())}`);
+  const nonce = `${String(process.pid)}-${String(Date.now())}-${Math.random().toString(36).slice(2, 8)}`;
+  const tempInputPath = path.join(options.artworkDir, `.tmp-${hash}-${nonce}`);
+  const tempThumbPath = path.join(thumbDir, `.${hash}.${nonce}.tmp.webp`);
+  const tempFullPath = path.join(fullDir, `.${hash}.${nonce}.tmp.webp`);
   writeFileSync(tempInputPath, options.imageBytes);
 
   try {
     if (!existsSync(thumbPath)) {
-      await resizer({ inputPath: tempInputPath, outputPath: thumbPath, size: 96, quality: 80 });
+      await resizer({ inputPath: tempInputPath, outputPath: tempThumbPath, size: 64, quality: 80 });
+      if (existsSync(tempThumbPath)) {
+        renameSync(tempThumbPath, thumbPath);
+      }
     }
     if (!existsSync(fullPath)) {
-      await resizer({ inputPath: tempInputPath, outputPath: fullPath, size: 600, quality: 85 });
+      await resizer({ inputPath: tempInputPath, outputPath: tempFullPath, size: 512, quality: 85 });
+      if (existsSync(tempFullPath)) {
+        renameSync(tempFullPath, fullPath);
+      }
     }
   } finally {
-    try {
-      if (existsSync(tempInputPath)) {
-        const fs = await import("node:fs");
-        fs.unlinkSync(tempInputPath);
+    for (const p of [tempInputPath, tempThumbPath, tempFullPath]) {
+      try {
+        if (existsSync(p)) {
+          unlinkSync(p);
+        }
+      } catch {
+        // Ignore temp cleanup errors
       }
-    } catch {
-      // Ignore temp cleanup errors
     }
   }
 
@@ -301,4 +320,135 @@ export async function replaceTrackArtwork(
     .run(artworkHash, nextMtimeMs, nextFileSize, now, options.trackId);
 
   return { artworkHash };
+}
+
+export interface ExtractedArtworkImage {
+  imageBytes: Buffer;
+  mimeType: string;
+}
+
+/**
+ * Reads the primary embedded cover image from an audio file using `node-taglib-sharp`.
+ * Returns `null` if the file cannot be read or contains no embedded pictures.
+ */
+export function extractEmbeddedArtworkFromFile(
+  audioFilePath: string,
+): ExtractedArtworkImage | null {
+  if (!existsSync(audioFilePath)) {
+    return null;
+  }
+  try {
+    const file = TaglibFile.createFromPath(audioFilePath);
+    try {
+      const pictures = file.tag.pictures;
+      if (pictures.length === 0) {
+        return null;
+      }
+      const frontCover = pictures.find((p) => p.type === PictureType.FrontCover) ?? pictures[0];
+      const rawBytes = Buffer.from(frontCover.data.toBase64String(), "base64");
+      if (rawBytes.length === 0) {
+        return null;
+      }
+      const mimeType = frontCover.mimeType.startsWith("image/")
+        ? frontCover.mimeType
+        : "image/jpeg";
+      return { imageBytes: rawBytes, mimeType };
+    } finally {
+      file.dispose();
+    }
+  } catch {
+    return null;
+  }
+}
+
+export type ResolvedTrackArtwork =
+  | { kind: "cached"; filePath: string; contentType: "image/webp"; hash: string }
+  | { kind: "raw"; bytes: Buffer; contentType: string };
+
+/**
+ * Lazily extracts embedded (or eligible sidecar) artwork for a track on demand,
+ * caches WebP thumb/full variants to disk, persists `artwork_hash` & `artwork_source` to SQLite,
+ * and falls back to raw embedded bytes if WebP conversion fails.
+ */
+export async function resolveOrExtractTrackArtwork(
+  store: NativeLibraryStore,
+  volumeStatus: VolumeStatusMonitor | undefined,
+  options: {
+    trackId: number;
+    artworkDir: string;
+    size: "thumb" | "full";
+    resizeToWebp?: WebpResizer;
+  },
+): Promise<ResolvedTrackArtwork | null> {
+  const row = store.getTrackRowById(options.trackId);
+  if (row === undefined || row.excluded === 1) {
+    return null;
+  }
+
+  if (row.artwork_hash !== null) {
+    const existingPath = path.join(options.artworkDir, options.size, `${row.artwork_hash}.webp`);
+    if (existsSync(existingPath)) {
+      return {
+        kind: "cached",
+        filePath: existingPath,
+        contentType: "image/webp",
+        hash: row.artwork_hash,
+      };
+    }
+  }
+
+  if (volumeStatus !== undefined && !volumeStatus.isVolumeOnline(row.volume_path)) {
+    return null;
+  }
+
+  let extracted = extractEmbeddedArtworkFromFile(row.location);
+  let source: "embedded" | "sidecar" = "embedded";
+
+  if (extracted === null) {
+    const sidecarPath = resolveEligibleSidecarArtworkPath(store, path.dirname(row.location));
+    if (sidecarPath !== null && existsSync(sidecarPath)) {
+      try {
+        const bytes = readFileSync(sidecarPath);
+        const ext = path.extname(sidecarPath).toLowerCase();
+        const mimeType =
+          ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
+        extracted = { imageBytes: bytes, mimeType };
+        source = "sidecar";
+      } catch {
+        extracted = null;
+      }
+    }
+  }
+
+  if (extracted === null) {
+    return null;
+  }
+
+  try {
+    const hash = await cacheArtworkVariants({
+      artworkDir: options.artworkDir,
+      imageBytes: extracted.imageBytes,
+      resizeToWebp: options.resizeToWebp,
+    });
+    store.db
+      .prepare("UPDATE tracks SET artwork_hash = ?, artwork_source = ? WHERE id = ?")
+      .run(hash, source, row.id);
+    const cachedPath = path.join(options.artworkDir, options.size, `${hash}.webp`);
+    if (existsSync(cachedPath)) {
+      return {
+        kind: "cached",
+        filePath: cachedPath,
+        contentType: "image/webp",
+        hash,
+      };
+    }
+  } catch {
+    // Fall back to serving raw image bytes if ffmpeg WebP conversion fails on an unusual image
+  }
+
+  return {
+    kind: "raw",
+    bytes: extracted.imageBytes,
+    contentType: extracted.mimeType,
+  };
 }

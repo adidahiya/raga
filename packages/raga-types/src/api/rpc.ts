@@ -187,7 +187,11 @@ export interface UtilityRpcRequestMap {
     outputFilepath: string;
     selectedPlaylistIds?: number[];
   };
-  [UtilityRpcChannel.TRACKS_UPDATE_TAGS]: { trackIds: number[]; patch: TrackTagPatch };
+  [UtilityRpcChannel.TRACKS_UPDATE_TAGS]: {
+    trackIds: number[];
+    patch: TrackTagPatch;
+    userEmail?: string;
+  };
   [UtilityRpcChannel.TRACKS_REPLACE_ARTWORK]: {
     trackId: number;
     imageBytesBase64: string;

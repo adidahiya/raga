@@ -1,5 +1,9 @@
 import { Button, Separator } from "@adahiya/raga-design-system";
-import { ClientEventChannel, type TrackDefinition } from "@adahiya/raga-types";
+import {
+  ClientEventChannel,
+  type SelectedCollectionId,
+  type TrackDefinition,
+} from "@adahiya/raga-types";
 import classNames from "classnames";
 import { useCallback } from "react";
 import { IoFolderOpen } from "react-icons/io5";
@@ -15,6 +19,12 @@ export default function TrackRowContextMenu({
   track: TrackDefinition | undefined;
   close: () => void;
 }) {
+  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
+  const playlistsById = appStore.use.playlistsById();
+  const playlistIdsByTrackId = appStore.use.playlistIdsByTrackId();
+  const selectedCollectionId = appStore.use.selectedCollectionId();
+  const setSelectedCollectionId = appStore.use.setSelectedCollectionId();
+
   const libraryPlaylists = appStore.use.libraryPlaylists();
   const libraryPlaylistsContainingTrack = appStore.use.libraryPlaylistsContainingTrack();
   const selectedPlaylistId = appStore.use.selectedPlaylistId();
@@ -31,35 +41,84 @@ export default function TrackRowContextMenu({
     close();
   };
 
-  if (track === undefined || libraryPlaylists === undefined) {
+  if (track === undefined) {
     return undefined;
   }
 
-  const playlistsContainingThisTrack = libraryPlaylistsContainingTrack[track["Track ID"]];
-  const showInPlaylistItems =
-    playlistsContainingThisTrack === undefined ||
-    playlistsContainingThisTrack.size === 0 ? undefined : (
-      <>
-        <Separator orientation="horizontal" />
-        <span className={classNames("truncate text-caption text-text-muted", styles.trackName)}>
-          Show in playlist
-        </span>
-        <div className={classNames("flex items-center", styles.playlistLinksMenuSection)}>
-          <ul className={classNames("flex flex-col gap-0", styles.playlistLinksList)}>
-            {/* TODO: nest playlists according to depth */}
-            {[...playlistsContainingThisTrack]
-              .filter((playlistID) => playlistID !== selectedPlaylistId)
-              .map((playlistID) => (
-                <ShowTrackInPlaylistMenuItem
-                  key={playlistID}
-                  playlistID={playlistID}
-                  close={close}
-                />
+  const isNative = nativeLibraryStatus === "ready" && Object.keys(playlistsById).length > 0;
+  let showInPlaylistItems: React.ReactNode;
+
+  if (isNative) {
+    const memberIds = (playlistIdsByTrackId[track["Track ID"]] as number[] | undefined) ?? [];
+    const currentPlId = selectedCollectionId.startsWith("playlist:")
+      ? Number(selectedCollectionId.slice("playlist:".length))
+      : undefined;
+    const otherPlaylists = memberIds
+      .filter((id) => id !== currentPlId && id in playlistsById)
+      .map((id) => playlistsById[id]);
+
+    if (otherPlaylists.length > 0) {
+      showInPlaylistItems = (
+        <>
+          <Separator orientation="horizontal" />
+          <span className={classNames("truncate text-caption text-text-muted", styles.trackName)}>
+            Show in playlist
+          </span>
+          <div className={classNames("flex items-center", styles.playlistLinksMenuSection)}>
+            <ul className={classNames("flex flex-col gap-0", styles.playlistLinksList)}>
+              {otherPlaylists.map((pl) => (
+                <li
+                  key={pl.id}
+                  role="menuitem"
+                  tabIndex={0}
+                  onClick={() => {
+                    setSelectedCollectionId(`playlist:${String(pl.id)}` as SelectedCollectionId);
+                    close();
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      setSelectedCollectionId(`playlist:${String(pl.id)}` as SelectedCollectionId);
+                      close();
+                    }
+                  }}
+                  className={styles.playlistLinkListItem}
+                >
+                  {pl.name}
+                </li>
               ))}
-          </ul>
-        </div>
-      </>
-    );
+            </ul>
+          </div>
+        </>
+      );
+    }
+  } else if (libraryPlaylists !== undefined) {
+    const playlistsContainingThisTrack = libraryPlaylistsContainingTrack[track["Track ID"]];
+    if (playlistsContainingThisTrack !== undefined && playlistsContainingThisTrack.size > 0) {
+      showInPlaylistItems = (
+        <>
+          <Separator orientation="horizontal" />
+          <span className={classNames("truncate text-caption text-text-muted", styles.trackName)}>
+            Show in playlist
+          </span>
+          <div className={classNames("flex items-center", styles.playlistLinksMenuSection)}>
+            <ul className={classNames("flex flex-col gap-0", styles.playlistLinksList)}>
+              {/* TODO: nest playlists according to depth */}
+              {[...playlistsContainingThisTrack]
+                .filter((playlistID) => playlistID !== selectedPlaylistId)
+                .map((playlistID) => (
+                  <ShowTrackInPlaylistMenuItem
+                    key={playlistID}
+                    playlistID={playlistID}
+                    close={close}
+                  />
+                ))}
+            </ul>
+          </div>
+        </>
+      );
+    }
+  }
 
   return (
     <div role="menu" className="flex flex-col gap-0">

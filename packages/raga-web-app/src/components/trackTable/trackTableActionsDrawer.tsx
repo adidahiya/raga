@@ -6,12 +6,23 @@ import {
   Progress,
   Separator,
   Spinner,
+  toast,
 } from "@adahiya/raga-design-system";
-import type { TrackDefinition } from "@adahiya/raga-types";
+import { type NativePlaylist, type TrackDefinition, UtilityRpcChannel } from "@adahiya/raga-types";
 import classNames from "classnames";
 import { AnimatePresence, motion } from "motion/react";
-import { memo, useCallback } from "react";
-import { IoClose, IoPricetagOutline, IoPulse, IoStop } from "react-icons/io5";
+import { memo, useCallback, useMemo } from "react";
+import {
+  IoArrowDown,
+  IoArrowUp,
+  IoClose,
+  IoCreateOutline,
+  IoPricetagOutline,
+  IoPulse,
+  IoRefreshOutline,
+  IoStop,
+  IoTrashOutline,
+} from "react-icons/io5";
 
 import { appStore } from "../../store/appStore";
 import { isAnalysisQueueActive } from "../../store/slices/audioAnalyzerSlice";
@@ -84,6 +95,125 @@ export const TrackTableActionsDrawer = memo(function TrackTableActionsDrawer({
   const cancelAnalysisQueue = appStore.use.cancelAnalysisQueue();
   const cancelGenreFetchQueue = appStore.use.cancelGenreFetchQueue();
   const getTrackDef = appStore.use.getTrackDef();
+  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
+  const selectedCollectionId = appStore.use.selectedCollectionId();
+  const playlistsById = appStore.use.playlistsById();
+  const setInspectorOpen = appStore.use.setInspectorOpen();
+
+  const manualPlaylists = useMemo(
+    () =>
+      Object.values(playlistsById)
+        .filter((p) => p.kind === "manual")
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+    [playlistsById],
+  );
+
+  const activeManualPlaylist: NativePlaylist | undefined = useMemo(() => {
+    if (!selectedCollectionId.startsWith("playlist:")) {
+      return undefined;
+    }
+    const id = Number(selectedCollectionId.slice("playlist:".length));
+    const pl = playlistsById[id] as NativePlaylist | undefined;
+    return pl?.kind === "manual" ? pl : undefined;
+  }, [selectedCollectionId, playlistsById]);
+
+  const isRemovedView = selectedCollectionId === "virtual:removed";
+  const isNativeReady = nativeLibraryStatus === "ready";
+
+  const handleAddToPlaylist = useCallback(
+    async (playlistId: number) => {
+      if (selectedTrackIds.length === 0) {
+        return;
+      }
+      const api = window.api as {
+        request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
+      };
+      if (typeof api.request === "function") {
+        await api.request(UtilityRpcChannel.PLAYLISTS_ADD_TRACKS, {
+          playlistId,
+          trackIds: selectedTrackIds,
+        });
+        toast.success(`Added ${formatTrackCount(selectedTrackIds.length)} to playlist`);
+      }
+    },
+    [selectedTrackIds],
+  );
+
+  const handleRemoveFromPlaylist = useCallback(async () => {
+    if (activeManualPlaylist === undefined || selectedTrackIds.length === 0) {
+      return;
+    }
+    const api = window.api as {
+      request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
+    };
+    if (typeof api.request === "function") {
+      await api.request(UtilityRpcChannel.PLAYLISTS_REMOVE_TRACKS, {
+        playlistId: activeManualPlaylist.id,
+        trackIds: selectedTrackIds,
+      });
+      onClearSelection();
+      toast.success(`Removed ${formatTrackCount(selectedTrackIds.length)} from playlist`);
+    }
+  }, [activeManualPlaylist, selectedTrackIds, onClearSelection]);
+
+  const handleReorderTrack = useCallback(
+    async (direction: -1 | 1) => {
+      if (activeManualPlaylist === undefined || selectedTrackIds.length !== 1) {
+        return;
+      }
+      const trackId = selectedTrackIds[0];
+      const idx = activeManualPlaylist.trackIds.indexOf(trackId);
+      const targetIdx = idx + direction;
+      if (idx < 0 || targetIdx < 0 || targetIdx >= activeManualPlaylist.trackIds.length) {
+        return;
+      }
+      const nextIds = [...activeManualPlaylist.trackIds];
+      const [moved] = nextIds.splice(idx, 1);
+      nextIds.splice(targetIdx, 0, moved);
+      const api = window.api as {
+        request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
+      };
+      if (typeof api.request === "function") {
+        await api.request(UtilityRpcChannel.PLAYLISTS_REORDER_TRACKS, {
+          playlistId: activeManualPlaylist.id,
+          trackIds: nextIds,
+        });
+      }
+    },
+    [activeManualPlaylist, selectedTrackIds],
+  );
+
+  const handleRemoveFromLibrary = useCallback(async () => {
+    if (selectedTrackIds.length === 0) {
+      return;
+    }
+    const api = window.api as {
+      request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
+    };
+    if (typeof api.request === "function") {
+      await api.request(UtilityRpcChannel.TRACKS_REMOVE_FROM_LIBRARY, {
+        trackIds: selectedTrackIds,
+      });
+      onClearSelection();
+      toast.success(`Moved ${formatTrackCount(selectedTrackIds.length)} to Removed`);
+    }
+  }, [selectedTrackIds, onClearSelection]);
+
+  const handleRestoreToLibrary = useCallback(async () => {
+    if (selectedTrackIds.length === 0) {
+      return;
+    }
+    const api = window.api as {
+      request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
+    };
+    if (typeof api.request === "function") {
+      await api.request(UtilityRpcChannel.TRACKS_RESTORE_TO_LIBRARY, {
+        trackIds: selectedTrackIds,
+      });
+      onClearSelection();
+      toast.success(`Restored ${formatTrackCount(selectedTrackIds.length)} to Library`);
+    }
+  }, [selectedTrackIds, onClearSelection]);
 
   const isAnalysisActive = isAnalysisQueueActive(analysisQueue);
   const isGenreFetchActive = isGenreFetchQueueActive(genreFetchQueue);
@@ -207,7 +337,110 @@ export const TrackTableActionsDrawer = memo(function TrackTableActionsDrawer({
                   </SimpleTooltip>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {isNativeReady && (
+                    <>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        aria-label="Edit Tags"
+                        onClick={() => {
+                          setInspectorOpen(true);
+                        }}
+                      >
+                        <IoCreateOutline size={14} />
+                        <span>Edit Tags</span>
+                      </Button>
+
+                      {!isRemovedView && manualPlaylists.length > 0 && (
+                        <select
+                          aria-label="Add selected tracks to playlist"
+                          className="h-7 rounded border border-border-default bg-surface-1 px-2 text-body-xs text-text-primary"
+                          defaultValue=""
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val !== "") {
+                              void handleAddToPlaylist(Number(val));
+                              e.target.value = "";
+                            }
+                          }}
+                        >
+                          <option value="">Add to playlist...</option>
+                          {manualPlaylists.map((pl) => (
+                            <option key={pl.id} value={String(pl.id)}>
+                              {pl.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
+                      {activeManualPlaylist !== undefined && (
+                        <>
+                          {selectedTrackIds.length === 1 && (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                aria-label="Move track up"
+                                onClick={() => {
+                                  void handleReorderTrack(-1);
+                                }}
+                              >
+                                <IoArrowUp size={14} />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                aria-label="Move track down"
+                                onClick={() => {
+                                  void handleReorderTrack(1);
+                                }}
+                              >
+                                <IoArrowDown size={14} />
+                              </Button>
+                            </>
+                          )}
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            aria-label="Remove from Playlist"
+                            onClick={() => {
+                              void handleRemoveFromPlaylist();
+                            }}
+                          >
+                            <span>Remove from Playlist</span>
+                          </Button>
+                        </>
+                      )}
+
+                      {isRemovedView ? (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          aria-label="Restore to Library"
+                          onClick={() => {
+                            void handleRestoreToLibrary();
+                          }}
+                        >
+                          <IoRefreshOutline size={14} />
+                          <span>Restore</span>
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          aria-label="Remove from Library"
+                          onClick={() => {
+                            void handleRemoveFromLibrary();
+                          }}
+                        >
+                          <IoTrashOutline size={14} />
+                          <span>Remove</span>
+                        </Button>
+                      )}
+                    </>
+                  )}
+
                   <SimpleTooltip
                     label={fetchGenresTooltip}
                     disabled={!fetchGenresButtonDisabled}
