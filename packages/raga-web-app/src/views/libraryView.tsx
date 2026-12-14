@@ -1,6 +1,6 @@
 import { Card, Separator } from "@adahiya/raga-design-system";
 import classNames from "classnames";
-import { memo, useCallback } from "react";
+import { memo, useCallback, useEffect } from "react";
 import { IoList } from "react-icons/io5";
 import { Panel, PanelGroup } from "react-resizable-panels";
 
@@ -10,8 +10,10 @@ import { AudioPlayerControls } from "../components/audioPlayer/audioPlayerContro
 import { AudioPlayerNowPlaying } from "../components/audioPlayer/audioPlayerNowPlaying";
 import { ResizeHandle } from "../components/common";
 import EmptyState from "../components/common/emptyState";
+import { TrackInspectorPanel } from "../components/inspector/trackInspectorPanel";
 import AudioAnalyzerStatus from "../components/library/audioAnalyzerStatus";
 import AudioFilesServerControls from "../components/library/audioFilesServerControls";
+import { NativeSidebarSection } from "../components/nativeLibrary/nativeSidebarSection";
 import PlaylistTable from "../components/playlistTable/playlistTable";
 import TrackTable from "../components/trackTable/trackTable";
 import { useMasterPlaylist } from "../hooks";
@@ -20,7 +22,31 @@ import { appStore } from "../store/appStore";
 import styles from "./libraryView.module.scss";
 
 export default function LibraryView() {
+  const legacyLibrary = appStore.use.library();
+  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
+  const tracksById = appStore.use.tracksById();
+  const playlistsById = appStore.use.playlistsById();
+  const isInspectorOpen = appStore.use.isInspectorOpen();
   const setSelectedPlaylistId = appStore.use.setSelectedPlaylistId();
+  const toggleInspector = appStore.use.toggleInspector();
+
+  const hasNativeLibrary =
+    nativeLibraryStatus === "ready" &&
+    (Object.keys(tracksById).length > 0 || Object.keys(playlistsById).length > 0);
+  const showLegacyPlaylists = legacyLibrary !== undefined && !hasNativeLibrary;
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        toggleInspector();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [toggleInspector]);
 
   const handlePlaylistSelect = useCallback(
     (playlistIds: string[]) => {
@@ -40,20 +66,49 @@ export default function LibraryView() {
         <Separator orientation="horizontal" />
         <AudioPlayer />
         <Separator orientation="horizontal" />
-        <PanelGroup direction="horizontal">
-          <Panel className={styles.librarySidebar} defaultSize={20} minSize={20} maxSize={40}>
-            <PlaylistTable
-              selectionMode="single"
-              onSelect={handlePlaylistSelect}
-              className="min-h-0 flex-1"
-            />
-            <LibrarySidebarFooter />
-          </Panel>
-          <ResizeHandle />
-          <Panel minSize={30}>
-            <LibraryTrackTablePanel />
-          </Panel>
-        </PanelGroup>
+        <div className="flex min-h-0 flex-1">
+          <PanelGroup direction="horizontal" className="min-w-0 flex-1">
+            <Panel
+              id="library-left-sidebar"
+              order={1}
+              className={styles.librarySidebar}
+              defaultSize={22}
+              minSize={16}
+              maxSize={40}
+            >
+              <NativeSidebarSection />
+              {showLegacyPlaylists && (
+                <>
+                  <Separator orientation="horizontal" />
+                  <PlaylistTable
+                    selectionMode="single"
+                    onSelect={handlePlaylistSelect}
+                    className="min-h-0 flex-1"
+                  />
+                </>
+              )}
+              <LibrarySidebarFooter />
+            </Panel>
+            <ResizeHandle />
+            <Panel id="library-track-table" order={2} minSize={30}>
+              <LibraryTrackTablePanel />
+            </Panel>
+            {isInspectorOpen && (
+              <>
+                <ResizeHandle />
+                <Panel
+                  id="library-right-inspector"
+                  order={3}
+                  defaultSize={22}
+                  minSize={16}
+                  maxSize={40}
+                >
+                  <TrackInspectorPanel />
+                </Panel>
+              </>
+            )}
+          </PanelGroup>
+        </div>
       </div>
     </Card>
   );
@@ -78,8 +133,9 @@ LibraryAudioPlayerHeader.displayName = "LibraryAudioPlayerHeader";
 
 const LibraryTrackTablePanel = memo(function LibraryTrackTablePanel() {
   const selectedPlaylistId = appStore.use.selectedPlaylistId();
+  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
 
-  if (selectedPlaylistId === undefined) {
+  if (selectedPlaylistId === undefined && nativeLibraryStatus !== "ready") {
     return (
       <EmptyState
         className={styles.emptyState}
@@ -90,14 +146,22 @@ const LibraryTrackTablePanel = memo(function LibraryTrackTablePanel() {
     );
   }
 
-  return <TrackTable playlistId={selectedPlaylistId} />;
+  return <TrackTable playlistId={selectedPlaylistId ?? "virtual:all"} />;
 });
 LibraryTrackTablePanel.displayName = "LibraryTrackTablePanel";
 
 const LibrarySidebarFooter = memo(function LibrarySidebarFooter() {
   const masterPlaylist = useMasterPlaylist();
+  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
+  const tracksById = appStore.use.tracksById();
+  const nativeTrackCount = Object.keys(tracksById).length;
 
-  if (masterPlaylist === undefined) {
+  const totalTrackCount =
+    nativeLibraryStatus === "ready" && nativeTrackCount > 0
+      ? nativeTrackCount
+      : masterPlaylist?.["Playlist Items"].length;
+
+  if (totalTrackCount === undefined) {
     return undefined;
   }
 
@@ -115,9 +179,7 @@ const LibrarySidebarFooter = memo(function LibrarySidebarFooter() {
       <div className={styles.sidebarFooterItem}>
         <div className="flex items-center justify-between">
           <span className="truncate text-body-sm text-text-muted">Total # tracks</span>
-          <span className="truncate text-body-sm">
-            {formatStatNumber(masterPlaylist["Playlist Items"].length)}
-          </span>
+          <span className="truncate text-body-sm">{formatStatNumber(totalTrackCount)}</span>
         </div>
       </div>
     </div>

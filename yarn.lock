@@ -55,6 +55,7 @@ __metadata:
     typescript: "npm:^5.9.3"
     vite: "npm:^7.3.0"
     vite-plugin-html-config: "npm:^2.0.2"
+    vitest: "npm:^3.2.4"
   languageName: unknown
   linkType: soft
 

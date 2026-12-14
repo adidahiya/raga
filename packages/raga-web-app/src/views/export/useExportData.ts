@@ -1,9 +1,17 @@
-import type { PlaylistDefinition, SwinsianTrackDefinition } from "@adahiya/raga-types";
+import { toast } from "@adahiya/raga-design-system";
+import type {
+  NativePlaylist,
+  NativeTrack,
+  PlaylistDefinition,
+  SwinsianTrackDefinition,
+} from "@adahiya/raga-types";
+import { UtilityRpcChannel } from "@adahiya/raga-types";
+import { call } from "effection";
 import { useCallback, useMemo, useRef, useState } from "react";
 
 import { useOperationCallback } from "../../hooks";
+import { useHasNativeLibrary } from "../../hooks/useHasNativeLibrary";
 import { appStore } from "../../store/appStore";
-import { useLibraryOrThrow } from "../../store/useLibraryOrThrow";
 
 export interface ExportPlaylistNode {
   id: string;
@@ -11,6 +19,7 @@ export interface ExportPlaylistNode {
   parentId: string | undefined;
   parentName: string | undefined;
   isFolder: boolean;
+  isSmart: boolean;
   trackCount: number;
   trackIds: number[];
   minBpm: number | undefined;
@@ -19,7 +28,6 @@ export interface ExportPlaylistNode {
   missingGenreCount: number;
   children: ExportPlaylistNode[];
   leafIds: string[];
-  playlistDef: PlaylistDefinition;
 }
 
 export interface BpmBucket {
@@ -55,10 +63,19 @@ export interface ExportStats {
   topGenres: GenreCount[];
 }
 
+export interface ExportTrackMeta {
+  id: number;
+  bpm: number | undefined;
+  genre: string | undefined;
+  durationMs: number | undefined;
+  sizeBytes: number | undefined;
+}
+
 export interface UseExportDataResult {
+  hasNativeLibrary: boolean;
   libraryInputFilepath: string | undefined;
   libraryOutputFilepath: string | undefined;
-  libraryWriteState: "none" | "ready" | "busy";
+  isBusy: boolean;
   selectedPlaylistIds: string[];
   selectedIdSet: Set<string>;
   playlistTree: ExportPlaylistNode[];
@@ -121,6 +138,72 @@ function getStringGenre(track: SwinsianTrackDefinition): string | undefined {
   return undefined;
 }
 
+export function swinsianTracksToExportMeta(
+  tracks: Record<number, SwinsianTrackDefinition>,
+): Record<number, ExportTrackMeta> {
+  const result: Record<number, ExportTrackMeta> = {};
+  for (const track of Object.values(tracks)) {
+    result[track["Track ID"]] = {
+      id: track["Track ID"],
+      bpm: getNumericBpm(track),
+      genre: getStringGenre(track),
+      durationMs: typeof track["Total Time"] === "number" ? track["Total Time"] : undefined,
+      sizeBytes: typeof track.Size === "number" ? track.Size : undefined,
+    };
+  }
+  return result;
+}
+
+export function nativeTracksToExportMeta(
+  tracksById: Record<number, NativeTrack>,
+): Record<number, ExportTrackMeta> {
+  const result: Record<number, ExportTrackMeta> = {};
+  for (const track of Object.values(tracksById)) {
+    result[track.id] = {
+      id: track.id,
+      bpm: track.bpm !== null && track.bpm > 0 ? track.bpm : undefined,
+      genre: track.genre.trim().length > 0 ? track.genre.trim() : undefined,
+      durationMs: track.durationMs ?? undefined,
+      sizeBytes: track.fileSize ?? undefined,
+    };
+  }
+  return result;
+}
+
+function computeNodeTrackMetrics(
+  trackIds: number[],
+  tracks: Record<number, ExportTrackMeta>,
+): {
+  minBpm: number | undefined;
+  maxBpm: number | undefined;
+  missingBpmCount: number;
+  missingGenreCount: number;
+} {
+  let minBpm: number | undefined;
+  let maxBpm: number | undefined;
+  let missingBpmCount = 0;
+  let missingGenreCount = 0;
+
+  for (const trackId of trackIds) {
+    const track = tracks[trackId];
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    if (!track) {
+      continue;
+    }
+    if (track.bpm === undefined) {
+      missingBpmCount++;
+    } else {
+      minBpm = minBpm === undefined ? track.bpm : Math.min(minBpm, track.bpm);
+      maxBpm = maxBpm === undefined ? track.bpm : Math.max(maxBpm, track.bpm);
+    }
+    if (track.genre === undefined) {
+      missingGenreCount++;
+    }
+  }
+
+  return { minBpm, maxBpm, missingBpmCount, missingGenreCount };
+}
+
 export function buildPlaylistTree(
   playlists: PlaylistDefinition[],
   tracks: Record<number, SwinsianTrackDefinition>,
@@ -131,6 +214,7 @@ export function buildPlaylistTree(
   folderCount: number;
   nodeById: Map<string, ExportPlaylistNode>;
 } {
+  const trackMeta = swinsianTracksToExportMeta(tracks);
   const playlistDefs = playlists.filter((p) => !p.Master && p.Name !== "Music");
   const childrenMap = new Map<string, PlaylistDefinition[]>();
 
@@ -158,28 +242,10 @@ export function buildPlaylistTree(
       ? Array.from(new Set(children.flatMap((c) => c.trackIds)))
       : def["Playlist Items"].map((item) => item["Track ID"]);
 
-    let minBpm: number | undefined;
-    let maxBpm: number | undefined;
-    let missingBpmCount = 0;
-    let missingGenreCount = 0;
-
-    for (const trackId of trackIds) {
-      const track = tracks[trackId];
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-      if (!track) {
-        continue;
-      }
-      const bpm = getNumericBpm(track);
-      if (bpm === undefined) {
-        missingBpmCount++;
-      } else {
-        minBpm = minBpm === undefined ? bpm : Math.min(minBpm, bpm);
-        maxBpm = maxBpm === undefined ? bpm : Math.max(maxBpm, bpm);
-      }
-      if (getStringGenre(track) === undefined) {
-        missingGenreCount++;
-      }
-    }
+    const { minBpm, maxBpm, missingBpmCount, missingGenreCount } = computeNodeTrackMetrics(
+      trackIds,
+      trackMeta,
+    );
 
     const leafIds = isFolder ? children.flatMap((c) => c.leafIds) : [id];
 
@@ -189,6 +255,7 @@ export function buildPlaylistTree(
       parentId: def["Parent Persistent ID"],
       parentName,
       isFolder,
+      isSmart: false,
       trackCount: trackIds.length,
       trackIds,
       minBpm,
@@ -197,7 +264,6 @@ export function buildPlaylistTree(
       missingGenreCount,
       children,
       leafIds,
-      playlistDef: def,
     };
 
     builtById.set(id, node);
@@ -224,30 +290,128 @@ export function buildPlaylistTree(
   };
 }
 
+export function buildNativePlaylistTree(
+  playlistsById: Record<number, NativePlaylist>,
+  tracksById: Record<number, NativeTrack>,
+): {
+  playlistTree: ExportPlaylistNode[];
+  leafPlaylists: ExportPlaylistNode[];
+  topLevelFolders: ExportPlaylistNode[];
+  folderCount: number;
+  nodeById: Map<string, ExportPlaylistNode>;
+} {
+  const trackMeta = nativeTracksToExportMeta(tracksById);
+  const childrenByParent = new Map<number | null, NativePlaylist[]>();
+
+  for (const pl of Object.values(playlistsById)) {
+    const parentKey = pl.parentId !== null && pl.parentId in playlistsById ? pl.parentId : null;
+    const list = childrenByParent.get(parentKey) ?? [];
+    list.push(pl);
+    childrenByParent.set(parentKey, list);
+  }
+
+  for (const list of childrenByParent.values()) {
+    list.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
+  }
+
+  const visited = new Set<number>();
+  const leaves: ExportPlaylistNode[] = [];
+  let folderCount = 0;
+  const builtById = new Map<string, ExportPlaylistNode>();
+
+  const buildNode = (pl: NativePlaylist, parentName?: string): ExportPlaylistNode => {
+    visited.add(pl.id);
+    const id = String(pl.id);
+    const rawChildren = (childrenByParent.get(pl.id) ?? []).filter((c) => !visited.has(c.id));
+    const isFolder = pl.kind === "folder" || rawChildren.length > 0;
+    const children = rawChildren.map((child) => buildNode(child, pl.name));
+
+    const trackIds = isFolder
+      ? Array.from(new Set(children.flatMap((c) => c.trackIds)))
+      : pl.trackIds;
+
+    const { minBpm, maxBpm, missingBpmCount, missingGenreCount } = computeNodeTrackMetrics(
+      trackIds,
+      trackMeta,
+    );
+
+    const leafIds = isFolder ? children.flatMap((c) => c.leafIds) : [id];
+
+    const node: ExportPlaylistNode = {
+      id,
+      name: pl.name,
+      parentId:
+        pl.parentId !== null && pl.parentId in playlistsById ? String(pl.parentId) : undefined,
+      parentName,
+      isFolder,
+      isSmart: pl.kind === "smart",
+      trackCount: trackIds.length,
+      trackIds,
+      minBpm,
+      maxBpm,
+      missingBpmCount,
+      missingGenreCount,
+      children,
+      leafIds,
+    };
+
+    builtById.set(id, node);
+    if (isFolder) {
+      folderCount++;
+    } else {
+      leaves.push(node);
+    }
+    return node;
+  };
+
+  const roots = (childrenByParent.get(null) ?? [])
+    .filter((pl) => !visited.has(pl.id))
+    .map((pl) => buildNode(pl));
+
+  const topLevelFolders = roots.filter((node) => node.isFolder && node.leafIds.length > 0);
+
+  return {
+    playlistTree: roots,
+    leafPlaylists: leaves,
+    topLevelFolders,
+    folderCount,
+    nodeById: builtById,
+  };
+}
+
 export function computeExportStats(
-  tracks: Record<number, SwinsianTrackDefinition>,
+  tracks: Record<number, SwinsianTrackDefinition> | Record<number, ExportTrackMeta>,
   leafPlaylists: ExportPlaylistNode[],
   folderCount: number,
   selectedPlaylistIds: string[],
 ): ExportStats {
+  const firstValue = Object.values(tracks)[0] as
+    | SwinsianTrackDefinition
+    | ExportTrackMeta
+    | undefined;
+  const trackMeta: Record<number, ExportTrackMeta> =
+    firstValue !== undefined && "Track ID" in firstValue
+      ? swinsianTracksToExportMeta(tracks as Record<number, SwinsianTrackDefinition>)
+      : (tracks as Record<number, ExportTrackMeta>);
+
   const isExportingAll = selectedPlaylistIds.length === 0;
   const selectedIdSet = new Set(selectedPlaylistIds);
   const activeLeaves = isExportingAll
     ? leafPlaylists
     : leafPlaylists.filter((leaf) => selectedIdSet.has(leaf.id));
 
-  const trackMap = new Map<number, SwinsianTrackDefinition>();
+  const trackMap = new Map<number, ExportTrackMeta>();
   if (isExportingAll) {
-    for (const track of Object.values(tracks)) {
-      trackMap.set(track["Track ID"], track);
+    for (const track of Object.values(trackMeta)) {
+      trackMap.set(track.id, track);
     }
   } else {
     for (const leaf of activeLeaves) {
       for (const trackId of leaf.trackIds) {
-        const track = tracks[trackId];
+        const track = trackMeta[trackId];
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         if (track) {
-          trackMap.set(track["Track ID"], track);
+          trackMap.set(track.id, track);
         }
       }
     }
@@ -272,27 +436,25 @@ export function computeExportStats(
   ];
 
   for (const track of exportTracks) {
-    if (typeof track["Total Time"] === "number") {
-      totalDurationMs += track["Total Time"];
+    if (track.durationMs !== undefined) {
+      totalDurationMs += track.durationMs;
     }
-    if (typeof track.Size === "number") {
-      totalSizeBytes += track.Size;
+    if (track.sizeBytes !== undefined) {
+      totalSizeBytes += track.sizeBytes;
     }
-    const bpm = getNumericBpm(track);
-    if (bpm !== undefined) {
+    if (track.bpm !== undefined) {
       tracksWithBpm++;
-      bpmSum += bpm;
-      minBpm = minBpm === undefined ? bpm : Math.min(minBpm, bpm);
-      maxBpm = maxBpm === undefined ? bpm : Math.max(maxBpm, bpm);
-      const bucket = bucketDefs.find((b) => bpm >= b.min && bpm < b.max);
+      bpmSum += track.bpm;
+      minBpm = minBpm === undefined ? track.bpm : Math.min(minBpm, track.bpm);
+      maxBpm = maxBpm === undefined ? track.bpm : Math.max(maxBpm, track.bpm);
+      const bucket = bucketDefs.find((b) => track.bpm! >= b.min && track.bpm! < b.max);
       if (bucket) {
         bucket.count++;
       }
     }
-    const genre = getStringGenre(track);
-    if (genre !== undefined) {
+    if (track.genre !== undefined) {
       tracksWithGenre++;
-      genreCounts.set(genre, (genreCounts.get(genre) ?? 0) + 1);
+      genreCounts.set(track.genre, (genreCounts.get(track.genre) ?? 0) + 1);
     }
   }
 
@@ -321,7 +483,7 @@ export function computeExportStats(
     totalPlaylistCount: leafPlaylists.length,
     folderCount,
     trackCount,
-    totalLibraryTrackCount: Object.keys(tracks).length,
+    totalLibraryTrackCount: Object.keys(trackMeta).length,
     totalDurationMs,
     totalSizeBytes,
     tracksWithBpm,
@@ -339,7 +501,10 @@ export function computeExportStats(
 }
 
 export function useExportData(): UseExportDataResult {
-  const library = useLibraryOrThrow();
+  const hasNativeLibrary = useHasNativeLibrary();
+  const library = appStore.use.library();
+  const tracksById = appStore.use.tracksById();
+  const playlistsById = appStore.use.playlistsById();
   const libraryInputFilepath = appStore.use.libraryInputFilepath();
   const libraryOutputFilepath = appStore.use.libraryOutputFilepath();
   const setLibraryOutputFilepath = appStore.use.setLibraryOutputFilepath();
@@ -349,13 +514,23 @@ export function useExportData(): UseExportDataResult {
   const setSelectedPlaylistIds = appStore.use.setSelectedPlaylistIdsForExport();
 
   const isCompletingRef = useRef(false);
+  const [isNativeExporting, setIsNativeExporting] = useState(false);
   const [isExportComplete, setIsExportComplete] = useState(false);
   const [lastExportedAt, setLastExportedAt] = useState<Date | undefined>(undefined);
 
-  const { playlistTree, leafPlaylists, topLevelFolders, folderCount, nodeById } = useMemo(
-    () => buildPlaylistTree(library.Playlists, library.Tracks),
-    [library],
-  );
+  const { playlistTree, leafPlaylists, topLevelFolders, folderCount, nodeById } = useMemo(() => {
+    if (hasNativeLibrary) {
+      return buildNativePlaylistTree(playlistsById, tracksById);
+    }
+    return buildPlaylistTree(library?.Playlists ?? [], library?.Tracks ?? {});
+  }, [hasNativeLibrary, playlistsById, tracksById, library]);
+
+  const trackMeta = useMemo(() => {
+    if (hasNativeLibrary) {
+      return nativeTracksToExportMeta(tracksById);
+    }
+    return swinsianTracksToExportMeta(library?.Tracks ?? {});
+  }, [hasNativeLibrary, tracksById, library]);
 
   const selectedPlaylistIds = useMemo(
     () => storedPlaylistIds.filter((id) => nodeById.has(id)),
@@ -371,8 +546,8 @@ export function useExportData(): UseExportDataResult {
   );
 
   const stats = useMemo(
-    () => computeExportStats(library.Tracks, leafPlaylists, folderCount, selectedPlaylistIds),
-    [library.Tracks, leafPlaylists, folderCount, selectedPlaylistIds],
+    () => computeExportStats(trackMeta, leafPlaylists, folderCount, selectedPlaylistIds),
+    [trackMeta, leafPlaylists, folderCount, selectedPlaylistIds],
   );
 
   const handleTogglePlaylistOrFolder = useCallback(
@@ -443,6 +618,38 @@ export function useExportData(): UseExportDataResult {
       isCompletingRef.current = true;
       setIsExportComplete(false);
       try {
+        if (hasNativeLibrary) {
+          if (!libraryOutputFilepath?.trim()) {
+            toast.error("Choose an output XML file location first.");
+            return;
+          }
+          const api = window.api as {
+            request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
+          };
+          if (typeof api.request === "function") {
+            setIsNativeExporting(true);
+            try {
+              const numericIds = selectedPlaylistIds
+                .map((id) => Number(id))
+                .filter((n) => !Number.isNaN(n));
+              yield* call(() =>
+                api.request!(UtilityRpcChannel.LIBRARY_EXPORT_REKORDBOX_XML, {
+                  outputFilepath: libraryOutputFilepath,
+                  selectedPlaylistIds: numericIds.length > 0 ? numericIds : undefined,
+                }),
+              );
+              setIsExportComplete(true);
+              setLastExportedAt(new Date());
+              toast.success("Exported Rekordbox XML");
+            } catch (err) {
+              toast.error(`Export failed: ${err instanceof Error ? err.message : String(err)}`);
+            } finally {
+              setIsNativeExporting(false);
+            }
+          }
+          return;
+        }
+
         yield* writeModifiedLibrary();
         if (appStore.getState().libraryWriteState === "none") {
           setIsExportComplete(true);
@@ -452,13 +659,14 @@ export function useExportData(): UseExportDataResult {
         isCompletingRef.current = false;
       }
     },
-    [writeModifiedLibrary],
+    [hasNativeLibrary, libraryOutputFilepath, selectedPlaylistIds, writeModifiedLibrary],
   );
 
   return {
+    hasNativeLibrary,
     libraryInputFilepath,
     libraryOutputFilepath,
-    libraryWriteState,
+    isBusy: libraryWriteState === "busy" || isNativeExporting,
     selectedPlaylistIds,
     selectedIdSet,
     playlistTree,

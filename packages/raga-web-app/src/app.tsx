@@ -7,6 +7,7 @@ import styles from "./app.module.scss";
 import AppChrome from "./components/chrome/appChrome";
 import GlobalHotkeysDialog from "./components/globalHotkeysDialog";
 import LibraryLoader from "./components/library/libraryLoader";
+import { useNativeLibrarySync } from "./hooks/useNativeLibrarySync";
 import { appStore } from "./store/appStore";
 import ExportView from "./views/export";
 import LibraryView from "./views/libraryView";
@@ -29,6 +30,8 @@ export default function App({ useMockData = false }: AppProps) {
   const userThemePreference = appStore.use.userThemePreference();
   const workspaceMode = appStore.use.workspaceMode();
   const setUseMockData = appStore.use.setUseMockData();
+
+  useNativeLibrarySync();
 
   // Set mock data configuration on mount
   React.useEffect(() => {

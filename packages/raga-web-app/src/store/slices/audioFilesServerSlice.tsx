@@ -1,11 +1,13 @@
 import { toast } from "@adahiya/raga-design-system";
 import {
-  AudioFilesServerRoutes as ServerRoutes,
   type AudioFilesServerStartedEventPayload,
   ClientEventChannel,
   ServerEventChannel,
   type SupportedTagName,
   type TrackDefinition,
+  type TrackTagPatch,
+  UtilityRpcChannel,
+  type WriteAudioFileTagCompleteEventPayload,
   type WriteAudioFileTagOptions,
 } from "@adahiya/raga-types";
 import { call, type Operation, run } from "effection";
@@ -154,10 +156,9 @@ export const createAudioFilesServerSlice: AppStoreSliceCreator<
       if (res.ok) {
         const convertedFilePaths = (yield* call(() => res.json())) as Record<string, string>;
         const audioConvertedFileURLs: Record<number, string> = {};
-        for (const [trackID, filePath] of Object.entries(convertedFilePaths)) {
-          audioConvertedFileURLs[parseInt(trackID, 10)] = `${serverBaseURL}${
-            ServerRoutes.GET_CONVERTED_MP3
-          }/${encodeURIComponent(filePath)}`;
+        for (const trackID of Object.keys(convertedFilePaths)) {
+          audioConvertedFileURLs[parseInt(trackID, 10)] =
+            `${serverBaseURL}/converted/${encodeURIComponent(trackID)}`;
         }
         set({ audioConvertedFileURLs });
       }
@@ -184,9 +185,9 @@ export const createAudioFilesServerSlice: AppStoreSliceCreator<
             `[client] Successfully converted track ${trackID.toString()} to MP3 at: ${outputFilePath}`,
           );
 
-          const convertedFileURL = `${serverBaseURL}${
-            ServerRoutes.GET_CONVERTED_MP3
-          }/${encodeURIComponent(outputFilePath)}`;
+          const convertedFileURL = `${serverBaseURL}/converted/${encodeURIComponent(
+            trackID.toString(),
+          )}`;
           set((state) => {
             state.audioConvertedFileURLs[trackID] = convertedFileURL;
           });
@@ -207,23 +208,127 @@ export const createAudioFilesServerSlice: AppStoreSliceCreator<
     },
 
     writeAudioFileTag: function* (trackDef, tagName, newValue): Operation<void> {
-      const { userEmail } = get();
+      const stateSnapshot = get();
+      const { userEmail } = stateSnapshot;
       const trackID = trackDef["Track ID"];
 
-      window.api.send(ClientEventChannel.WRITE_AUDIO_FILE_TAG, {
+      if (stateSnapshot.nativeLibraryStatus === "ready" && trackID in stateSnapshot.tracksById) {
+        const patch: TrackTagPatch = {};
+        switch (tagName) {
+          case "BPM":
+            patch.bpm = typeof newValue === "number" ? newValue : null;
+            break;
+          case "Rating":
+            patch.rating = typeof newValue === "number" ? newValue : 0;
+            break;
+          case "Artist":
+            patch.artist = typeof newValue === "string" ? newValue : "";
+            break;
+          case "Album":
+            patch.album = typeof newValue === "string" ? newValue : "";
+            break;
+          case "Title":
+            patch.title = typeof newValue === "string" ? newValue : "";
+            break;
+          case "Genre":
+            patch.genre = typeof newValue === "string" ? newValue : "";
+            break;
+          default:
+            return;
+        }
+
+        const api = window.api as {
+          request?: (
+            channel: UtilityRpcChannel,
+            payload: unknown,
+          ) => Promise<{ errors: { trackId: number; message: string }[] }>;
+        };
+        if (typeof api.request !== "function") {
+          return;
+        }
+
+        try {
+          const res = yield* call(() =>
+            api.request!(UtilityRpcChannel.TRACKS_UPDATE_TAGS, {
+              trackIds: [trackID],
+              patch,
+              userEmail,
+            }),
+          );
+          if (res.errors.length > 0) {
+            throw new Error(res.errors[0].message);
+          }
+
+          log.info(
+            `[client] completed updating native '${tagName}' tag for track ${trackID.toString()}`,
+          );
+
+          set((draft) => {
+            if (!(trackID in draft.tracksById)) {
+              return;
+            }
+            const target = draft.tracksById[trackID];
+            if (patch.bpm !== undefined) {
+              target.bpm = patch.bpm;
+            }
+            if (patch.rating !== undefined) {
+              target.rating = patch.rating;
+            }
+            if (patch.artist !== undefined) {
+              target.artist = patch.artist;
+            }
+            if (patch.album !== undefined) {
+              target.album = patch.album;
+            }
+            if (patch.title !== undefined) {
+              target.title = patch.title;
+            }
+            if (patch.genre !== undefined) {
+              target.genre = patch.genre;
+              if (patch.genre.trim().length > 0) {
+                const idx = draft.libraryTrackIdsWithoutDiscogsGenres.indexOf(trackID);
+                if (idx !== -1) {
+                  draft.libraryTrackIdsWithoutDiscogsGenres.splice(idx, 1);
+                }
+              }
+            }
+          });
+        } catch (e) {
+          log.error(`[client] Failed to write native audio file tag: ${(e as Error).message}`);
+          throw e;
+        }
+        return;
+      }
+
+      const library = stateSnapshot.library;
+      const requestId = crypto.randomUUID();
+      const options = {
+        requestId,
         fileLocation: trackDef.Location,
         tagName,
         userEmail,
         value: newValue,
-      } satisfies WriteAudioFileTagOptions);
+      } satisfies WriteAudioFileTagOptions;
 
       try {
-        yield* call(
-          window.api.waitForResponse(
+        const response = yield* call(() => {
+          const pendingResponse = window.api.waitForResponse<WriteAudioFileTagCompleteEventPayload>(
             ServerEventChannel.WRITE_AUDIO_FILE_TAG_COMPLETE,
             WRITE_AUDIO_FILE_TAG_TIMEOUT,
-          ),
-        );
+            requestId,
+          )();
+          window.api.send(ClientEventChannel.WRITE_AUDIO_FILE_TAG, options);
+          return pendingResponse;
+        });
+        if (response.error !== undefined) {
+          throw new Error(response.error.message ?? "Failed to write audio file tag");
+        }
+        if (get().library !== library) {
+          const currentTrack = get().getTrackDef(trackID);
+          if (currentTrack?.Location !== trackDef.Location) {
+            return;
+          }
+        }
 
         log.info(`[client] completed updating '${tagName}' tag for track ${trackID.toString()}`);
 
@@ -246,6 +351,12 @@ export const createAudioFilesServerSlice: AppStoreSliceCreator<
               break;
             case "Genre":
               state.library!.Tracks[trackID].Genre = newValue as string | undefined;
+              if (typeof newValue === "string" && newValue.trim().length > 0) {
+                const idx = state.libraryTrackIdsWithoutDiscogsGenres.indexOf(trackID);
+                if (idx !== -1) {
+                  state.libraryTrackIdsWithoutDiscogsGenres.splice(idx, 1);
+                }
+              }
               break;
             default:
               return;
@@ -266,8 +377,14 @@ export const createAudioFilesServerSlice: AppStoreSliceCreator<
       }
 
       log.debug(`[client] getting Discogs genres for ${trackDef.Artist} - ${trackDef.Name}`);
-      const genres = yield* getDiscogsGenreTagsRequest(serverBaseURL, trackDef);
-      return genres;
+      const result = yield* getDiscogsGenreTagsRequest(serverBaseURL, trackDef);
+      if (result.status === "found") {
+        return result.genres;
+      }
+      if (result.status === "not_found") {
+        return [];
+      }
+      return undefined;
     },
   };
 };

@@ -20,11 +20,26 @@ import {
   createAudioPlayerSlice,
 } from "./slices/audioPlayerSlice";
 import {
+  createDiscogsGenreSlice,
+  type DiscogsGenreActions,
+  type DiscogsGenreState,
+} from "./slices/discogsGenreSlice";
+import {
   createExporterSlice,
   type ExporterActions,
   type ExporterState,
 } from "./slices/exporterSlice";
+import {
+  createInspectorSlice,
+  type InspectorActions,
+  type InspectorState,
+} from "./slices/inspectorSlice";
 import { createLibrarySlice, type LibraryActions, type LibraryState } from "./slices/librarySlice";
+import {
+  createNativeLibrarySlice,
+  type NativeLibraryActions,
+  type NativeLibraryState,
+} from "./slices/nativeLibrarySlice";
 import { createSidebarSlice, type SidebarActions, type SidebarState } from "./slices/sidebarSlice";
 import {
   createTrackTableSlice,
@@ -36,6 +51,11 @@ import {
   type UserSettingsActions,
   type UserSettingsState,
 } from "./slices/userSettingsSlice";
+import {
+  createWatchedFoldersSlice,
+  type WatchedFoldersActions,
+  type WatchedFoldersState,
+} from "./slices/watchedFoldersSlice";
 import { createWebAppSlice, type WebAppActions, type WebAppState } from "./slices/webAppSlice";
 import {
   createWorkspaceSlice,
@@ -46,8 +66,12 @@ import { createSelectors } from "./zustandUtils";
 
 export type AppState = AudioFilesServerState &
   LibraryState &
+  NativeLibraryState &
+  WatchedFoldersState &
+  InspectorState &
   AudioAnalyzerState &
   AudioPlayerState &
+  DiscogsGenreState &
   SidebarState &
   TrackTableState &
   UserSettingsState &
@@ -56,8 +80,12 @@ export type AppState = AudioFilesServerState &
   WebAppState;
 export type AppActions = AudioFilesServerActions &
   LibraryActions &
+  NativeLibraryActions &
+  WatchedFoldersActions &
+  InspectorActions &
   AudioAnalyzerActions &
   AudioPlayerActions &
+  DiscogsGenreActions &
   SidebarActions &
   TrackTableActions &
   UserSettingsActions &
@@ -73,8 +101,12 @@ export const useAppStore = create<AppStore>()(
       // store is split into slices, see https://docs.pmnd.rs/zustand/guides/slices-pattern
       ...createAudioFilesServerSlice(...args),
       ...createLibrarySlice(...args),
+      ...createNativeLibrarySlice(...args),
+      ...createWatchedFoldersSlice(...args),
+      ...createInspectorSlice(...args),
       ...createAudioAnalyzerSlice(...args),
       ...createAudioPlayerSlice(...args),
+      ...createDiscogsGenreSlice(...args),
       ...createSidebarSlice(...args),
       ...createTrackTableSlice(...args),
       ...createUserSettingsSlice(...args),

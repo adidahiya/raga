@@ -1,15 +1,32 @@
 // See the Electron documentation for details on how to use preload scripts:
 // https://www.electronjs.org/docs/latest/tutorial/process-model#preload-scripts
 
-import { ClientEventChannel, ServerEventChannel } from "@adahiya/raga-types";
+import {
+  ClientEventChannel,
+  type MainInvokeChannel,
+  type RpcResponseEnvelope,
+  ServerEventChannel,
+} from "@adahiya/raga-types";
 import { blueBright } from "ansis";
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from "electron";
 import { platform } from "os";
 
 import { createScopedLogger } from "./common/logUtils";
+import { createCorrelatedRpcClient } from "./common/rpcClient";
 import { type ContextBridgeApi } from "./contextBridgeApi";
 
 const log = createScopedLogger("contextBridge", blueBright);
+
+const rpcClient = createCorrelatedRpcClient({
+  isReady: () => contextBridgeApi.isReady,
+  sendRpcRequest: (envelope) => {
+    ipcRenderer.send(ClientEventChannel.RPC_REQUEST, envelope);
+  },
+  pingServer: () => {
+    ipcRenderer.send(ClientEventChannel.APP_SERVER_PING);
+  },
+});
+
 const contextBridgeApi: ContextBridgeApi = {
   platform: platform(),
 
@@ -18,6 +35,11 @@ const contextBridgeApi: ContextBridgeApi = {
   isReady: false,
 
   queue: [],
+
+  request: (channel, payload, options) => rpcClient.request(channel, payload, options),
+
+  invokeMain: <TRes = unknown>(channel: MainInvokeChannel, payload?: unknown) =>
+    ipcRenderer.invoke(channel, payload) as Promise<TRes>,
 
   send: <T extends object>(channel: ClientEventChannel, data?: T) => {
     if (contextBridgeApi.isReady) {
@@ -48,17 +70,26 @@ const contextBridgeApi: ContextBridgeApi = {
   },
 
   waitForResponse:
-    <T extends object>(channel: ServerEventChannel, timeoutMs = 0) =>
+    <T extends object>(channel: ServerEventChannel, timeoutMs = 0, requestId?: string) =>
     () => {
       log.debug(`waiting for '${channel}' event with timeout ${timeoutMs.toString()}ms`);
       return new Promise<T | undefined>((resolve, reject) => {
         const timeout = setTimeout(() => {
+          contextBridgeApi.removeHandler(channel, handleResponse);
           reject(new Error(`timed out waiting for ${channel} response`));
         }, timeoutMs);
-        contextBridgeApi.handleOnce<T>(channel, (_event, data) => {
+        const handleResponse = (_event: IpcRendererEvent, data?: T) => {
+          if (
+            requestId !== undefined &&
+            (data === undefined || !("requestId" in data) || data.requestId !== requestId)
+          ) {
+            return;
+          }
           clearTimeout(timeout);
+          contextBridgeApi.removeHandler(channel, handleResponse);
           resolve(data);
-        });
+        };
+        contextBridgeApi.handle<T>(channel, handleResponse);
       });
     },
 
@@ -78,9 +109,14 @@ const contextBridgeApi: ContextBridgeApi = {
   },
 };
 
+ipcRenderer.on(ServerEventChannel.RPC_RESPONSE, (_event, envelope: RpcResponseEnvelope) => {
+  rpcClient.handleResponse(envelope);
+});
+
 contextBridgeApi.handleOnce(ServerEventChannel.APP_SERVER_READY, () => {
   log.debug("app server ready");
   contextBridgeApi.isReady = true;
+  rpcClient.flushQueuedRequests();
   contextBridgeApi.queue.forEach(([channel, data]) => {
     log.debug(`sending queued '${channel}' event`);
     ipcRenderer.send(channel, data);

@@ -6,12 +6,14 @@ import { platform } from "node:process";
 import {
   ClientEventChannel,
   isServerEventChannel,
+  MainInvokeChannel,
   type OpenFileLocationOptions,
 } from "@adahiya/raga-types";
 import { cyan } from "ansis";
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   screen,
   shell,
@@ -30,36 +32,14 @@ export const log = createScopedLogger("main", cyan);
 
 let mainWindow: BrowserWindow | null = null;
 let serverProcess: UtilityProcess | null = null;
+let ipcHandlersRegistered = false;
 
 const MAX_INITIAL_WINDOW_WIDTH = 2000;
 const MAX_INITIAL_WINDOW_HEIGHT = 1200;
 
-const createWindow = async () => {
-  const primaryDisplay = screen.getPrimaryDisplay();
-
-  // N.B. Vite still makes assumptions about Electron not supporting ESM (which was true until v28),
-  // so we cannot yet fully migrate to make this package a "type": "module" package. For now, we
-  // still rely on transpilation to CommonJS so that we can use globals like __dirname below to
-  // load the preload & server scripts, as well as the index.html file.
-  // See https://github.com/electron/forge/issues/3439
-  mainWindow = new BrowserWindow({
-    width: Math.min(MAX_INITIAL_WINDOW_WIDTH, primaryDisplay.workAreaSize.width),
-    height: Math.min(MAX_INITIAL_WINDOW_HEIGHT, primaryDisplay.workAreaSize.height),
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: true,
-      preload: join(__dirname, "preload.js"),
-      webSecurity: false,
-    },
-    titleBarStyle: "hiddenInset",
-    titleBarOverlay: true,
-  });
-
-  // and load the index.html of the app.
-  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
-    await mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
-  } else {
-    await mainWindow.loadFile(join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`));
+function ensureServerProcess(): UtilityProcess {
+  if (serverProcess !== null) {
+    return serverProcess;
   }
 
   log.debug(`initializing server process...`);
@@ -67,7 +47,79 @@ const createWindow = async () => {
   serverProcess = utilityProcess.fork(resolve(__dirname, "./server.js"), [], {
     serviceName: "server",
     stdio: "inherit",
+    env: {
+      ...process.env,
+      RAGA_USER_DATA_DIR: app.getPath("userData"),
+    },
   });
+
+  serverProcess.on("message", ({ channel, data }: { channel: string; data: object }) => {
+    if (!isServerEventChannel(channel)) {
+      return;
+    }
+
+    log.trace(`received "${channel}" message from server, forwarding to renderer process`);
+
+    mainWindow?.webContents.send(channel, data);
+  });
+
+  serverProcess.on("exit", () => {
+    serverProcess = null;
+  });
+
+  return serverProcess;
+}
+
+function registerIpcHandlersOnce(): void {
+  if (ipcHandlersRegistered) {
+    return;
+  }
+  ipcHandlersRegistered = true;
+
+  ipcMain.handle(MainInvokeChannel.DIALOG_OPEN_FOLDER, async () => {
+    const result = await dialog.showOpenDialog({
+      properties: ["openDirectory"],
+    });
+    return result.canceled ? null : (result.filePaths[0] ?? null);
+  });
+
+  ipcMain.handle(MainInvokeChannel.DIALOG_OPEN_AUDIO_FILE, async () => {
+    const result = await dialog.showOpenDialog({
+      properties: ["openFile"],
+      filters: [
+        {
+          name: "Audio Files",
+          extensions: ["mp3", "aiff", "aif", "flac", "wav", "m4a", "aac", "ogg"],
+        },
+      ],
+    });
+    return result.canceled ? null : (result.filePaths[0] ?? null);
+  });
+
+  ipcMain.handle(MainInvokeChannel.DIALOG_OPEN_SWINSIAN_XML, async () => {
+    const result = await dialog.showOpenDialog({
+      properties: ["openFile"],
+      filters: [{ name: "Swinsian XML", extensions: ["xml"] }],
+    });
+    return result.canceled ? null : (result.filePaths[0] ?? null);
+  });
+
+  ipcMain.handle(
+    MainInvokeChannel.SHELL_REVEAL_FILES,
+    (_event, payload: { filepaths?: string[] } | undefined) => {
+      const filepaths = payload?.filepaths ?? [];
+      if (filepaths.length === 0) {
+        return { revealed: 0 };
+      }
+      if (filepaths.length === 1) {
+        shell.showItemInFolder(filepaths[0]);
+        return { revealed: 1 };
+      }
+      // Reveal the first file in Finder for multi-file batches
+      shell.showItemInFolder(filepaths[0]);
+      return { revealed: filepaths.length };
+    },
+  );
 
   const clientEventsToHandleInMainProcess: ClientEventChannel[] = [
     ClientEventChannel.OPEN_FILE_LOCATION,
@@ -93,20 +145,45 @@ const createWindow = async () => {
 
         log.trace(`received "${channel}" event from renderer, forwarding to utility process`);
 
-        serverProcess?.postMessage(messageToForward);
+        ensureServerProcess().postMessage(messageToForward);
       }
     });
   }
+}
 
-  serverProcess.on("message", ({ channel, data }: { channel: string; data: object }) => {
-    if (!isServerEventChannel(channel)) {
-      return;
-    }
+const createWindow = async () => {
+  const primaryDisplay = screen.getPrimaryDisplay();
 
-    log.trace(`received "${channel}" message from server, forwarding to renderer process`);
+  ensureServerProcess();
 
-    mainWindow?.webContents.send(channel, data);
+  // N.B. Vite still makes assumptions about Electron not supporting ESM (which was true until v28),
+  // so we cannot yet fully migrate to make this package a "type": "module" package. For now, we
+  // still rely on transpilation to CommonJS so that we can use globals like __dirname below to
+  // load the preload & server scripts, as well as the index.html file.
+  // See https://github.com/electron/forge/issues/3439
+  mainWindow = new BrowserWindow({
+    width: Math.min(MAX_INITIAL_WINDOW_WIDTH, primaryDisplay.workAreaSize.width),
+    height: Math.min(MAX_INITIAL_WINDOW_HEIGHT, primaryDisplay.workAreaSize.height),
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: true,
+      preload: join(__dirname, "preload.js"),
+      webSecurity: false,
+    },
+    titleBarStyle: "hiddenInset",
+    titleBarOverlay: true,
   });
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+  });
+
+  // and load the index.html of the app.
+  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
+    await mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
+  } else {
+    await mainWindow.loadFile(join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`));
+  }
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
     void shell.openExternal(details.url); // Open URL in user's browser.
@@ -122,6 +199,8 @@ const createWindow = async () => {
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
 app.on("ready", () => {
+  registerIpcHandlersOnce();
+  ensureServerProcess();
   void createWindow();
 });
 

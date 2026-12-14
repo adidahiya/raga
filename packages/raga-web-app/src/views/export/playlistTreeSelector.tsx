@@ -10,6 +10,7 @@ import {
   IoFolderOpen,
   IoMusicalNotes,
   IoSearch,
+  IoSparklesOutline,
 } from "react-icons/io5";
 
 import styles from "./exportView.module.scss";
@@ -138,6 +139,8 @@ export function PlaylistTreeSelector({
                 ) : (
                   <IoFolderOpen size={13} />
                 )
+              ) : node.isSmart ? (
+                <IoSparklesOutline size={12} />
               ) : (
                 <IoMusicalNotes size={12} />
               )}
@@ -159,7 +162,9 @@ export function PlaylistTreeSelector({
                 {node.minBpm}–{node.maxBpm}
               </span>
             )}
-            <Badge variant={isChecked ? "accent" : "neutral"}>{node.trackCount}</Badge>
+            <Badge variant={isChecked ? "accent" : "neutral"}>
+              {node.isSmart && node.trackCount === 0 ? "Smart" : node.trackCount}
+            </Badge>
           </div>
         </div>
 

@@ -1,4 +1,6 @@
 import { writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 import {
   convertSwinsianToItunesXmlLibrary,
@@ -13,8 +15,10 @@ import {
   type LoadedSwinsianLibraryEventPayload,
   type LoadSwinsianLibraryOptions,
   type MusicAppLibraryPlist,
+  type RpcRequestEnvelope,
   ServerEventChannel,
   type SwinsianLibraryPlist,
+  type WriteAudioFileTagCompleteEventPayload,
   type WriteAudioFileTagOptions,
   type WriteModifiedLibraryOptions,
 } from "@adahiya/raga-types";
@@ -23,12 +27,102 @@ import { serializeError } from "serialize-error";
 
 import { type AudioFilesServer, startAudioFilesServer } from "./audioFilesServer";
 import { log } from "./common/serverLogger";
+import { verifyNodeSqliteBoot } from "./db/adapter";
+import { NativeLibraryStore } from "./db/libraryStore";
 import { computeLibraryMetadata } from "./libraryMeta/computeLibraryMetadata";
+import { UtilityRpcRouter } from "./rpcRouter";
+import { getFormatSwapCandidates } from "./swaps/formatSwapService";
+import { flushDirtyTagsForVolumes } from "./tags/tagService";
+import { VolumeStatusMonitor } from "./volumeStatus";
+import { WatcherManager } from "./watcher/watcherManager";
 import { writeAudioFileTag } from "./writeAudioFileTag";
 
 let library: SwinsianLibraryPlist | undefined;
+let libraryStore: NativeLibraryStore | undefined;
+let volumeStatusMonitor: VolumeStatusMonitor | undefined;
+let watcherManager: WatcherManager | undefined;
+let rpcRouter: UtilityRpcRouter | undefined;
+
+function resolveUserDataDir(): string {
+  return process.env.RAGA_USER_DATA_DIR ?? path.join(os.homedir(), ".raga-app");
+}
 
 export function initAppServer() {
+  const sqliteVersion = verifyNodeSqliteBoot();
+  log.info(`node:sqlite boot smoke passed (SQLite ${sqliteVersion})`);
+
+  const userDataDir = resolveUserDataDir();
+  const dbPath = path.join(userDataDir, "raga.db");
+  const artworkDir = path.join(userDataDir, "artwork");
+
+  libraryStore = new NativeLibraryStore({ dbPath });
+  volumeStatusMonitor = new VolumeStatusMonitor({
+    store: libraryStore,
+    onStatusChanged: (volumeStatusByPath, transitionedOnline) => {
+      process.parentPort.postMessage({
+        channel: ServerEventChannel.VOLUME_STATUS_CHANGED,
+        data: { volumeStatusByPath },
+      });
+      watcherManager?.syncAllWatchers();
+      rpcRouter?.emitWatchedFoldersStatus();
+      if (
+        transitionedOnline.length > 0 &&
+        libraryStore !== undefined &&
+        volumeStatusMonitor !== undefined
+      ) {
+        void flushDirtyTagsForVolumes(libraryStore, volumeStatusMonitor, transitionedOnline, {
+          onTrackCommitted: (trackId) => {
+            rpcRouter?.emitTracksUpserted([trackId]);
+          },
+        }).then(() => watcherManager?.enqueueReconcileForVolumes(transitionedOnline));
+      }
+    },
+  });
+  volumeStatusMonitor.start();
+
+  watcherManager = new WatcherManager({
+    store: libraryStore,
+    volumeStatus: volumeStatusMonitor,
+    artworkDir,
+    onTrackCommitted: (trackId) => {
+      rpcRouter?.emitTracksUpserted([trackId]);
+    },
+    onProgress: (progress) => {
+      process.parentPort.postMessage({
+        channel: ServerEventChannel.WATCHER_SCAN_PROGRESS,
+        data: progress,
+      });
+    },
+    onReconcileComplete: () => {
+      if (libraryStore !== undefined) {
+        process.parentPort.postMessage({
+          channel: ServerEventChannel.FORMAT_SWAP_CANDIDATES_UPDATED,
+          data: { count: getFormatSwapCandidates(libraryStore).length },
+        });
+      }
+    },
+  });
+  watcherManager.syncAllWatchers();
+
+  rpcRouter = new UtilityRpcRouter({
+    store: libraryStore,
+    volumeStatus: volumeStatusMonitor,
+    artworkDir,
+    watcherManager,
+    emitPush: (channel, data) => {
+      process.parentPort.postMessage({ channel, data });
+    },
+  });
+
+  // Start always-on audio & artwork HTTP server unconditionally at utility process boot
+  void run(function* () {
+    yield* handleAudioFilesServerStart({
+      store: libraryStore,
+      volumeStatus: volumeStatusMonitor,
+      artworkDir,
+    });
+  });
+
   // N.B. this event handler must be a regular function, not an Operation, to ensure that it is run
   // and not simply defined as a generator function
   process.parentPort.on("message", function ({ data: event }: ClientMessageEvent) {
@@ -39,6 +133,18 @@ export function initAppServer() {
       case ClientEventChannel.APP_SERVER_PING:
         process.parentPort.postMessage({ channel: ServerEventChannel.APP_SERVER_READY });
         break;
+      case ClientEventChannel.RPC_REQUEST: {
+        const envelope = event.data as RpcRequestEnvelope;
+        if (rpcRouter !== undefined) {
+          void rpcRouter.handleEnvelope(envelope).then((response) => {
+            process.parentPort.postMessage({
+              channel: ServerEventChannel.RPC_RESPONSE,
+              data: response,
+            });
+          });
+        }
+        break;
+      }
       case ClientEventChannel.LOAD_SWINSIAN_LIBRARY:
         handleLoadSwinsianLibrary(event.data as ClientEventPayloadMap[typeof event.channel]);
         break;
@@ -47,9 +153,12 @@ export function initAppServer() {
         break;
       case ClientEventChannel.AUDIO_FILES_SERVER_START:
         void run(function* () {
-          yield* handleAudioFilesServerStart(
-            event.data as ClientEventPayloadMap[typeof event.channel],
-          );
+          yield* handleAudioFilesServerStart({
+            ...(event.data as AudioFilesServerStartOptions),
+            store: libraryStore,
+            volumeStatus: volumeStatusMonitor,
+            artworkDir,
+          });
         });
         break;
       case ClientEventChannel.AUDIO_FILES_SERVER_STOP:
@@ -86,18 +195,26 @@ function handleLoadSwinsianLibrary({ filepath, reloadFromDisk }: LoadSwinsianLib
 }
 
 function handleWriteAudioFileTag(options: WriteAudioFileTagOptions) {
-  writeAudioFileTag(options);
-  log.debug(
-    `Wrote ${options.tagName}: ${options.value?.toString() ?? "undefined"} tag to ${options.fileLocation}`,
-  );
+  const data: WriteAudioFileTagCompleteEventPayload = { requestId: options.requestId };
+  try {
+    writeAudioFileTag(options);
+    log.debug(
+      `Wrote ${options.tagName}: ${options.value?.toString() ?? "undefined"} tag to ${options.fileLocation}`,
+    );
+  } catch (err) {
+    data.error = serializeError(err instanceof Error ? err : new Error(String(err)));
+  }
   process.parentPort.postMessage({
     channel: ServerEventChannel.WRITE_AUDIO_FILE_TAG_COMPLETE,
+    data,
   });
 }
 
 let audioFilesServer: AudioFilesServer | undefined;
 
-function* handleAudioFilesServerStart(options: AudioFilesServerStartOptions): Operation<void> {
+function* handleAudioFilesServerStart(
+  options: Parameters<typeof startAudioFilesServer>[0],
+): Operation<void> {
   audioFilesServer = yield* startAudioFilesServer({
     ...options,
     onReady: (startedInfo) => {

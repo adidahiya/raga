@@ -1,11 +1,13 @@
+import { toast } from "@adahiya/raga-design-system";
 import type {
   LoadedSwinsianLibraryEventPayload,
   LoadSwinsianLibraryOptions,
+  NativeTrack,
   PlaylistDefinition,
   SwinsianLibraryPlist,
   SwinsianTrackDefinition,
 } from "@adahiya/raga-types";
-import { ClientEventChannel, ServerEventChannel } from "@adahiya/raga-types";
+import { ClientEventChannel, ServerEventChannel, UtilityRpcChannel } from "@adahiya/raga-types";
 import { call, type Operation } from "effection";
 import { Roarr as log } from "roarr";
 
@@ -68,6 +70,32 @@ export interface LibraryActions {
   clearPendingScrollToSelectedTrack: () => void;
   setTrackRating: (trackId: number, rating: number) => Operation<void>;
   setLibraryTrackHasNoDiscogsGenre: (trackId: number) => void;
+  clearLibraryTrackHasNoDiscogsGenre: (trackId: number) => void;
+}
+
+function nativeTrackToTrackDef(track: NativeTrack): SwinsianTrackDefinition {
+  const encodedLocation = track.location.startsWith("file://")
+    ? track.location
+    : `file://${encodeURI(track.location)}`;
+  return {
+    "Track ID": track.id,
+    "Persistent ID": track.persistentId,
+    Name: track.title,
+    Artist: track.artist || undefined,
+    "Album Artist": track.albumArtist || undefined,
+    Album: track.album || undefined,
+    Genre: track.genre || undefined,
+    Comments: track.comments || undefined,
+    Location: encodedLocation,
+    "Total Time": track.durationMs ?? undefined,
+    BPM: track.bpm !== null && track.bpm > 0 ? track.bpm : undefined,
+    Rating: track.rating,
+    "Track Number": track.trackNumber ?? undefined,
+    Year: track.year ?? undefined,
+    "Bit Rate": track.bitrate ?? undefined,
+    "Sample Rate": track.sampleRate ?? undefined,
+    "Play Count": track.playCount,
+  };
 }
 
 export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActions> = (
@@ -89,7 +117,13 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
   pendingScrollToSelectedTrack: false,
 
   // simple getters
-  getTrackDef: (id) => get().library?.Tracks[id],
+  getTrackDef: (id) => {
+    const state = get();
+    if (state.nativeLibraryStatus === "ready" && id in state.tracksById) {
+      return nativeTrackToTrackDef(state.tracksById[id]);
+    }
+    return state.library?.Tracks[id];
+  },
   getPlaylistTrackIds: (playlistId: string) =>
     get().libraryPlaylists?.[playlistId]?.["Playlist Items"].map((item) => item["Track ID"]),
   getPlaylistTrackDefs: (playlistId: string) => {
@@ -112,7 +146,8 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
     set({ selectedPlaylistId });
   },
   setLibraryPlist: (libraryPlist) => {
-    set({ library: libraryPlist });
+    get().cancelGenreFetchQueue();
+    set({ library: libraryPlist, libraryTrackIdsWithoutDiscogsGenres: [] });
   },
   setLibraryInputFilepath: (newInputFilepath) => {
     set((state) => {
@@ -177,7 +212,53 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
     }
   },
   setTrackRating: function* (trackID, ratingOutOf100) {
-    const { getTrackDef, writeAudioFileTag } = get();
+    const state = get();
+    if (state.nativeLibraryStatus === "ready" && trackID in state.tracksById) {
+      const previousRating = state.tracksById[trackID].rating;
+      set((draft) => {
+        if (trackID in draft.tracksById) {
+          draft.tracksById[trackID].rating = ratingOutOf100;
+        }
+      });
+
+      const api = window.api as {
+        request?: (
+          channel: UtilityRpcChannel,
+          payload: unknown,
+        ) => Promise<{ errors: { trackId: number; message: string }[] }>;
+      };
+      if (typeof api.request === "function") {
+        try {
+          const res = yield* call(() =>
+            api.request!(UtilityRpcChannel.TRACKS_UPDATE_TAGS, {
+              trackIds: [trackID],
+              patch: { rating: ratingOutOf100 },
+              userEmail: state.userEmail,
+            }),
+          );
+          if (res.errors.length > 0) {
+            set((draft) => {
+              if (trackID in draft.tracksById) {
+                draft.tracksById[trackID].rating = previousRating;
+              }
+            });
+            toast.error(`Failed to update rating: ${res.errors[0].message}`);
+          }
+        } catch (err) {
+          set((draft) => {
+            if (trackID in draft.tracksById) {
+              draft.tracksById[trackID].rating = previousRating;
+            }
+          });
+          toast.error(
+            `Failed to update rating: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+      return;
+    }
+
+    const { getTrackDef, writeAudioFileTag } = state;
     const trackDef = getTrackDef(trackID);
 
     if (trackDef === undefined) {
@@ -189,20 +270,31 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
 
     log.info(`[client] completed updating Rating for track ${trackID.toString()}`);
 
-    set((state) => {
-      state.library!.Tracks[trackID].Rating = ratingOutOf100;
-      state.libraryWriteState = "ready"; // needs to be written to disk
+    set((draft) => {
+      draft.library!.Tracks[trackID].Rating = ratingOutOf100;
+      draft.libraryWriteState = "ready"; // needs to be written to disk
     });
   },
   setLibraryTrackHasNoDiscogsGenre: (trackId: number) => {
     set((state) => {
-      state.libraryTrackIdsWithoutDiscogsGenres.push(trackId);
+      if (!state.libraryTrackIdsWithoutDiscogsGenres.includes(trackId)) {
+        state.libraryTrackIdsWithoutDiscogsGenres.push(trackId);
+      }
+    });
+  },
+  clearLibraryTrackHasNoDiscogsGenre: (trackId: number) => {
+    set((state) => {
+      const idx = state.libraryTrackIdsWithoutDiscogsGenres.indexOf(trackId);
+      if (idx !== -1) {
+        state.libraryTrackIdsWithoutDiscogsGenres.splice(idx, 1);
+      }
     });
   },
 
   // complex actions
   loadSwinsianLibrary: function* (options: LoadSwinsianLibraryOptions): Operation<void> {
-    set({ libraryLoadingState: "loading" });
+    get().cancelGenreFetchQueue();
+    set({ libraryLoadingState: "loading", libraryTrackIdsWithoutDiscogsGenres: [] });
 
     try {
       let data: LoadedSwinsianLibraryEventPayload;
@@ -350,8 +442,10 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
 
   unloadSwinsianLibrary: () => {
     get().cancelAnalysisQueue();
+    get().cancelGenreFetchQueue();
     set({
       library: undefined,
+      libraryTrackIdsWithoutDiscogsGenres: [],
       libraryInputFilepath: undefined,
       libraryOutputFilepath: undefined,
       libraryPlaylists: undefined,

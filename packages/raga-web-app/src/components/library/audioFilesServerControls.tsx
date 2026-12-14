@@ -21,12 +21,14 @@ import {
 import { useInterval } from "usehooks-ts";
 
 import { AUDIO_FILES_SERVER_PING_INTERVAL } from "../../common/constants";
+import { useHasNativeLibrary } from "../../hooks/useHasNativeLibrary";
 import { appStore } from "../../store/appStore";
 import SimpleTooltip from "../common/SimpleTooltip";
 
 export default function AudioFilesServerControls() {
   const status = appStore.use.audioFilesServerStatus();
   const isLibraryWriting = appStore.use.libraryWriteState() === "busy";
+  const isNativeMode = useHasNativeLibrary();
   const rootFolder = appStore.use.audioFilesRootFolder();
   const setAudioFilesRootFolder = appStore.use.setAudioTracksRootFolder();
   const handleRootFolderInputChange = useCallback(
@@ -83,13 +85,22 @@ export default function AudioFilesServerControls() {
           </button>
         </PopoverTrigger>
         <PopoverContent sideOffset={10} align="end" className="p-3">
-          <div className="flex items-end gap-2">
-            <label className="flex flex-col gap-1 min-w-[300px]">
-              <span className="text-body-sm font-medium text-text-primary">Root folder</span>
-              <Input value={rootFolder} onChange={handleRootFolderInputChange} />
-            </label>
-            <AudioFilesServerButtons />
-          </div>
+          {isNativeMode ? (
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-body-sm text-text-secondary">
+                Streaming tracks from native library
+              </span>
+              <AudioFilesServerButtons />
+            </div>
+          ) : (
+            <div className="flex items-end gap-2">
+              <label className="flex flex-col gap-1 min-w-[300px]">
+                <span className="text-body-sm font-medium text-text-primary">Root folder</span>
+                <Input value={rootFolder} onChange={handleRootFolderInputChange} />
+              </label>
+              <AudioFilesServerButtons />
+            </div>
+          )}
         </PopoverContent>
       </Popover>
     </div>

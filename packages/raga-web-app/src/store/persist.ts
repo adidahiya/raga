@@ -17,16 +17,37 @@ const OMIT_FROM_PERSISTENCE: (keyof AppState)[] = [
   "audioPlaybackRate",
   "analyzerStatus",
   "analysisQueue",
+  "genreFetchQueue",
+  "libraryTrackIdsWithoutDiscogsGenres",
   "audioFilesServerStatus",
   "libraryLoadingState",
   "libraryWriteState",
   "library",
   "pendingScrollToSelectedTrack",
   "waveSurfer",
+  // Native library sync cursors and server-authoritative data MUST NOT be persisted
+  "serverEpoch",
+  "lastAppliedRevision",
+  "nativeLibraryStatus",
+  "tracksById",
+  "excludedTracksCount",
+  "playlistsById",
+  "playlistIdsByTrackId",
+  "smartPlaylistTrackIdsById",
+  "smartPlaylistCountsById",
+  "dirtyTagCount",
+  "watchedFolders",
+  "volumeStatusByPath",
+  "scanProgressByFolderId",
+  "formatSwapCandidateCount",
 ];
 
 // Removed persisted keys stripped on rehydration so old localStorage entries do not linger
-const REMOVED_PERSISTED_KEYS = ["analyzeBPMPerTrack", "fontWeight"] as const;
+const REMOVED_PERSISTED_KEYS = [
+  "analyzeBPMPerTrack",
+  "fontWeight",
+  "libraryTrackIdsWithoutDiscogsGenres",
+] as const;
 
 const MAP_PROPERTIES: (keyof AppState)[] = [
   // none for now

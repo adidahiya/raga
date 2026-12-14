@@ -1,4 +1,11 @@
-import type { ClientEventChannel, ServerEventChannel } from "@adahiya/raga-types";
+import type {
+  ClientEventChannel,
+  MainInvokeChannel,
+  ServerEventChannel,
+  UtilityRpcChannel,
+  UtilityRpcRequestMap,
+  UtilityRpcResponseMap,
+} from "@adahiya/raga-types";
 import type { IpcRendererEvent } from "electron";
 
 /**
@@ -20,6 +27,16 @@ export interface ContextBridgeApi {
 
   /** Queue of client events to send after the server reports that it is ready */
   queue: [ClientEventChannel, object | undefined][];
+
+  /** Correlated RPC call to the utility process (mutating RPCs have no timeout) */
+  request: <C extends UtilityRpcChannel>(
+    channel: C,
+    payload?: UtilityRpcRequestMap[C],
+    options?: { timeoutMs?: number },
+  ) => Promise<UtilityRpcResponseMap[C]>;
+
+  /** Direct ipcRenderer.invoke call to Main-handled OS dialogs & Finder actions */
+  invokeMain: <TRes = unknown>(channel: MainInvokeChannel, payload?: unknown) => Promise<TRes>;
 
   /** Send a client event */
   send: <T extends object = object>(channel: ClientEventChannel, data?: T) => void;
@@ -46,6 +63,7 @@ export interface ContextBridgeApi {
   waitForResponse: <T extends object = object>(
     channel: ServerEventChannel,
     timeoutMs?: number,
+    requestId?: string,
   ) => () => Promise<T | undefined>;
 
   /** Get the full path for a File object */

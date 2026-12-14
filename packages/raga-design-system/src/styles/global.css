@@ -203,8 +203,7 @@
  * `focus-within:focus-ring`, etc., on every focusable primitive.
  */
 @utility focus-ring {
-  outline: var(--size-focus-ring) solid
-    color-mix(in srgb, var(--accent-500) 25%, transparent);
+  outline: var(--size-focus-ring) solid color-mix(in srgb, var(--accent-500) 25%, transparent);
   outline-offset: 0;
   border-color: color-mix(in srgb, var(--accent-500) 80%, transparent);
 }
@@ -224,6 +223,23 @@
   }
   100% {
     transform: translateX(400%);
+  }
+}
+
+/*
+ * Respect user reduced-motion preferences across all keyframe animations
+ * (including `progress-stripes` and `progress-indeterminate`) and transitions.
+ * Uses `0.01ms` rather than `none` so JS `animationend`/`transitionend`
+ * listeners (e.g. Radix UI unmount transitions) continue to fire reliably.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

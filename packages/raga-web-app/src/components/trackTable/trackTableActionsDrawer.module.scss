@@ -12,12 +12,12 @@
 .drawerSurface {
   width: fit-content;
   min-width: 300px;
-  max-width: 620px;
+  max-width: 720px;
   pointer-events: auto;
   backdrop-filter: blur(12px);
 }
 
 .drawerSurfaceWithQueue {
   width: 100%;
-  max-width: 560px;
+  max-width: 660px;
 }

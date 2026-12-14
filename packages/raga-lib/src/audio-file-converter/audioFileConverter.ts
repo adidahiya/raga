@@ -70,10 +70,17 @@ export default class AudioFileConverter {
     }
 
     const convertedMP3s: Record<string, string> = {};
-    const trackDirs = readdirSync(this.temporaryOutputDir);
-    for (const trackDir of trackDirs) {
-      // dir name is like "track-id-123"
+    const entries = readdirSync(this.temporaryOutputDir, { withFileTypes: true });
+    for (const entry of entries) {
+      // Only inspect legacy per-track subdirectories like "track-id-123"; skip flat files or other subdirs
+      if (!entry.isDirectory() || !entry.name.startsWith("track-id-")) {
+        continue;
+      }
+      const trackDir = entry.name;
       const trackID = trackDir.split("-")[2];
+      if (!trackID) {
+        continue;
+      }
       const resolvedTrackDir = resolve(this.temporaryOutputDir, trackDir);
       // just take the first MP3 file in the dir, it's very unlikely that there are multiple
       // TODO: consider picking the most recently modified file

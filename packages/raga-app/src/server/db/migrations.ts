@@ -1,0 +1,168 @@
+import type { DatabaseAdapter } from "./adapter.js";
+
+export interface Migration {
+  version: number;
+  name: string;
+  sql: string;
+}
+
+const SCHEMA_V1_SQL = `
+CREATE TABLE IF NOT EXISTS app_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS watched_folders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  path TEXT NOT NULL,
+  location_key TEXT NOT NULL UNIQUE,
+  volume_path TEXT NOT NULL,
+  label TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_scan_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tracks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  persistent_id TEXT NOT NULL UNIQUE,
+
+  location TEXT NOT NULL,
+  location_key TEXT NOT NULL UNIQUE,
+  volume_path TEXT NOT NULL,
+  swinsian_location_url TEXT,
+  watched_folder_id INTEGER REFERENCES watched_folders(id) ON DELETE SET NULL,
+
+  file_status TEXT NOT NULL DEFAULT 'ok' CHECK (file_status IN ('ok', 'missing')),
+  excluded INTEGER NOT NULL DEFAULT 0,
+  tags_dirty INTEGER NOT NULL DEFAULT 0,
+  file_size INTEGER,
+  file_mtime_ms INTEGER,
+  file_ino TEXT,
+
+  format TEXT NOT NULL,
+  codec TEXT,
+  bitrate INTEGER,
+  sample_rate INTEGER,
+  bit_depth INTEGER,
+  duration_ms INTEGER,
+
+  title TEXT NOT NULL DEFAULT '',
+  artist TEXT NOT NULL DEFAULT '',
+  album TEXT NOT NULL DEFAULT '',
+  album_artist TEXT NOT NULL DEFAULT '',
+  genre TEXT NOT NULL DEFAULT '',
+  grouping TEXT NOT NULL DEFAULT '',
+  comments TEXT NOT NULL DEFAULT '',
+  year INTEGER,
+  track_number INTEGER,
+  bpm REAL,
+  rating INTEGER NOT NULL DEFAULT 0,
+  play_count INTEGER NOT NULL DEFAULT 0,
+  volume_adjustment INTEGER,
+
+  artwork_hash TEXT,
+  artwork_source TEXT CHECK (artwork_source IN ('embedded', 'sidecar')),
+
+  date_added TEXT NOT NULL,
+  date_modified TEXT NOT NULL,
+  swinsian_track_id INTEGER,
+
+  norm_title TEXT NOT NULL DEFAULT '',
+  norm_artist TEXT NOT NULL DEFAULT '',
+  norm_album TEXT NOT NULL DEFAULT '',
+  norm_album_artist TEXT NOT NULL DEFAULT '',
+  norm_genre TEXT NOT NULL DEFAULT '',
+  norm_grouping TEXT NOT NULL DEFAULT '',
+  norm_comments TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_tracks_active ON tracks(excluded) WHERE excluded = 0;
+CREATE INDEX IF NOT EXISTS idx_tracks_watched_folder ON tracks(watched_folder_id) WHERE excluded = 0;
+CREATE INDEX IF NOT EXISTS idx_tracks_file_status ON tracks(file_status) WHERE excluded = 0;
+CREATE INDEX IF NOT EXISTS idx_tracks_tags_dirty ON tracks(tags_dirty) WHERE tags_dirty = 1 AND excluded = 0;
+CREATE INDEX IF NOT EXISTS idx_tracks_format ON tracks(format) WHERE excluded = 0;
+CREATE INDEX IF NOT EXISTS idx_tracks_date_added ON tracks(date_added DESC) WHERE excluded = 0;
+CREATE INDEX IF NOT EXISTS idx_tracks_volume_ino ON tracks(volume_path, file_ino) WHERE file_ino IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tracks_dedupe ON tracks(norm_artist, norm_title) WHERE excluded = 0;
+CREATE INDEX IF NOT EXISTS idx_tracks_artwork_hash ON tracks(artwork_hash) WHERE artwork_hash IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS playlists (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  persistent_id TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('manual', 'folder', 'smart')),
+  origin TEXT NOT NULL DEFAULT 'raga' CHECK (origin IN ('swinsian', 'raga')),
+  parent_id INTEGER REFERENCES playlists(id) ON DELETE CASCADE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  description TEXT NOT NULL DEFAULT '',
+
+  smart_rules_json TEXT,
+  smart_sort_by TEXT,
+  smart_sort_dir TEXT CHECK (smart_sort_dir IN ('asc', 'desc')),
+  smart_limit INTEGER,
+
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_playlists_parent ON playlists(parent_id, sort_order);
+
+CREATE TABLE IF NOT EXISTS playlist_tracks (
+  playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+  track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  added_at TEXT NOT NULL,
+  PRIMARY KEY (playlist_id, track_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_playlist_tracks_playlist_pos ON playlist_tracks(playlist_id, position);
+CREATE INDEX IF NOT EXISTS idx_playlist_tracks_track ON playlist_tracks(track_id);
+`;
+
+export const MIGRATIONS: readonly Migration[] = [
+  {
+    version: 1,
+    name: "initial_native_library_schema",
+    sql: SCHEMA_V1_SQL,
+  },
+];
+
+export function runMigrations(db: DatabaseAdapter): number {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      applied_at TEXT NOT NULL
+    );
+  `);
+
+  const appliedRows = db
+    .prepare<{ version: number }>("SELECT version FROM schema_migrations")
+    .all();
+  const appliedVersions = new Set(appliedRows.map((row) => row.version));
+
+  let latestVersion = 0;
+  for (const row of appliedRows) {
+    if (row.version > latestVersion) {
+      latestVersion = row.version;
+    }
+  }
+
+  for (const migration of MIGRATIONS) {
+    if (appliedVersions.has(migration.version)) {
+      continue;
+    }
+    db.transaction(() => {
+      db.exec(migration.sql);
+      db.prepare("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)").run(
+        migration.version,
+        migration.name,
+        new Date().toISOString(),
+      );
+    });
+    latestVersion = migration.version;
+  }
+
+  return latestVersion;
+}

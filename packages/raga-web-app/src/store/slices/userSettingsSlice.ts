@@ -13,11 +13,14 @@ export interface UserSettingsState {
   userThemePreference: UserThemePreference;
   previouslyUsedLibraries: Set<PreviouslyUsedLibrary>;
   userEmail: string | undefined;
+  /** Whether optional 24px album-art thumbnails render in the track table (default false) */
+  showTrackTableThumbnails: boolean;
 }
 
 export interface UserSettingsActions {
   setUserThemePreference: (pref: UserThemePreference) => void;
   setUserEmail: (userEmail: string | undefined) => void;
+  setShowTrackTableThumbnails: (show: boolean) => void;
   saveCurrentLibraryPath: (filePath: string) => void;
   clearPreviouslyUsedLibraries: () => void;
 }
@@ -34,12 +37,18 @@ export const createUserSettingsSlice: AppStoreSliceCreator<
 
   userEmail: undefined,
 
+  showTrackTableThumbnails: false,
+
   setUserThemePreference: (pref) => {
     set({ userThemePreference: pref });
   },
 
   setUserEmail: (userEmail: string | undefined) => {
     set({ userEmail });
+  },
+
+  setShowTrackTableThumbnails: (showTrackTableThumbnails: boolean) => {
+    set({ showTrackTableThumbnails });
   },
 
   saveCurrentLibraryPath: (filePath: string) => {

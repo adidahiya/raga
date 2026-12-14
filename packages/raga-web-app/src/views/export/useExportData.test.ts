@@ -1,12 +1,19 @@
-import type { PlaylistDefinition, SwinsianTrackDefinition } from "@adahiya/raga-types";
+import type {
+  NativePlaylist,
+  NativeTrack,
+  PlaylistDefinition,
+  SwinsianTrackDefinition,
+} from "@adahiya/raga-types";
 import { describe, expect, it } from "vitest";
 
 import {
+  buildNativePlaylistTree,
   buildPlaylistTree,
   computeExportStats,
   formatBytes,
   formatTotalDuration,
   getBasename,
+  nativeTracksToExportMeta,
 } from "./useExportData";
 
 function makeTrack(
@@ -132,5 +139,104 @@ describe("useExportData helpers", () => {
     expect(filteredStats.trackCount).toBe(3);
     expect(filteredStats.missingBpmCount).toBe(0);
     expect(filteredStats.bpmCoveragePct).toBe(100);
+  });
+
+  it("builds native SQLite playlist trees with folders, manual playlists, and smart playlists", () => {
+    const makeNativeTrack = (id: number, overrides: Partial<NativeTrack> = {}): NativeTrack => ({
+      id,
+      persistentId: `npid-${id.toString()}`,
+      location: `/Volumes/DJ_SSD/track-${id.toString()}.aiff`,
+      volumePath: "/Volumes/DJ_SSD",
+      watchedFolderId: 1,
+      fileStatus: "ok",
+      tagsDirty: false,
+      fileSize: 20 * 1024 * 1024,
+      fileMtimeMs: 1_700_000_000_000,
+      format: "aiff",
+      codec: "pcm",
+      bitrate: 1411,
+      sampleRate: 44100,
+      bitDepth: 16,
+      durationMs: 360_000,
+      title: `Track ${id.toString()}`,
+      artist: "Native Artist",
+      album: "Album",
+      albumArtist: "Native Artist",
+      genre: "Techno",
+      grouping: "",
+      comments: "",
+      year: 2025,
+      trackNumber: 1,
+      bpm: 132,
+      rating: 80,
+      playCount: 5,
+      volumeAdjustment: null,
+      artworkHash: null,
+      artworkSource: null,
+      dateAdded: "2026-01-01T00:00:00.000Z",
+      dateModified: "2026-01-01T00:00:00.000Z",
+      ...overrides,
+    });
+
+    const tracksById: Record<number, NativeTrack> = {
+      10: makeNativeTrack(10, { bpm: 126, genre: "House" }),
+      11: makeNativeTrack(11, { bpm: 138, genre: "Techno" }),
+      12: makeNativeTrack(12, { bpm: null, genre: "" }),
+    };
+
+    const playlistsById: Record<number, NativePlaylist> = {
+      1: {
+        id: 1,
+        persistentId: "f1",
+        name: "Club Sets",
+        kind: "folder",
+        origin: "raga",
+        parentId: null,
+        sortOrder: 0,
+        description: "",
+        trackIds: [],
+      },
+      2: {
+        id: 2,
+        persistentId: "p2",
+        name: "Warehouse",
+        kind: "manual",
+        origin: "raga",
+        parentId: 1,
+        sortOrder: 0,
+        description: "",
+        trackIds: [10, 11],
+      },
+      3: {
+        id: 3,
+        persistentId: "s3",
+        name: "High Energy Smart",
+        kind: "smart",
+        origin: "raga",
+        parentId: null,
+        sortOrder: 1,
+        description: "",
+        trackIds: [],
+      },
+    };
+
+    const { playlistTree, leafPlaylists, topLevelFolders, folderCount } = buildNativePlaylistTree(
+      playlistsById,
+      tracksById,
+    );
+
+    expect(folderCount).toBe(1);
+    expect(topLevelFolders).toHaveLength(1);
+    expect(topLevelFolders[0].trackCount).toBe(2);
+    expect(topLevelFolders[0].leafIds).toEqual(["2"]);
+    expect(playlistTree).toHaveLength(2);
+    expect(playlistTree[1].isSmart).toBe(true);
+
+    const meta = nativeTracksToExportMeta(tracksById);
+    const stats = computeExportStats(meta, leafPlaylists, folderCount, ["2"]);
+    expect(stats.isExportingAll).toBe(false);
+    expect(stats.trackCount).toBe(2);
+    expect(stats.bpmCoveragePct).toBe(100);
+    expect(stats.topGenres.map((g) => g.genre)).toEqual(["House", "Techno"]);
   });
 });

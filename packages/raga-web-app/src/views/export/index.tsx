@@ -36,9 +36,10 @@ import { formatBytes, formatTotalDuration, getBasename, useExportData } from "./
 export default function ExportView() {
   const useMockData = appStore.use.useMockData();
   const {
+    hasNativeLibrary,
     libraryInputFilepath,
     libraryOutputFilepath,
-    libraryWriteState,
+    isBusy,
     selectedIdSet,
     playlistTree,
     topLevelFolders,
@@ -59,8 +60,6 @@ export default function ExportView() {
     setTrue: handleOpenLibraryDialog,
     setValue: handleSetLibraryDialogOpen,
   } = useBoolean(false);
-
-  const isBusy = libraryWriteState === "busy";
 
   return (
     <div className={styles.exportGrid}>
@@ -137,18 +136,30 @@ export default function ExportView() {
                   <div className="flex items-center gap-2">
                     <IoDocumentText size={14} className="text-text-muted" />
                     <span className="text-body-sm font-semibold text-text-primary">
-                      Source Swinsian XML
+                      {hasNativeLibrary ? "Raga Native Library" : "Source Swinsian XML"}
                     </span>
-                    <StatusPill tone="success" label="Loaded" />
+                    <StatusPill
+                      tone="success"
+                      label={hasNativeLibrary ? "Native Library" : "Loaded"}
+                    />
                   </div>
-                  <Button size="sm" variant="ghost" onClick={handleOpenLibraryDialog}>
-                    <IoSwapHorizontal size={12} />
-                    Change
-                  </Button>
+                  {!hasNativeLibrary && (
+                    <Button size="sm" variant="ghost" onClick={handleOpenLibraryDialog}>
+                      <IoSwapHorizontal size={12} />
+                      Change
+                    </Button>
+                  )}
                 </div>
-                <div className="break-all text-mono-sm text-text-muted">
-                  {libraryInputFilepath ?? "No library selected"}
-                </div>
+                {hasNativeLibrary ? (
+                  <div className="text-body-sm text-text-muted">
+                    {formatStatNumber(stats.totalLibraryTrackCount)} tracks &middot;{" "}
+                    {formatStatNumber(stats.totalPlaylistCount)} playlists
+                  </div>
+                ) : (
+                  <div className="break-all text-mono-sm text-text-muted">
+                    {libraryInputFilepath ?? "No library selected"}
+                  </div>
+                )}
               </div>
 
               <div className="flex justify-center text-text-muted">

@@ -12,6 +12,7 @@ export interface UseTrackTableHotkeysOptions {
   selectedTrackIds: number[];
   onSelectAll: () => void;
   onAnalyzeSelected: () => void;
+  onFetchGenresSelected?: () => void;
 }
 
 // we should have a bit of buffer from the top and bottom of the table body when bringing the selected track into view
@@ -51,6 +52,7 @@ export default function useTrackTableHotkeys({
   selectedTrackIds,
   onSelectAll,
   onAnalyzeSelected,
+  onFetchGenresSelected,
 }: UseTrackTableHotkeysOptions) {
   const trackTableFilterVisible = appStore.use.trackTableFilterVisible();
   const selectedTrackId = appStore.use.selectedTrackId();
@@ -157,8 +159,23 @@ export default function useTrackTableHotkeys({
     [selectedTrackIds.length, onAnalyzeSelected],
   );
 
+  const handleFetchGenresSelectedHotkey = useCallback(
+    (event: KeyboardEvent) => {
+      if (selectedTrackIds.length === 0 || onFetchGenresSelected === undefined) {
+        return;
+      }
+      if (isEditableEventTarget(event.target) || isEditableEventTarget(document.activeElement)) {
+        return;
+      }
+      event.preventDefault();
+      onFetchGenresSelected();
+    },
+    [selectedTrackIds.length, onFetchGenresSelected],
+  );
+
   useHotkeys([
     ["mod+f", handleTableSearch],
     ["shift+a", handleAnalyzeSelectedHotkey, { preventDefault: false }],
+    ["shift+g", handleFetchGenresSelectedHotkey, { preventDefault: false }],
   ]);
 }

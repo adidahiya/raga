@@ -38,6 +38,7 @@ interface HarnessProps {
   selectedTrackIds: number[];
   onSelectAll: () => void;
   onAnalyzeSelected: () => void;
+  onFetchGenresSelected?: () => void;
 }
 
 function HotkeyHarness({
@@ -45,6 +46,7 @@ function HotkeyHarness({
   selectedTrackIds,
   onSelectAll,
   onAnalyzeSelected,
+  onFetchGenresSelected,
 }: HarnessProps) {
   const containerElement = useRef<HTMLDivElement | null>(null);
   useTrackTableHotkeys({
@@ -53,6 +55,7 @@ function HotkeyHarness({
     selectedTrackIds,
     onSelectAll,
     onAnalyzeSelected,
+    onFetchGenresSelected,
   });
 
   return (
@@ -306,5 +309,54 @@ describe("useTrackTableHotkeys", () => {
       behavior: "smooth",
     });
     expect(useAppStore.getState().pendingScrollToSelectedTrack).toBe(false);
+  });
+
+  it("triggers onFetchGenresSelected on Shift+G when tracks are selected, and ignores editable inputs", () => {
+    const onSelectAll = vi.fn();
+    const onAnalyzeSelected = vi.fn();
+    const onFetchGenresSelected = vi.fn();
+
+    act(() => {
+      root.render(
+        <HotkeyHarness
+          sortedTrackIds={[10, 20, 30]}
+          selectedTrackIds={[10, 20]}
+          onSelectAll={onSelectAll}
+          onAnalyzeSelected={onAnalyzeSelected}
+          onFetchGenresSelected={onFetchGenresSelected}
+        />,
+      );
+    });
+
+    const gridTarget = mountEl.querySelector<HTMLElement>('[data-testid="grid-focus-target"]')!;
+    gridTarget.focus();
+
+    const shiftG = new KeyboardEvent("keydown", {
+      key: "G",
+      code: "KeyG",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      gridTarget.dispatchEvent(shiftG);
+    });
+    expect(onFetchGenresSelected).toHaveBeenCalledTimes(1);
+    expect(shiftG.defaultPrevented).toBe(true);
+
+    const filterInput = mountEl.querySelector<HTMLElement>('[data-testid="filter-input"]')!;
+    filterInput.focus();
+    const shiftGInInput = new KeyboardEvent("keydown", {
+      key: "G",
+      code: "KeyG",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      filterInput.dispatchEvent(shiftGInInput);
+    });
+    expect(shiftGInInput.defaultPrevented).toBe(false);
+    expect(onFetchGenresSelected).toHaveBeenCalledTimes(1);
   });
 });

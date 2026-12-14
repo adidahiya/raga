@@ -103,18 +103,27 @@ export const createAudioAnalyzerSlice: AppStoreSliceCreator<
           const force = forceTrackIds.delete(nextTrackId);
 
           try {
-            const { audioConvertedFileURLs, convertTrackToMP3, getTrackDef } = get();
+            const stateNow = get();
+            const { audioConvertedFileURLs, convertTrackToMP3, getTrackDef } = stateNow;
             const trackDef = getTrackDef(nextTrackId);
             if (trackDef === undefined) {
               throw new Error(ClientErrors.libraryNoTrackDefFound(nextTrackId));
             }
 
-            if (trackDef.BPM !== undefined && !force) {
+            const isNativeTrack =
+              stateNow.nativeLibraryStatus === "ready" && nextTrackId in stateNow.tracksById;
+
+            if (trackDef.BPM !== undefined && trackDef.BPM > 0 && !force) {
               log.debug(`[client] skipping analysis of track ${nextTrackId.toString()}`);
             } else {
-              const isReadyForAnalysis = isTrackReadyForAnalysis(trackDef, audioConvertedFileURLs);
-              if (!isReadyForAnalysis) {
-                yield* convertTrackToMP3(trackDef);
+              if (!isNativeTrack) {
+                const isReadyForAnalysis = isTrackReadyForAnalysis(
+                  trackDef,
+                  audioConvertedFileURLs,
+                );
+                if (!isReadyForAnalysis) {
+                  yield* convertTrackToMP3(trackDef);
+                }
               }
               if (!isRunActive(runId)) {
                 break;
@@ -246,7 +255,24 @@ export const createAudioAnalyzerSlice: AppStoreSliceCreator<
     },
 
     analyzePlaylist: function* (playlistID: string) {
-      const { libraryPlaylists } = get();
+      const stateNow = get();
+      if (stateNow.nativeLibraryStatus === "ready") {
+        const numericId = Number(
+          playlistID.startsWith("playlist:") ? playlistID.slice("playlist:".length) : playlistID,
+        );
+        if (!Number.isNaN(numericId) && numericId in stateNow.playlistsById) {
+          const nativePlaylist = stateNow.playlistsById[numericId];
+          const trackIds =
+            nativePlaylist.kind === "smart"
+              ? ((stateNow.smartPlaylistTrackIdsById[numericId] as number[] | undefined) ?? [])
+              : nativePlaylist.trackIds;
+          stateNow.enqueueTracksForAnalysis(trackIds);
+          yield* waitForActiveQueue();
+          return;
+        }
+      }
+
+      const { libraryPlaylists } = stateNow;
 
       if (libraryPlaylists === undefined) {
         log.error(
@@ -288,7 +314,8 @@ interface AnalyzeTrackOptions {
 
 /** @throws */
 function* analyzeTrackOrThrow(get: AppStoreGet, { force = false, trackID }: AnalyzeTrackOptions) {
-  const { audioConvertedFileURLs, audioFilesRootFolder, getTrackDef, writeAudioFileTag } = get();
+  const stateNow = get();
+  const { audioConvertedFileURLs, audioFilesRootFolder, getTrackDef, writeAudioFileTag } = stateNow;
   const trackDef = getTrackDef(trackID);
   // eslint-disable-next-line react-hooks/rules-of-hooks
   const signal = yield* useAbortSignal();
@@ -297,13 +324,22 @@ function* analyzeTrackOrThrow(get: AppStoreGet, { force = false, trackID }: Anal
     throw new Error(ClientErrors.libraryNoTrackDefFound(trackID));
   }
 
-  if (trackDef.BPM !== undefined && !force) {
+  if (trackDef.BPM !== undefined && trackDef.BPM > 0 && !force) {
     log.debug(`[client] skipping analysis of track ${trackID.toString()}`);
     return;
   }
 
+  const isNativeTrack = stateNow.nativeLibraryStatus === "ready" && trackID in stateNow.tracksById;
+  const nativeAudioUrl = isNativeTrack
+    ? (() => {
+        const format = stateNow.tracksById[trackID].format;
+        const transcodeQuery = format === "aiff" ? "?as=mp3" : "";
+        return `http://localhost:${DEFAULT_AUDIO_FILES_SERVER_PORT.toString()}/audio/${trackID.toString()}${transcodeQuery}`;
+      })()
+    : undefined;
+
   const loadAudioBufferOptions = {
-    fileOrResourceURL: audioConvertedFileURLs[trackID] ?? trackDef.Location,
+    fileOrResourceURL: nativeAudioUrl ?? audioConvertedFileURLs[trackID] ?? trackDef.Location,
     serverRootFolder: audioFilesRootFolder,
     serverPort: DEFAULT_AUDIO_FILES_SERVER_PORT,
     signal,
