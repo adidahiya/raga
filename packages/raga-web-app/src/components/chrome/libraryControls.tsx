@@ -8,19 +8,23 @@ import {
   DropdownMenuTrigger,
   toast,
 } from "@adahiya/raga-design-system";
-import { useCallback, useRef } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
   IoArrowRedo,
   IoCheckmark,
   IoChevronDown,
+  IoCloudDownloadOutline,
   IoFolder,
+  IoRefresh,
   IoSave,
   IoWarning,
 } from "react-icons/io5";
 
+import { formatStatNumber } from "../../common/format";
 import { useOperationCallback } from "../../hooks";
 import { appStore } from "../../store/appStore";
 import NotificationMessage from "../common/NotificationMessage";
+import { ImportSwinsianXmlModal } from "../import/importSwinsianXmlModal";
 import LibraryLastModifiedText from "./libraryLastModifiedText";
 
 export default function LibraryControls() {
@@ -28,10 +32,12 @@ export default function LibraryControls() {
   const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
   const tracksById = appStore.use.tracksById();
   const playlistsById = appStore.use.playlistsById();
-  const hasNativeLibrary =
-    nativeLibraryStatus === "ready" &&
-    (Object.keys(tracksById).length > 0 || Object.keys(playlistsById).length > 0);
+  const loadNativeSnapshot = appStore.use.loadNativeSnapshot();
+  const trackCount = Object.keys(tracksById).length;
+  const playlistCount = Object.keys(playlistsById).length;
+  const hasNativeLibrary = nativeLibraryStatus === "ready" && (trackCount > 0 || playlistCount > 0);
   const isLibraryLoaded = hasNativeLibrary || isLegacyLoaded;
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const libraryInputFilepath = appStore.use.libraryInputFilepath();
   const libraryWriteState = appStore.use.libraryWriteState();
 
@@ -138,25 +144,59 @@ export default function LibraryControls() {
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent sideOffset={10} align="end">
-            <DropdownMenuLabel className="py-1.5 font-normal normal-case tracking-normal text-text-muted">
-              <LibraryLastModifiedText />
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={handleLoad}>
-              <IoArrowRedo size={14} />
-              {`${isLibraryLoaded ? "Reload" : "Load"} library`}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={handleLoadFromDisk}>
-              <IoSave size={14} />
-              Reload from disk
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={handleSelectNewLibrary}>
-              <IoFolder size={14} />
-              Select new library…
-            </DropdownMenuItem>
+            {hasNativeLibrary ? (
+              <>
+                <DropdownMenuLabel className="py-1.5 font-normal normal-case tracking-normal text-text-muted">
+                  {formatStatNumber(trackCount)} tracks &middot; {formatStatNumber(playlistCount)}{" "}
+                  playlists
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onSelect={() => {
+                    void loadNativeSnapshot();
+                  }}
+                >
+                  <IoRefresh size={14} />
+                  Refresh library
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setIsImportModalOpen(true);
+                  }}
+                >
+                  <IoCloudDownloadOutline size={14} />
+                  Import Swinsian XML…
+                </DropdownMenuItem>
+              </>
+            ) : (
+              <>
+                <DropdownMenuLabel className="py-1.5 font-normal normal-case tracking-normal text-text-muted">
+                  <LibraryLastModifiedText />
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={handleLoad}>
+                  <IoArrowRedo size={14} />
+                  {`${isLibraryLoaded ? "Reload" : "Load"} library`}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={handleLoadFromDisk}>
+                  <IoSave size={14} />
+                  Reload from disk
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={handleSelectNewLibrary}>
+                  <IoFolder size={14} />
+                  Select new library…
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      <ImportSwinsianXmlModal
+        open={isImportModalOpen}
+        onClose={() => {
+          setIsImportModalOpen(false);
+        }}
+      />
     </div>
   );
 }
