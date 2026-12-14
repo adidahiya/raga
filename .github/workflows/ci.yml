@@ -41,6 +41,18 @@ jobs:
       - name: Check formatting
         run: yarn check-format
 
+  check-tokens:
+    name: Check design tokens
+    needs: [build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-node-yarn
+      - name: Check design token drift
+        run: |
+          yarn workspace @adahiya/raga-design-system run gen:tokens
+          git diff --exit-code packages/raga-design-system/src/styles/tokens.css
+
   check-lint:
     name: Check lint
     needs: [build]

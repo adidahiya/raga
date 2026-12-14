@@ -416,7 +416,9 @@ function initAudioFilesServer(set: AppStoreSet) {
     );
 
     window.api.handleOnce<ErrorObject>(ServerEventChannel.AUDIO_FILES_SERVER_ERROR, (err) => {
-      console.error("[AudioFilesServerSlice] Failed to start audio files server", err);
+      log.error(
+        `[AudioFilesServerSlice] Failed to start audio files server: ${err.message ?? "unknown error"}`,
+      );
       set((state) => {
         toast.error("Audio files server failed to start", {
           description: state.audioFilesRootFolder,

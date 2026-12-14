@@ -26,6 +26,16 @@ This is a Yarn v4 workspace monorepo managed with Nx (task orchestration) and Le
 
 ---
 
+## Docs Index
+
+- [`CODING_STANDARDS.md`](./CODING_STANDARDS.md) — Review-level coding standards (TypeScript, React/UI, Zustand state, async patterns, logging, IPC error handling)
+- [`docs/2026-12-12-swinsian-replacement-design.md`](./docs/2026-12-12-swinsian-replacement-design.md) — Product design doc & roadmap for replacing Swinsian as a standalone macOS DJ library manager
+- [`docs/2026-12-12-native-library-store-tech-spec.md`](./docs/2026-12-12-native-library-store-tech-spec.md) — Technical spec for the utility-process SQLite library store (`raga.db`), folder watcher/reconciler, and WebP artwork pipeline
+- [`docs/2026-12-12-ipc-and-ui-architecture-spec.md`](./docs/2026-12-12-ipc-and-ui-architecture-spec.md) — Technical spec for split Main/Utility IPC transport, channel catalog, revisioned state sync, and UI architecture
+- [`docs/NOTES.md`](./docs/NOTES.md) — Implementation notes comparing Swinsian vs. Music.app XML plist formats and parsing library tradeoffs
+
+---
+
 ## Prerequisites
 
 ```bash
@@ -70,6 +80,12 @@ yarn test           # Run all Vitest suites
 ```
 
 Run checks before committing: `yarn check-types && yarn check-lint && yarn check-format`.
+
+For non-interactive or agent runs, set `CI=true` (or `NX_TUI=false` with `--output-style=static`) to disable Nx's dynamic TUI/spinner redraws and avoid 200KB+ of progress output:
+
+```bash
+CI=true yarn check-types && CI=true yarn check-lint && CI=true yarn check-format && CI=true yarn test
+```
 
 ---
 
@@ -159,50 +175,9 @@ concurrency. Simple one-shot async calls can use plain `async/await`.
 
 ## Code Style & Conventions
 
-These are enforced by ESLint + Prettier; the CI will catch violations.
+Automated style rules (formatting, import sorting via `simple-import-sort`, `@typescript-eslint/consistent-type-imports`, and `no-console`) are enforced by ESLint + Prettier and checked in CI. Run `yarn fix-lint` and `yarn fix-format` to auto-fix.
 
-### TypeScript
-
-- Strict mode is on everywhere. Avoid `any`.
-- Use the `type` keyword for type-only imports: `import type { Foo } from "./foo.js"`.
-- Import order is auto-managed by `simple-import-sort` — don't manually reorder imports.
-- `@typescript-eslint/consistent-type-imports` is enforced; run `yarn fix-lint` to auto-fix.
-
-### React / UI
-
-- Use **early returns** to reduce nesting.
-- Use primitives and hooks from `@adahiya/raga-design-system` (built on Radix UI + Tailwind CSS v4).
-  Design tokens live in `packages/raga-design-system/src/tokens/tokens.ts`; regenerate CSS variables
-  with `yarn workspace @adahiya/raga-design-system run gen:tokens` after editing tokens.
-- Style with **Tailwind CSS v4 utilities** (mapped to design tokens via `@theme inline`) and
-  **CSS modules using Sass syntax** (`.module.scss` files) for component-specific layout rules;
-  avoid raw inline styles.
-- Use `cn` inside `raga-design-system` and `classNames` in `raga-web-app` for conditional class names.
-- Name event handlers with the `handle` prefix: `handleClick`, `handleKeyDown`.
-- Add accessibility attributes on interactive elements: `tabIndex`, `aria-label`,
-  `onKeyDown` alongside `onClick`.
-
-### Logging
-
-Use `roarr` scoped loggers — **not** `console.log`:
-
-```ts
-import { createLogger } from "../common/logger.js";
-const log = createLogger("myModule");
-log.debug("message", { context });
-```
-
-### Error handling across IPC
-
-Serialize errors before sending them over IPC using `serialize-error`:
-
-```ts
-import { serializeError } from "serialize-error";
-// in server event payload:
-{
-  error: serializeError(err);
-}
-```
+See [`CODING_STANDARDS.md`](./CODING_STANDARDS.md) for review-level coding standards covering TypeScript, React/UI, design tokens, Zustand state management, Effection async patterns, logging (`roarr` / scoped loggers), and IPC error serialization.
 
 ---
 

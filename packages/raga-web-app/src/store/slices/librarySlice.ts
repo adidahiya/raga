@@ -345,7 +345,14 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
 
       log.trace("[client] got loaded library");
       if (DEBUG) {
-        console.log(data);
+        log.debug(
+          {
+            filepath: data.filepath,
+            totalTracks: data.libraryMeta.totalTracks,
+            totalPlaylists: data.libraryMeta.totalPlaylists,
+          },
+          "[client] loaded library",
+        );
       }
 
       // validate that the currently selected track ID (possibly loaded from local storage) exists in the newly loaded library
