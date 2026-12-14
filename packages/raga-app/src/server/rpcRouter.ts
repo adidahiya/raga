@@ -278,6 +278,7 @@ export class UtilityRpcRouter {
         return updateTrackTags(this.store, this.volumeStatus, {
           trackIds: req.trackIds,
           patch: req.patch,
+          userEmail: req.userEmail,
           onTrackCommitted: (trackId) => {
             this.emitTracksUpserted([trackId]);
           },

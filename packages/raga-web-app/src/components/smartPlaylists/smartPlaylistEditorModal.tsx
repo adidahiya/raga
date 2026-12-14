@@ -165,7 +165,7 @@ export function SmartPlaylistEditorModal({ open, onClose }: SmartPlaylistEditorM
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
       role="dialog"
     >
-      <div className="flex w-full max-w-lg flex-col gap-3 rounded-lg border border-border bg-surface-1 p-4 shadow-xl">
+      <div className="flex w-full max-w-lg flex-col gap-3 rounded-lg border border-border-default bg-surface-1 p-4 shadow-xl">
         <div className="flex items-center justify-between">
           <h2 className="text-body-md font-semibold text-text-primary">New Smart Playlist</h2>
           <Button size="sm" variant="ghost" onClick={onClose}>
@@ -187,7 +187,7 @@ export function SmartPlaylistEditorModal({ open, onClose }: SmartPlaylistEditorM
           <span>Match</span>
           <select
             aria-label="Match mode"
-            className="rounded border border-border bg-surface-2 px-2 py-1 text-text-primary"
+            className="rounded border border-border-default bg-surface-2 px-2 py-1 text-text-primary"
             value={match}
             onChange={(e) => {
               setMatch(e.target.value === "any" ? "any" : "all");
@@ -206,7 +206,7 @@ export function SmartPlaylistEditorModal({ open, onClose }: SmartPlaylistEditorM
               <div key={rule.id} className="flex items-center gap-2">
                 <select
                   aria-label={`Rule ${String(idx + 1)} field`}
-                  className="rounded border border-border bg-surface-2 px-2 py-1 text-body-xs text-text-primary"
+                  className="rounded border border-border-default bg-surface-2 px-2 py-1 text-body-xs text-text-primary"
                   value={rule.field}
                   onChange={(e) => {
                     const nextField = e.target.value as SmartPlaylistField;
@@ -226,7 +226,7 @@ export function SmartPlaylistEditorModal({ open, onClose }: SmartPlaylistEditorM
 
                 <select
                   aria-label={`Rule ${String(idx + 1)} operator`}
-                  className="rounded border border-border bg-surface-2 px-2 py-1 text-body-xs text-text-primary"
+                  className="rounded border border-border-default bg-surface-2 px-2 py-1 text-body-xs text-text-primary"
                   value={rule.operator}
                   onChange={(e) => {
                     updateRule(idx, { operator: e.target.value as SmartPlaylistOperator });
@@ -295,7 +295,7 @@ export function SmartPlaylistEditorModal({ open, onClose }: SmartPlaylistEditorM
           </span>
         </div>
 
-        <div className="flex justify-end gap-2 border-t border-border pt-3">
+        <div className="flex justify-end gap-2 border-t border-border-default pt-3">
           <Button size="sm" variant="ghost" onClick={onClose}>
             Cancel
           </Button>

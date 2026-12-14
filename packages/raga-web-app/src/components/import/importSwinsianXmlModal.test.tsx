@@ -154,7 +154,7 @@ describe("ImportSwinsianXmlModal", () => {
     await flushMicrotasks();
 
     expect(mockRequest).toHaveBeenCalledWith(UtilityRpcChannel.WATCHED_FOLDERS_ADD, {
-      path: "/Volumes/DJ_SSD/Music",
+      folderPath: "/Volumes/DJ_SSD/Music",
       label: "Music",
     });
     expect(container.textContent).toContain("Added");

@@ -18,6 +18,7 @@ import sirv from "sirv";
 import { withTimeout } from "../common/asyncUtils";
 import { DEFAULT_AUDIO_FILES_SERVER_PORT } from "../common/constants";
 import { ServerErrors } from "../common/errorMessages";
+import { type ResolvedTrackArtwork, resolveOrExtractTrackArtwork } from "./artwork/artworkPipeline";
 import ffmpeg from "./common/ffmpeg";
 import { log } from "./common/serverLogger";
 import type { NativeLibraryStore } from "./db/libraryStore";
@@ -219,6 +220,8 @@ function initServerApp(
 ): App {
   const app = new App();
   const inFlightTranscodes = new Map<string, Promise<string>>();
+  const inFlightArtwork = new Map<string, Promise<ResolvedTrackArtwork | null>>();
+  const noArtworkKeys = new Set<string>();
 
   // Restrict CORS to Raga's local renderer origins (Vite dev server & Electron file:// app origin)
   app.use((req, res, next) => {
@@ -368,6 +371,72 @@ function initServerApp(
     createReadStream(artworkPath).pipe(res);
   }
 
+  function handleGetArtworkByTrackId(req: Request, res: Response) {
+    if (options.store === undefined || options.artworkDir === undefined) {
+      res.status(404).send("Artwork cache not configured");
+      return;
+    }
+
+    const trackId = Number.parseInt(req.params.trackId, 10);
+    if (Number.isNaN(trackId)) {
+      res.status(400).send("Invalid track ID");
+      return;
+    }
+
+    const track = options.store.getTrackRowById(trackId);
+    if (track === undefined || track.excluded === 1) {
+      res.status(404).send("Track not found");
+      return;
+    }
+
+    const size = req.query.size === "full" ? "full" : "thumb";
+    const negativeKey = `${String(trackId)}:${String(track.file_mtime_ms ?? 0)}`;
+    if (track.artwork_hash === null && noArtworkKeys.has(negativeKey)) {
+      res.status(404).send("Artwork not found");
+      return;
+    }
+
+    const inflightKey = `${String(trackId)}:${size}`;
+    let pending = inFlightArtwork.get(inflightKey);
+    if (pending === undefined) {
+      pending = resolveOrExtractTrackArtwork(options.store, options.volumeStatus, {
+        trackId,
+        artworkDir: options.artworkDir,
+        size,
+      }).finally(() => {
+        inFlightArtwork.delete(inflightKey);
+      });
+      inFlightArtwork.set(inflightKey, pending);
+    }
+
+    void pending
+      .then((resolved) => {
+        if (resolved === null) {
+          if (
+            options.volumeStatus === undefined ||
+            options.volumeStatus.isVolumeOnline(track.volume_path)
+          ) {
+            noArtworkKeys.add(negativeKey);
+          }
+          res.status(404).send("Artwork not found");
+          return;
+        }
+        if (resolved.kind === "cached") {
+          res.setHeader("Content-Type", resolved.contentType);
+          res.setHeader("Cache-Control", "public, max-age=3600");
+          res.status(200);
+          createReadStream(resolved.filePath).pipe(res);
+        } else {
+          res.setHeader("Content-Type", resolved.contentType);
+          res.setHeader("Cache-Control", "public, max-age=3600");
+          res.status(200).send(resolved.bytes);
+        }
+      })
+      .catch(() => {
+        res.status(404).send("Artwork not found");
+      });
+  }
+
   function handleGetConvertedMP3ByTrackId(req: Request, res: Response) {
     const trackId = req.params.trackId;
     if (!CONVERTED_TRACK_ID_REGEX.test(trackId)) {
@@ -396,6 +465,7 @@ function initServerApp(
     .get(ServerRoutes.GET_PING, handlePingRequest)
     .get("/audio/:trackId", handleGetAudioByTrackId)
     .get("/artwork/:hash", handleGetArtworkByHash)
+    .get("/track-artwork/:trackId", handleGetArtworkByTrackId)
     .get("/converted/:trackId", handleGetConvertedMP3ByTrackId)
     .get(ServerRoutes.GET_ALL_CONVERTED_MP3S, handleGetAllConvertedMP3s)
     .post(ServerRoutes.POST_CONVERT_TO_MP3, getConvertToMP3RequestHandler(converter))

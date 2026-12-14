@@ -1,5 +1,10 @@
 import { Badge, Button, Input, toast } from "@adahiya/raga-design-system";
-import { type FormatSwapCandidate, type NativeTrack, UtilityRpcChannel } from "@adahiya/raga-types";
+import {
+  type FormatSwapCandidate,
+  MainInvokeChannel,
+  type NativeTrack,
+  UtilityRpcChannel,
+} from "@adahiya/raga-types";
 import { useCallback, useEffect, useState } from "react";
 
 import { appStore } from "../../store/appStore";
@@ -70,6 +75,18 @@ export function WatchedFoldersAndSwapsModal({ open, onClose }: WatchedFoldersAnd
     }
   };
 
+  const handleBrowseFolder = async () => {
+    const api = window.api as {
+      invokeMain?: <T>(channel: MainInvokeChannel, payload?: unknown) => Promise<T>;
+    };
+    if (typeof api.invokeMain === "function") {
+      const picked = await api.invokeMain<string | null>(MainInvokeChannel.DIALOG_OPEN_FOLDER);
+      if (picked !== null) {
+        setNewFolderPath(picked);
+      }
+    }
+  };
+
   const handleAddFolder = async () => {
     const trimmed = newFolderPath.trim();
     if (trimmed.length === 0) {
@@ -132,7 +149,7 @@ export function WatchedFoldersAndSwapsModal({ open, onClose }: WatchedFoldersAnd
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
       role="dialog"
     >
-      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col gap-4 rounded-lg border border-border bg-surface-1 p-4 shadow-xl">
+      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col gap-4 rounded-lg border border-border-default bg-surface-1 p-4 shadow-xl">
         <div className="flex items-center justify-between">
           <h2 className="text-body-md font-semibold text-text-primary">
             Watched Folders &amp; Format Swaps
@@ -176,6 +193,16 @@ export function WatchedFoldersAndSwapsModal({ open, onClose }: WatchedFoldersAnd
               }}
             />
             <Button
+              size="sm"
+              variant="secondary"
+              aria-label="Browse for watched folder"
+              onClick={() => {
+                void handleBrowseFolder();
+              }}
+            >
+              Browse…
+            </Button>
+            <Button
               disabled={isAddingFolder || newFolderPath.trim().length === 0}
               size="sm"
               aria-label="Add Watched Folder"
@@ -197,7 +224,7 @@ export function WatchedFoldersAndSwapsModal({ open, onClose }: WatchedFoldersAnd
                 return (
                   <div
                     key={folder.id}
-                    className="flex items-center justify-between rounded border border-border bg-surface-2 px-3 py-2 text-body-xs"
+                    className="flex items-center justify-between rounded border border-border-default bg-surface-2 px-3 py-2 text-body-xs"
                   >
                     <div className="flex min-w-0 flex-col">
                       <span className="truncate font-medium text-text-primary">{folder.label}</span>
@@ -235,7 +262,7 @@ export function WatchedFoldersAndSwapsModal({ open, onClose }: WatchedFoldersAnd
           )}
         </section>
 
-        <section className="flex flex-1 flex-col gap-2 overflow-y-auto border-t border-border pt-3">
+        <section className="flex flex-1 flex-col gap-2 overflow-y-auto border-t border-border-default pt-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-body-xs font-semibold uppercase tracking-wide text-text-secondary">
               Format Swap Review ({candidates.length})
@@ -244,7 +271,7 @@ export function WatchedFoldersAndSwapsModal({ open, onClose }: WatchedFoldersAnd
               <span>Old file:</span>
               <select
                 aria-label="Action for replaced old file"
-                className="rounded border border-border bg-surface-2 px-2 py-0.5 text-body-xs text-text-primary"
+                className="rounded border border-border-default bg-surface-2 px-2 py-0.5 text-body-xs text-text-primary"
                 value={oldFileAction}
                 onChange={(e) => {
                   setOldFileAction(e.target.value === "keep" ? "keep" : "trash");
@@ -272,7 +299,7 @@ export function WatchedFoldersAndSwapsModal({ open, onClose }: WatchedFoldersAnd
                 return (
                   <div
                     key={pairKey}
-                    className="flex items-center justify-between gap-3 rounded border border-border bg-surface-2 px-3 py-2 text-body-xs"
+                    className="flex items-center justify-between gap-3 rounded border border-border-default bg-surface-2 px-3 py-2 text-body-xs"
                   >
                     <div className="flex min-w-0 flex-col gap-0.5">
                       <span className="truncate font-medium text-text-primary">

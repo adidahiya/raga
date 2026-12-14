@@ -722,7 +722,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
         }
         case 9: {
           // Optional 24x24px Album Art thumbnail column (when showTrackTableThumbnails is enabled)
-          const thumbUrl = resolveArtworkUrl(track.artworkHash ?? null, "thumb");
+          const thumbUrl = resolveArtworkUrl(track.artworkHash ?? null, "thumb", track.id);
           return {
             kind: GridCellKind.Image,
             data: thumbUrl !== null ? [thumbUrl] : [],
@@ -873,7 +873,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
     >
       {nativeLibraryStatus === "ready" && (
         <div
-          className="flex shrink-0 items-center justify-between border-b border-border bg-surface-1 px-3 py-1.5 text-body-xs"
+          className="flex shrink-0 items-center justify-between border-b border-border-default bg-surface-1 px-3 py-1.5 text-body-xs"
           data-testid="active-collection-header"
         >
           <span className="font-medium text-text-primary">

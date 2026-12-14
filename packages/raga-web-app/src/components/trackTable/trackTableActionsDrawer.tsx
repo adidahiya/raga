@@ -355,7 +355,7 @@ export const TrackTableActionsDrawer = memo(function TrackTableActionsDrawer({
                       {!isRemovedView && manualPlaylists.length > 0 && (
                         <select
                           aria-label="Add selected tracks to playlist"
-                          className="h-7 rounded border border-border bg-surface-1 px-2 text-body-xs text-text-primary"
+                          className="h-7 rounded border border-border-default bg-surface-1 px-2 text-body-xs text-text-primary"
                           defaultValue=""
                           onChange={(e) => {
                             const val = e.target.value;

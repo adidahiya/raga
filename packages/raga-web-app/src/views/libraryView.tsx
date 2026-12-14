@@ -23,8 +23,17 @@ import styles from "./libraryView.module.scss";
 
 export default function LibraryView() {
   const legacyLibrary = appStore.use.library();
+  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
+  const tracksById = appStore.use.tracksById();
+  const playlistsById = appStore.use.playlistsById();
+  const isInspectorOpen = appStore.use.isInspectorOpen();
   const setSelectedPlaylistId = appStore.use.setSelectedPlaylistId();
   const toggleInspector = appStore.use.toggleInspector();
+
+  const hasNativeLibrary =
+    nativeLibraryStatus === "ready" &&
+    (Object.keys(tracksById).length > 0 || Object.keys(playlistsById).length > 0);
+  const showLegacyPlaylists = legacyLibrary !== undefined && !hasNativeLibrary;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -59,9 +68,16 @@ export default function LibraryView() {
         <Separator orientation="horizontal" />
         <div className="flex min-h-0 flex-1">
           <PanelGroup direction="horizontal" className="min-w-0 flex-1">
-            <Panel className={styles.librarySidebar} defaultSize={22} minSize={18} maxSize={40}>
+            <Panel
+              id="library-left-sidebar"
+              order={1}
+              className={styles.librarySidebar}
+              defaultSize={22}
+              minSize={16}
+              maxSize={40}
+            >
               <NativeSidebarSection />
-              {legacyLibrary !== undefined && (
+              {showLegacyPlaylists && (
                 <>
                   <Separator orientation="horizontal" />
                   <PlaylistTable
@@ -74,11 +90,24 @@ export default function LibraryView() {
               <LibrarySidebarFooter />
             </Panel>
             <ResizeHandle />
-            <Panel minSize={30}>
+            <Panel id="library-track-table" order={2} minSize={30}>
               <LibraryTrackTablePanel />
             </Panel>
+            {isInspectorOpen && (
+              <>
+                <ResizeHandle />
+                <Panel
+                  id="library-right-inspector"
+                  order={3}
+                  defaultSize={22}
+                  minSize={16}
+                  maxSize={40}
+                >
+                  <TrackInspectorPanel />
+                </Panel>
+              </>
+            )}
           </PanelGroup>
-          <TrackInspectorPanel />
         </div>
       </div>
     </Card>
@@ -123,8 +152,16 @@ LibraryTrackTablePanel.displayName = "LibraryTrackTablePanel";
 
 const LibrarySidebarFooter = memo(function LibrarySidebarFooter() {
   const masterPlaylist = useMasterPlaylist();
+  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
+  const tracksById = appStore.use.tracksById();
+  const nativeTrackCount = Object.keys(tracksById).length;
 
-  if (masterPlaylist === undefined) {
+  const totalTrackCount =
+    nativeLibraryStatus === "ready" && nativeTrackCount > 0
+      ? nativeTrackCount
+      : masterPlaylist?.["Playlist Items"].length;
+
+  if (totalTrackCount === undefined) {
     return undefined;
   }
 
@@ -142,9 +179,7 @@ const LibrarySidebarFooter = memo(function LibrarySidebarFooter() {
       <div className={styles.sidebarFooterItem}>
         <div className="flex items-center justify-between">
           <span className="truncate text-body-sm text-text-muted">Total # tracks</span>
-          <span className="truncate text-body-sm">
-            {formatStatNumber(masterPlaylist["Playlist Items"].length)}
-          </span>
+          <span className="truncate text-body-sm">{formatStatNumber(totalTrackCount)}</span>
         </div>
       </div>
     </div>

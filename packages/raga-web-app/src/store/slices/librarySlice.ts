@@ -1,3 +1,4 @@
+import { toast } from "@adahiya/raga-design-system";
 import type {
   LoadedSwinsianLibraryEventPayload,
   LoadSwinsianLibraryOptions,
@@ -5,7 +6,7 @@ import type {
   SwinsianLibraryPlist,
   SwinsianTrackDefinition,
 } from "@adahiya/raga-types";
-import { ClientEventChannel, ServerEventChannel } from "@adahiya/raga-types";
+import { ClientEventChannel, ServerEventChannel, UtilityRpcChannel } from "@adahiya/raga-types";
 import { call, type Operation } from "effection";
 import { Roarr as log } from "roarr";
 
@@ -179,7 +180,53 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
     }
   },
   setTrackRating: function* (trackID, ratingOutOf100) {
-    const { getTrackDef, writeAudioFileTag } = get();
+    const state = get();
+    if (state.nativeLibraryStatus === "ready" && trackID in state.tracksById) {
+      const previousRating = state.tracksById[trackID].rating;
+      set((draft) => {
+        if (trackID in draft.tracksById) {
+          draft.tracksById[trackID].rating = ratingOutOf100;
+        }
+      });
+
+      const api = window.api as {
+        request?: (
+          channel: UtilityRpcChannel,
+          payload: unknown,
+        ) => Promise<{ errors: { trackId: number; message: string }[] }>;
+      };
+      if (typeof api.request === "function") {
+        try {
+          const res = yield* call(() =>
+            api.request!(UtilityRpcChannel.TRACKS_UPDATE_TAGS, {
+              trackIds: [trackID],
+              patch: { rating: ratingOutOf100 },
+              userEmail: state.userEmail,
+            }),
+          );
+          if (res.errors.length > 0) {
+            set((draft) => {
+              if (trackID in draft.tracksById) {
+                draft.tracksById[trackID].rating = previousRating;
+              }
+            });
+            toast.error(`Failed to update rating: ${res.errors[0].message}`);
+          }
+        } catch (err) {
+          set((draft) => {
+            if (trackID in draft.tracksById) {
+              draft.tracksById[trackID].rating = previousRating;
+            }
+          });
+          toast.error(
+            `Failed to update rating: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+      return;
+    }
+
+    const { getTrackDef, writeAudioFileTag } = state;
     const trackDef = getTrackDef(trackID);
 
     if (trackDef === undefined) {
@@ -191,9 +238,9 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
 
     log.info(`[client] completed updating Rating for track ${trackID.toString()}`);
 
-    set((state) => {
-      state.library!.Tracks[trackID].Rating = ratingOutOf100;
-      state.libraryWriteState = "ready"; // needs to be written to disk
+    set((draft) => {
+      draft.library!.Tracks[trackID].Rating = ratingOutOf100;
+      draft.libraryWriteState = "ready"; // needs to be written to disk
     });
   },
   setLibraryTrackHasNoDiscogsGenre: (trackId: number) => {

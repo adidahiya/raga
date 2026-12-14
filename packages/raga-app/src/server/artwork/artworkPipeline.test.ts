@@ -12,6 +12,7 @@ import {
   computeArtworkHash,
   replaceTrackArtwork,
   resolveEligibleSidecarArtworkPath,
+  resolveOrExtractTrackArtwork,
 } from "./artworkPipeline.js";
 
 const tempDirs: string[] = [];
@@ -228,6 +229,44 @@ describe("artworkPipeline", () => {
     expect(store.getTrackRowById(10)!.artwork_hash).toBeNull();
     expect(store.getTrackRowById(11)!.artwork_hash).toBeNull();
     expect(resizeToWebp).not.toHaveBeenCalled();
+
+    store.close();
+  });
+
+  it("lazily extracts and caches eligible sidecar artwork on demand via resolveOrExtractTrackArtwork", async () => {
+    const root = makeTempDir();
+    const albumDir = path.join(root, "AlbumDir");
+    const artworkDir = path.join(root, "artwork");
+    mkdirSync(albumDir, { recursive: true });
+    writeFileSync(path.join(albumDir, "cover.jpg"), Buffer.from("SIDECAR_COVER_BYTES"));
+
+    const store = new NativeLibraryStore({ dbPath: ":memory:" });
+    const now = "2026-12-12T12:00:00.000Z";
+    const trackLocation = path.join(albumDir, "track.mp3");
+    store.db
+      .prepare(
+        `INSERT INTO tracks (id, persistent_id, location, location_key, volume_path, format, title, album, album_artist, date_added, date_modified)
+         VALUES (42, '0000000000000042', ?, ?, '/', 'mp3', 'Request Line', 'My Album', 'Artist A', ?, ?)`,
+      )
+      .run(trackLocation, trackLocation.toLowerCase(), now, now);
+
+    const resizeToWebp = vi.fn(({ outputPath }: { outputPath: string }) => {
+      writeFileSync(outputPath, "WEBP_BYTES");
+      return Promise.resolve();
+    });
+
+    const resolved = await resolveOrExtractTrackArtwork(store, undefined, {
+      trackId: 42,
+      artworkDir,
+      size: "full",
+      resizeToWebp,
+    });
+
+    expect(resolved?.kind).toBe("cached");
+    expect(store.getTrackRowById(42)!.artwork_hash).toBe(
+      computeArtworkHash(Buffer.from("SIDECAR_COVER_BYTES")),
+    );
+    expect(store.getTrackRowById(42)!.artwork_source).toBe("sidecar");
 
     store.close();
   });

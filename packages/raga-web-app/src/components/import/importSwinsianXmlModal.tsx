@@ -1,5 +1,6 @@
 import { Button, FileInput, Input, toast } from "@adahiya/raga-design-system";
 import {
+  MainInvokeChannel,
   type SuggestedWatchedFolder,
   type SwinsianImportMode,
   type SwinsianImportPreflight,
@@ -28,6 +29,8 @@ export const ImportSwinsianXmlModal: React.FC<ImportSwinsianXmlModalProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [summary, setSummary] = useState<SwinsianImportSummary | null>(null);
   const [addedFolderPaths, setAddedFolderPaths] = useState<Set<string>>(() => new Set());
+  const [customFolderPath, setCustomFolderPath] = useState("");
+  const [suggestedPathOverrides, setSuggestedPathOverrides] = useState<Record<string, string>>({});
 
   const loadPreflight = useCallback(async () => {
     setIsLoadingPreflight(true);
@@ -54,6 +57,8 @@ export const ImportSwinsianXmlModal: React.FC<ImportSwinsianXmlModalProps> = ({
       setSummary(null);
       setErrorMessage(null);
       setAddedFolderPaths(new Set());
+      setCustomFolderPath("");
+      setSuggestedPathOverrides({});
       void loadPreflight();
     }
   }, [open, loadPreflight]);
@@ -107,22 +112,49 @@ export const ImportSwinsianXmlModal: React.FC<ImportSwinsianXmlModalProps> = ({
     }
   };
 
-  const handleAddSuggestedFolder = async (folder: SuggestedWatchedFolder) => {
+  const pickFolderNative = async (): Promise<string | null> => {
+    const api = window.api as {
+      invokeMain?: <T>(channel: MainInvokeChannel, payload?: unknown) => Promise<T>;
+    };
+    if (typeof api.invokeMain !== "function") {
+      return null;
+    }
+    return api.invokeMain<string | null>(MainInvokeChannel.DIALOG_OPEN_FOLDER);
+  };
+
+  const handleAddWatchedFolder = async (folderPath: string, label?: string) => {
+    const trimmed = folderPath.trim();
+    if (trimmed.length === 0) {
+      return;
+    }
+    const derivedLabel =
+      label && label.trim().length > 0
+        ? label.trim()
+        : (trimmed.split("/").filter(Boolean).pop() ?? trimmed);
     try {
       const api = window.api as {
         request?: (channel: UtilityRpcChannel, payload: unknown) => Promise<unknown>;
       };
       if (typeof api.request === "function") {
         await api.request(UtilityRpcChannel.WATCHED_FOLDERS_ADD, {
-          path: folder.path,
-          label: folder.label,
+          folderPath: trimmed,
+          label: derivedLabel,
         });
-        setAddedFolderPaths((prev) => new Set(prev).add(folder.path));
-        toast.success(`Added watched folder "${folder.label}"`);
+        setAddedFolderPaths((prev) => new Set(prev).add(trimmed));
+        toast.success(`Added watched folder "${derivedLabel}"`);
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const handleAddSuggestedFolder = async (folder: SuggestedWatchedFolder) => {
+    const effectivePath = (suggestedPathOverrides[folder.path] ?? folder.path).trim();
+    const effectiveLabel =
+      effectivePath === folder.path
+        ? folder.label
+        : (effectivePath.split("/").filter(Boolean).pop() ?? effectivePath);
+    await handleAddWatchedFolder(effectivePath, effectiveLabel);
   };
 
   return (
@@ -132,7 +164,7 @@ export const ImportSwinsianXmlModal: React.FC<ImportSwinsianXmlModalProps> = ({
       aria-modal="true"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
     >
-      <div className="flex max-h-[85vh] w-full max-w-xl flex-col gap-4 overflow-y-auto rounded-lg border border-border bg-surface-1 p-5 shadow-xl">
+      <div className="flex max-h-[85vh] w-full max-w-xl flex-col gap-4 overflow-y-auto rounded-lg border border-border-default bg-surface-1 p-5 shadow-xl">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-semibold text-text-primary">Import Swinsian Library XML</h2>
           <Button size="sm" variant="ghost" onClick={onClose}>
@@ -142,7 +174,7 @@ export const ImportSwinsianXmlModal: React.FC<ImportSwinsianXmlModalProps> = ({
 
         {summary !== null ? (
           <div className="flex flex-col gap-3">
-            <div className="rounded border border-border bg-surface-2 p-3 text-sm">
+            <div className="rounded border border-border-default bg-surface-2 p-3 text-sm">
               <div className="font-medium">Import complete</div>
               <div className="mt-1 text-xs text-text-muted">
                 Imported {summary.importedTracksCount} tracks, {summary.importedPlaylistsCount}{" "}
@@ -167,33 +199,112 @@ export const ImportSwinsianXmlModal: React.FC<ImportSwinsianXmlModalProps> = ({
                   Suggested Watched Folders
                 </div>
                 {summary.suggestedWatchedFolders.map((folder) => {
-                  const isAdded = addedFolderPaths.has(folder.path);
+                  const effectivePath = suggestedPathOverrides[folder.path] ?? folder.path;
+                  const isAdded = addedFolderPaths.has(effectivePath.trim());
                   return (
                     <div
                       key={folder.path}
-                      className="flex items-center justify-between gap-2 rounded border border-border px-3 py-2 text-xs"
+                      className="flex flex-col gap-2 rounded border border-border-default px-3 py-2 text-xs"
                     >
-                      <div className="min-w-0">
-                        <div className="font-medium">{folder.label}</div>
-                        <div className="truncate text-text-muted" title={folder.path}>
-                          {folder.path} ({folder.trackCount} tracks)
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-medium">
+                            {effectivePath.split("/").filter(Boolean).pop() ?? folder.label}
+                          </div>
+                          <div className="text-text-muted">{folder.trackCount} tracks detected</div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={isAdded}
+                            onClick={() => {
+                              void pickFolderNative().then((picked) => {
+                                if (picked !== null) {
+                                  setSuggestedPathOverrides((prev) => ({
+                                    ...prev,
+                                    [folder.path]: picked,
+                                  }));
+                                }
+                              });
+                            }}
+                          >
+                            Browse…
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant={isAdded ? "secondary" : "primary"}
+                            disabled={isAdded || effectivePath.trim().length === 0}
+                            onClick={() => {
+                              void handleAddSuggestedFolder(folder);
+                            }}
+                          >
+                            {isAdded ? "Added" : "Add Folder"}
+                          </Button>
                         </div>
                       </div>
-                      <Button
-                        size="sm"
-                        variant={isAdded ? "secondary" : "primary"}
+                      <Input
+                        aria-label={`Watched folder path for ${folder.label}`}
+                        value={effectivePath}
                         disabled={isAdded}
-                        onClick={() => {
-                          void handleAddSuggestedFolder(folder);
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSuggestedPathOverrides((prev) => ({
+                            ...prev,
+                            [folder.path]: val,
+                          }));
                         }}
-                      >
-                        {isAdded ? "Added" : "Add Folder"}
-                      </Button>
+                      />
                     </div>
                   );
                 })}
               </div>
             )}
+
+            <div className="flex flex-col gap-2 border-t border-border-default pt-3">
+              <div className="text-xs font-semibold uppercase tracking-wide text-text-muted">
+                Or Choose a Specific Folder to Watch
+              </div>
+              <div className="flex items-center gap-2">
+                <Input
+                  aria-label="Custom watched folder path"
+                  className="flex-1"
+                  placeholder="/Volumes/CZSSD/music/tracks"
+                  value={customFolderPath}
+                  onChange={(e) => {
+                    setCustomFolderPath(e.target.value);
+                  }}
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    void pickFolderNative().then((picked) => {
+                      if (picked !== null) {
+                        setCustomFolderPath(picked);
+                      }
+                    });
+                  }}
+                >
+                  Browse…
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={
+                    customFolderPath.trim().length === 0 ||
+                    addedFolderPaths.has(customFolderPath.trim())
+                  }
+                  onClick={() => {
+                    void handleAddWatchedFolder(customFolderPath).then(() => {
+                      setCustomFolderPath("");
+                    });
+                  }}
+                >
+                  Add
+                </Button>
+              </div>
+            </div>
 
             <div className="flex justify-end">
               <Button size="sm" variant="primary" onClick={onClose}>

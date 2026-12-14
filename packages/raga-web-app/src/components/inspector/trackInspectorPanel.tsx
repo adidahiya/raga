@@ -19,18 +19,22 @@ import { appStore } from "../../store/appStore";
 export function resolveArtworkUrl(
   artworkHash: string | null,
   size: "thumb" | "full",
+  trackId?: number,
 ): string | null {
-  if (artworkHash === null) {
-    return null;
-  }
   const platform =
     typeof window !== "undefined"
       ? (window.api as { platform?: string } | undefined)?.platform
       : "web";
   if (platform === "web") {
-    return getMockArtworkDataUrl(artworkHash);
+    return artworkHash !== null ? getMockArtworkDataUrl(artworkHash) : null;
   }
-  return `http://localhost:${DEFAULT_AUDIO_FILES_SERVER_PORT.toString()}/artwork/${artworkHash}?size=${size}`;
+  if (artworkHash !== null) {
+    return `http://localhost:${DEFAULT_AUDIO_FILES_SERVER_PORT.toString()}/artwork/${artworkHash}?size=${size}`;
+  }
+  if (trackId !== undefined) {
+    return `http://localhost:${DEFAULT_AUDIO_FILES_SERVER_PORT.toString()}/track-artwork/${String(trackId)}?size=${size}`;
+  }
+  return null;
 }
 
 interface DraftFields {
@@ -141,7 +145,14 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
   const [saveErrors, setSaveErrors] = useState<{ trackId: number; message: string }[]>([]);
   const [isReplacingArtwork, setIsReplacingArtwork] = useState(false);
   const [isDragOverArtwork, setIsDragOverArtwork] = useState(false);
+  const [failedArtworkUrl, setFailedArtworkUrl] = useState<string | null>(null);
   const artworkFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const primaryArtworkUrl =
+    primaryTrack !== undefined
+      ? resolveArtworkUrl(primaryTrack.artworkHash, "full", primaryTrack.id)
+      : null;
+  const artworkLoadFailed = primaryArtworkUrl !== null && failedArtworkUrl === primaryArtworkUrl;
 
   useEffect(() => {
     setDraft(initialComputed.draft);
@@ -166,10 +177,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
 
   if (primaryTrack === undefined) {
     return (
-      <aside
-        aria-label="Track Inspector"
-        className="flex h-full w-72 shrink-0 flex-col border-l border-border bg-surface-1 p-3"
-      >
+      <aside aria-label="Track Inspector" className="flex h-full w-full flex-col bg-surface-1 p-3">
         <div className="flex items-center justify-between">
           <span className="text-body-sm font-semibold">Track Inspector</span>
           <Button
@@ -188,7 +196,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
     );
   }
 
-  const artworkUrl = resolveArtworkUrl(primaryTrack.artworkHash, "full");
+  const artworkUrl = primaryArtworkUrl;
   const isOffline = volumeStatusByPath[primaryTrack.volumePath] === "offline";
   const memberPlaylistIds = playlistIdsByTrackId[primaryTrack.id] ?? [];
 
@@ -383,7 +391,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
   return (
     <aside
       aria-label="Track Inspector"
-      className="flex h-full w-80 shrink-0 flex-col gap-3 overflow-y-auto border-l border-border bg-surface-1 p-3"
+      className="flex h-full w-full flex-col gap-3 overflow-y-auto bg-surface-1 p-3"
     >
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -409,11 +417,11 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
           <div className="flex flex-col items-center gap-2" data-testid="batch-artwork-stack">
             <div className="relative h-32 w-36">
               {activeTracks.slice(0, 3).map((t, idx) => {
-                const url = resolveArtworkUrl(t.artworkHash, "thumb");
+                const url = resolveArtworkUrl(t.artworkHash, "thumb", t.id);
                 return (
                   <div
                     key={t.id}
-                    className="absolute top-0 flex h-28 w-28 items-center justify-center overflow-hidden rounded-md border border-border bg-surface-2 shadow-sm"
+                    className="absolute top-0 flex h-28 w-28 items-center justify-center overflow-hidden rounded-md border border-border-default bg-surface-2 shadow-sm"
                     style={{ left: `${String(idx * 14)}px`, zIndex: 3 - idx }}
                   >
                     {url !== null ? (
@@ -437,7 +445,9 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
             aria-label="Album artwork dropzone"
             data-testid="artwork-dropzone"
             className={`flex h-40 w-40 items-center justify-center overflow-hidden rounded-md border bg-surface-2 transition-colors ${
-              isDragOverArtwork ? "border-accent-500 ring-2 ring-accent-500/40" : "border-border"
+              isDragOverArtwork
+                ? "border-accent-500 ring-2 ring-accent-500/40"
+                : "border-border-default"
             }`}
             onDragOver={(e) => {
               if (!isOffline) {
@@ -459,11 +469,14 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
               }
             }}
           >
-            {artworkUrl !== null ? (
+            {artworkUrl !== null && !artworkLoadFailed ? (
               <img
                 src={artworkUrl}
                 alt={`${primaryTrack.album || primaryTrack.title} artwork`}
                 className="h-full w-full object-cover"
+                onError={() => {
+                  setFailedArtworkUrl(artworkUrl);
+                }}
               />
             ) : (
               <IoMusicalNote size={48} className="text-text-muted" />
@@ -501,7 +514,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
           </>
         )}
         {!isMultiSelect && (
-          <div className="flex w-full flex-col gap-1.5 rounded border border-border bg-surface-2/60 p-2 text-xs text-text-muted">
+          <div className="flex w-full flex-col gap-1.5 rounded border border-border-default bg-surface-2/60 p-2 text-xs text-text-muted">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="rounded bg-surface-2 px-1.5 py-0.5 uppercase">
                 {primaryTrack.format}
@@ -769,7 +782,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
         {availablePlaylistsToAdd.length > 0 && (
           <select
             aria-label="Add track to playlist"
-            className="mt-1 rounded border border-border bg-surface-2 px-2 py-1 text-xs"
+            className="mt-1 rounded border border-border-default bg-surface-2 px-2 py-1 text-xs"
             value=""
             onChange={(e) => {
               const pid = Number(e.target.value);

@@ -78,7 +78,7 @@ export function DuplicateFinderModal({ open, onClose }: DuplicateFinderModalProp
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
       role="dialog"
     >
-      <div className="flex max-h-[80vh] w-full max-w-2xl flex-col gap-3 rounded-lg border border-border bg-surface-1 p-4 shadow-xl">
+      <div className="flex max-h-[80vh] w-full max-w-2xl flex-col gap-3 rounded-lg border border-border-default bg-surface-1 p-4 shadow-xl">
         <div className="flex items-center justify-between">
           <h2 className="text-body-md font-semibold text-text-primary">Duplicate Finder</h2>
           <Button size="sm" variant="ghost" onClick={onClose}>
@@ -99,7 +99,7 @@ export function DuplicateFinderModal({ open, onClose }: DuplicateFinderModalProp
               return (
                 <div
                   key={group.key}
-                  className="flex flex-col gap-2 rounded border border-border bg-surface-2 p-3"
+                  className="flex flex-col gap-2 rounded border border-border-default bg-surface-2 p-3"
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-body-xs font-medium text-text-secondary">
