@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { toLocationKey } from "@adahiya/raga-lib";
 import { ByteVector, File as TaglibFile, Picture, PictureType } from "node-taglib-sharp";
 
 import ffmpeg from "../common/ffmpeg.js";
@@ -148,14 +149,16 @@ export function resolveEligibleSidecarArtworkPath(
     return null;
   }
 
-  // Query all active tracks located directly inside directoryPath
-  const normalizedDir = directoryPath.endsWith("/") ? directoryPath : `${directoryPath}/`;
+  // Query all active tracks located directly inside directoryPath using escaped location_key
+  const dirKey = toLocationKey(directoryPath);
+  const dirKeyPrefix = dirKey.endsWith("/") ? dirKey : `${dirKey}/`;
+  const escapedPrefix = dirKeyPrefix.replace(/[\\%_]/g, "\\$&");
   const tracksInDir = store.db
     .prepare<{ location: string; album: string; album_artist: string }>(
-      "SELECT location, album, album_artist FROM tracks WHERE excluded = 0 AND location LIKE ?",
+      "SELECT location, album, album_artist FROM tracks WHERE excluded = 0 AND location_key LIKE ? ESCAPE '\\'",
     )
-    .all(`${normalizedDir}%`)
-    .filter((row) => path.dirname(row.location) === directoryPath);
+    .all(`${escapedPrefix}%`)
+    .filter((row) => toLocationKey(path.dirname(row.location)) === dirKey);
 
   if (tracksInDir.length === 0) {
     return null;
@@ -198,17 +201,17 @@ export async function attachSidecarArtworkIfEligible(
     resizeToWebp: options.resizeToWebp,
   });
 
-  const normalizedDir = options.directoryPath.endsWith("/")
-    ? options.directoryPath
-    : `${options.directoryPath}/`;
+  const dirKey = toLocationKey(options.directoryPath);
+  const dirKeyPrefix = dirKey.endsWith("/") ? dirKey : `${dirKey}/`;
+  const escapedPrefix = dirKeyPrefix.replace(/[\\%_]/g, "\\$&");
   const eligibleTracks = store.db
     .prepare<{ id: number; location: string; artwork_source: string | null }>(
-      "SELECT id, location, artwork_source FROM tracks WHERE excluded = 0 AND location LIKE ?",
+      "SELECT id, location, artwork_source FROM tracks WHERE excluded = 0 AND location_key LIKE ? ESCAPE '\\'",
     )
-    .all(`${normalizedDir}%`)
+    .all(`${escapedPrefix}%`)
     .filter(
       (row) =>
-        path.dirname(row.location) === options.directoryPath && row.artwork_source !== "embedded",
+        toLocationKey(path.dirname(row.location)) === dirKey && row.artwork_source !== "embedded",
     );
 
   const updatedTrackIds: number[] = [];
@@ -280,12 +283,22 @@ export async function replaceTrackArtwork(
     resizeToWebp: options.resizeToWebp,
   });
 
+  let nextMtimeMs = row.file_mtime_ms;
+  let nextFileSize = row.file_size;
+  if (existsSync(row.location)) {
+    const stats = statSync(row.location);
+    nextMtimeMs = Math.trunc(stats.mtimeMs);
+    nextFileSize = stats.size;
+  }
+
   const now = new Date().toISOString();
   store.db
     .prepare(
-      "UPDATE tracks SET artwork_hash = ?, artwork_source = 'embedded', date_modified = ? WHERE id = ?",
+      `UPDATE tracks
+       SET artwork_hash = ?, artwork_source = 'embedded', file_mtime_ms = ?, file_size = ?, date_modified = ?
+       WHERE id = ?`,
     )
-    .run(artworkHash, now, options.trackId);
+    .run(artworkHash, nextMtimeMs, nextFileSize, now, options.trackId);
 
   return { artworkHash };
 }

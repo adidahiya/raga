@@ -52,6 +52,44 @@ function trackToDraft(track: NativeTrack): DraftFields {
   };
 }
 
+function tracksToDraftAndMixed(tracks: NativeTrack[]): {
+  draft: DraftFields;
+  mixed: Set<keyof DraftFields>;
+} {
+  if (tracks.length === 0) {
+    return {
+      draft: {
+        title: "",
+        artist: "",
+        album: "",
+        albumArtist: "",
+        genre: "",
+        grouping: "",
+        comments: "",
+        year: "",
+        bpm: "",
+        rating: "0",
+      },
+      mixed: new Set(),
+    };
+  }
+  const first = trackToDraft(tracks[0]);
+  if (tracks.length === 1) {
+    return { draft: first, mixed: new Set() };
+  }
+  const mixed = new Set<keyof DraftFields>();
+  const draft: DraftFields = { ...first };
+  const keys = Object.keys(first) as (keyof DraftFields)[];
+  for (const key of keys) {
+    const allSame = tracks.every((t) => trackToDraft(t)[key] === first[key]);
+    if (!allSame) {
+      mixed.add(key);
+      draft[key] = "";
+    }
+  }
+  return { draft, mixed };
+}
+
 export interface TrackInspectorPanelProps {
   selectedTrackIds?: number[];
 }
@@ -81,30 +119,29 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
 
   const primaryTrack = activeTracks.at(0);
   const isMultiSelect = activeTracks.length > 1;
+  const activeTrackKey = activeTracks.map((t) => t.id).join(",");
 
-  const [draft, setDraft] = useState<DraftFields>(() =>
-    primaryTrack !== undefined
-      ? trackToDraft(primaryTrack)
-      : {
-          title: "",
-          artist: "",
-          album: "",
-          albumArtist: "",
-          genre: "",
-          grouping: "",
-          comments: "",
-          year: "",
-          bpm: "",
-          rating: "0",
-        },
-  );
+  const initialComputed = useMemo(() => tracksToDraftAndMixed(activeTracks), [activeTracks]);
+  const [draft, setDraft] = useState<DraftFields>(() => initialComputed.draft);
+  const [dirtyFields, setDirtyFields] = useState<Set<keyof DraftFields>>(() => new Set());
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    if (primaryTrack !== undefined) {
-      setDraft(trackToDraft(primaryTrack));
-    }
-  }, [primaryTrack]);
+    setDraft(initialComputed.draft);
+    setDirtyFields(new Set());
+  }, [activeTrackKey, initialComputed.draft]);
+
+  const updateField = (field: keyof DraftFields, value: string) => {
+    setDraft((d) => ({ ...d, [field]: value }));
+    setDirtyFields((prev) => {
+      if (prev.has(field)) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.add(field);
+      return next;
+    });
+  };
 
   if (!isInspectorOpen) {
     return null;
@@ -139,20 +176,68 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
   const memberPlaylistIds = playlistIdsByTrackId[primaryTrack.id] ?? [];
 
   const handleSave = async () => {
+    if (dirtyFields.size === 0) {
+      return;
+    }
+
+    const patch: TrackTagPatch = {};
+    if (dirtyFields.has("title")) {
+      patch.title = draft.title;
+    }
+    if (dirtyFields.has("artist")) {
+      patch.artist = draft.artist;
+    }
+    if (dirtyFields.has("album")) {
+      patch.album = draft.album;
+    }
+    if (dirtyFields.has("albumArtist")) {
+      patch.albumArtist = draft.albumArtist;
+    }
+    if (dirtyFields.has("genre")) {
+      patch.genre = draft.genre;
+    }
+    if (dirtyFields.has("grouping")) {
+      patch.grouping = draft.grouping;
+    }
+    if (dirtyFields.has("comments")) {
+      patch.comments = draft.comments;
+    }
+    if (dirtyFields.has("year")) {
+      const trimmed = draft.year.trim();
+      if (trimmed.length === 0) {
+        patch.year = null;
+      } else if (!/^\d{1,4}$/.test(trimmed)) {
+        toast.error(`Invalid year: "${trimmed}"`);
+        return;
+      } else {
+        patch.year = Number.parseInt(trimmed, 10);
+      }
+    }
+    if (dirtyFields.has("bpm")) {
+      const trimmed = draft.bpm.trim();
+      if (trimmed.length === 0) {
+        patch.bpm = null;
+      } else if (!/^\d+(\.\d+)?$/.test(trimmed)) {
+        toast.error(`Invalid BPM: "${trimmed}"`);
+        return;
+      } else {
+        patch.bpm = Number.parseFloat(trimmed);
+      }
+    }
+    if (dirtyFields.has("rating")) {
+      const trimmed = draft.rating.trim();
+      if (trimmed.length === 0) {
+        patch.rating = 0;
+      } else if (!/^\d+$/.test(trimmed)) {
+        toast.error(`Invalid rating: "${trimmed}"`);
+        return;
+      } else {
+        patch.rating = Number.parseInt(trimmed, 10);
+      }
+    }
+
     setIsSaving(true);
     try {
-      const patch: TrackTagPatch = {
-        title: draft.title,
-        artist: draft.artist,
-        album: draft.album,
-        albumArtist: draft.albumArtist,
-        genre: draft.genre,
-        grouping: draft.grouping,
-        comments: draft.comments,
-        year: draft.year.trim().length > 0 ? Number.parseInt(draft.year, 10) : null,
-        bpm: draft.bpm.trim().length > 0 ? Number.parseFloat(draft.bpm) : null,
-        rating: Number.parseInt(draft.rating, 10) || 0,
-      };
       const api = window.api as {
         request?: (
           channel: UtilityRpcChannel,
@@ -167,6 +252,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
         if (res.errors.length > 0) {
           toast.error(`Failed to write ${String(res.errors.length)} track(s)`);
         } else {
+          setDirtyFields(new Set());
           toast.success(
             isOffline
               ? "Saved offline (queued for volume reconnect)"
@@ -252,40 +338,44 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
         <label className="flex flex-col gap-1 text-xs">
           <span className="text-text-muted">Title</span>
           <Input
+            aria-label="Title"
             value={draft.title}
-            placeholder={isMultiSelect ? "— Mixed —" : "Title"}
+            placeholder={initialComputed.mixed.has("title") ? "— Mixed —" : "Title"}
             onChange={(e) => {
-              setDraft((d) => ({ ...d, title: e.target.value }));
+              updateField("title", e.target.value);
             }}
           />
         </label>
         <label className="flex flex-col gap-1 text-xs">
           <span className="text-text-muted">Artist</span>
           <Input
+            aria-label="Artist"
             value={draft.artist}
-            placeholder={isMultiSelect ? "— Mixed —" : "Artist"}
+            placeholder={initialComputed.mixed.has("artist") ? "— Mixed —" : "Artist"}
             onChange={(e) => {
-              setDraft((d) => ({ ...d, artist: e.target.value }));
+              updateField("artist", e.target.value);
             }}
           />
         </label>
         <label className="flex flex-col gap-1 text-xs">
           <span className="text-text-muted">Album</span>
           <Input
+            aria-label="Album"
             value={draft.album}
-            placeholder={isMultiSelect ? "— Mixed —" : "Album"}
+            placeholder={initialComputed.mixed.has("album") ? "— Mixed —" : "Album"}
             onChange={(e) => {
-              setDraft((d) => ({ ...d, album: e.target.value }));
+              updateField("album", e.target.value);
             }}
           />
         </label>
         <label className="flex flex-col gap-1 text-xs">
           <span className="text-text-muted">Genre</span>
           <Input
+            aria-label="Genre"
             value={draft.genre}
-            placeholder="Deep House, Minimal"
+            placeholder={initialComputed.mixed.has("genre") ? "— Mixed —" : "Deep House, Minimal"}
             onChange={(e) => {
-              setDraft((d) => ({ ...d, genre: e.target.value }));
+              updateField("genre", e.target.value);
             }}
           />
         </label>
@@ -293,27 +383,33 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
           <label className="flex flex-col gap-1 text-xs">
             <span className="text-text-muted">BPM</span>
             <Input
+              aria-label="BPM"
               value={draft.bpm}
+              placeholder={initialComputed.mixed.has("bpm") ? "Mixed" : ""}
               onChange={(e) => {
-                setDraft((d) => ({ ...d, bpm: e.target.value }));
+                updateField("bpm", e.target.value);
               }}
             />
           </label>
           <label className="flex flex-col gap-1 text-xs">
             <span className="text-text-muted">Year</span>
             <Input
+              aria-label="Year"
               value={draft.year}
+              placeholder={initialComputed.mixed.has("year") ? "Mixed" : ""}
               onChange={(e) => {
-                setDraft((d) => ({ ...d, year: e.target.value }));
+                updateField("year", e.target.value);
               }}
             />
           </label>
           <label className="flex flex-col gap-1 text-xs">
             <span className="text-text-muted">Rating</span>
             <Input
+              aria-label="Rating"
               value={draft.rating}
+              placeholder={initialComputed.mixed.has("rating") ? "Mixed" : ""}
               onChange={(e) => {
-                setDraft((d) => ({ ...d, rating: e.target.value }));
+                updateField("rating", e.target.value);
               }}
             />
           </label>
@@ -321,10 +417,11 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
         <label className="flex flex-col gap-1 text-xs">
           <span className="text-text-muted">Comments</span>
           <Input
+            aria-label="Comments"
             value={draft.comments}
-            placeholder="DJ notes..."
+            placeholder={initialComputed.mixed.has("comments") ? "— Mixed —" : "DJ notes..."}
             onChange={(e) => {
-              setDraft((d) => ({ ...d, comments: e.target.value }));
+              updateField("comments", e.target.value);
             }}
           />
         </label>

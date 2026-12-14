@@ -70,12 +70,26 @@ function assertNoParentCycle(
   }
 }
 
+function assertParentIsFolder(store: NativeLibraryStore, parentId: number | null): void {
+  if (parentId === null) {
+    return;
+  }
+  const parent = store.getAllPlaylists().find((p) => p.id === parentId);
+  if (parent === undefined) {
+    throw new Error(`Parent folder ${String(parentId)} not found`);
+  }
+  if (parent.kind !== "folder") {
+    throw new Error(`Parent playlist ${String(parentId)} must be a folder (got "${parent.kind}")`);
+  }
+}
+
 export function createPlaylist(
   store: NativeLibraryStore,
   input: CreatePlaylistInput,
 ): { playlistId: number; playlist: NativePlaylist } {
   const now = new Date().toISOString();
   const parentId = input.parentId ?? null;
+  assertParentIsFolder(store, parentId);
   const maxOrderRow = store.db
     .prepare<{
       max_order: number | null;
@@ -116,6 +130,7 @@ export function updatePlaylist(
 ): NativePlaylist {
   const existing = getPlaylistByIdOrThrow(store, input.playlistId);
   const nextParentId = input.parentId === undefined ? existing.parentId : input.parentId;
+  assertParentIsFolder(store, nextParentId);
   assertNoParentCycle(store, input.playlistId, nextParentId);
 
   const now = new Date().toISOString();

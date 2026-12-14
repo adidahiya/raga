@@ -2,6 +2,7 @@ import { existsSync, statSync } from "node:fs";
 
 import {
   canonicalizeGenre,
+  formatFromExtension,
   normalizeSearchText,
   resolveVolumePath,
   toLocationKey,
@@ -18,6 +19,20 @@ import {
 import { DEFAULT_ID3_TAG_USER_EMAIL } from "../../common/constants.js";
 import type { NativeLibraryStore, TrackRow } from "../db/libraryStore.js";
 import type { VolumeStatusMonitor } from "../volumeStatus.js";
+
+const POPM_RATING_FORMATS = new Set(["mp3", "aiff"]);
+
+function stripNonDiskWritableFields(format: string, patch: TrackTagPatch): TrackTagPatch {
+  if (POPM_RATING_FORMATS.has(format.toLowerCase())) {
+    return patch;
+  }
+  const { rating: _ignoredRating, ...rest } = patch;
+  return rest;
+}
+
+function hasDefinedPatchFields(patch: TrackTagPatch): boolean {
+  return Object.values(patch).some((v) => v !== undefined);
+}
 
 export type FileTagWriter = (
   filePath: string,
@@ -72,11 +87,12 @@ export function writeTrackTagsToDisk(
     if (patch.bpm !== undefined) {
       file.tag.beatsPerMinute = patch.bpm === null ? 0 : Math.round(patch.bpm);
     }
-    if (patch.rating !== undefined) {
+    if (patch.rating !== undefined && POPM_RATING_FORMATS.has(formatFromExtension(filePath))) {
       const id3v2Tag = file.getTag(TagTypes.Id3v2, true) as Id3v2Tag;
-      let popm = id3v2Tag
-        .getFramesByClassType<Id3v2PopularimeterFrame>(Id3v2FrameClassType.PopularimeterFrame)
-        .shift();
+      const popmFrames = id3v2Tag.getFramesByClassType<Id3v2PopularimeterFrame>(
+        Id3v2FrameClassType.PopularimeterFrame,
+      );
+      let popm = popmFrames.find((frame) => frame.user === userEmail);
       if (popm === undefined) {
         popm = Id3v2PopularimeterFrame.fromUser(userEmail);
         id3v2Tag.addFrame(popm);
@@ -180,13 +196,17 @@ export async function updateTrackTags(
       comments: merged.comments ?? "",
     });
 
-    if (!isOnline) {
+    const diskPatch = stripNonDiskWritableFields(row.format, options.patch);
+    const hasDiskChanges = hasDefinedPatchFields(diskPatch);
+
+    if (!isOnline || !hasDiskChanges) {
+      const nextTagsDirty = !isOnline && hasDiskChanges ? 1 : row.tags_dirty;
       store.db
         .prepare(
           `UPDATE tracks
            SET title = ?, artist = ?, album = ?, album_artist = ?, genre = ?,
                grouping = ?, comments = ?, year = ?, track_number = ?, bpm = ?, rating = ?,
-               tags_dirty = 1,
+               tags_dirty = ?,
                norm_title = ?, norm_artist = ?, norm_album = ?, norm_album_artist = ?,
                norm_genre = ?, norm_grouping = ?, norm_comments = ?,
                date_modified = ?
@@ -204,6 +224,7 @@ export async function updateTrackTags(
           merged.trackNumber ?? null,
           merged.bpm ?? null,
           merged.rating ?? 0,
+          nextTagsDirty,
           norm.normTitle,
           norm.normArtist,
           norm.normAlbum,
@@ -223,8 +244,9 @@ export async function updateTrackTags(
       continue;
     }
 
-    // Online: if row was previously dirty, flush the full tag set; otherwise write only the patch
-    const patchToWrite = row.tags_dirty === 1 ? merged : options.patch;
+    // Online: if row was previously dirty, flush the disk-writable tag set; otherwise write only diskPatch
+    const patchToWrite =
+      row.tags_dirty === 1 ? stripNonDiskWritableFields(row.format, merged) : diskPatch;
     try {
       await writer(row.location, patchToWrite, options.userEmail);
       const mtimeMs = existsSync(row.location)
@@ -310,7 +332,7 @@ export async function flushDirtyTagsForVolumes(
 
   for (const row of dirtyRows) {
     try {
-      const fullPatch = buildFullPatchFromRow(row);
+      const fullPatch = stripNonDiskWritableFields(row.format, buildFullPatchFromRow(row));
       await writer(row.location, fullPatch, options.userEmail);
       const mtimeMs = existsSync(row.location)
         ? Math.trunc(statSync(row.location).mtimeMs)

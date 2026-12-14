@@ -107,4 +107,30 @@ describe("playlistOperations", () => {
 
     store.close();
   });
+
+  it("rejects non-folder parents and folder cycles", () => {
+    const store = new NativeLibraryStore({ dbPath: ":memory:" });
+    const { playlistId: manualId } = createPlaylist(store, { name: "Manual", kind: "manual" });
+    const { playlistId: folderA } = createPlaylist(store, { name: "Folder A", kind: "folder" });
+    const { playlistId: folderB } = createPlaylist(store, {
+      name: "Folder B",
+      kind: "folder",
+      parentId: folderA,
+    });
+
+    // Cannot create or move a playlist under a manual playlist
+    expect(() =>
+      createPlaylist(store, { name: "Child", kind: "manual", parentId: manualId }),
+    ).toThrow(/must be a folder/);
+    expect(() => updatePlaylist(store, { playlistId: folderB, parentId: manualId })).toThrow(
+      /must be a folder/,
+    );
+
+    // Cannot create a folder cycle (A -> B -> A)
+    expect(() => updatePlaylist(store, { playlistId: folderA, parentId: folderB })).toThrow(
+      /cycle/i,
+    );
+
+    store.close();
+  });
 });
