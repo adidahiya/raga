@@ -8,7 +8,14 @@ import LibraryControls from "./libraryControls";
 import WorkspaceModeControl from "./workspaceModeControl";
 
 export default function AppChrome() {
-  const isLibraryLoaded = appStore.use.libraryLoadingState() === "loaded";
+  const isLegacyLoaded = appStore.use.libraryLoadingState() === "loaded";
+  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
+  const tracksById = appStore.use.tracksById();
+  const playlistsById = appStore.use.playlistsById();
+  const hasNativeLibrary =
+    nativeLibraryStatus === "ready" &&
+    (Object.keys(tracksById).length > 0 || Object.keys(playlistsById).length > 0);
+  const isLibraryLoaded = hasNativeLibrary || isLegacyLoaded;
   const isMacOS = window.api.platform === "darwin";
   const isWindows = window.api.platform === "win32";
   // use left padding on macOS to account for window traffic light buttons

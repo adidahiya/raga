@@ -51,7 +51,7 @@ const VIRTUAL_VIEWS: { id: VirtualViewId; label: string }[] = [
   { id: "virtual:removed", label: "Removed" },
 ];
 
-function buildNativePlaylistTreeNodes(
+export function buildNativePlaylistTreeNodes(
   playlistsById: Record<number, NativePlaylist>,
 ): TreeNode<NativePlaylist>[] {
   const childrenByParent = new Map<number | null, NativePlaylist[]>();

@@ -19,17 +19,24 @@ export default function LibraryLoader(props: { children: React.ReactNode }) {
   const tracksById = appStore.use.tracksById();
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
+  const hasNativeLibrary =
+    !useMockData && nativeLibraryStatus === "ready" && Object.keys(tracksById).length > 0;
+  const isNativeBooting =
+    !useMockData && (nativeLibraryStatus === "idle" || nativeLibraryStatus === "loading");
+
   useTaskEffect(
     function* () {
+      // Do not dual-load the legacy Swinsian XML library when the native SQLite store is active
+      // or still completing its initial snapshot sync.
+      if (hasNativeLibrary || isNativeBooting) {
+        return;
+      }
       if (libraryInputFilepath !== undefined) {
         yield* loadLibrary({ filepath: libraryInputFilepath });
       }
     },
-    [libraryInputFilepath, loadLibrary],
+    [hasNativeLibrary, isNativeBooting, libraryInputFilepath, loadLibrary],
   );
-
-  const hasNativeLibrary =
-    !useMockData && nativeLibraryStatus === "ready" && Object.keys(tracksById).length > 0;
 
   return (
     <div className={classNames("flex flex-col gap-0 px-[5px]", styles.container)}>

@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { createReadStream, existsSync, renameSync, statSync, unlinkSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -280,21 +280,23 @@ function initServerApp(
     if (asFormat === "mp3" && track.format !== "mp3") {
       const mtimeKey = track.file_mtime_ms ?? 0;
       const cacheKey = `${String(track.id)}-${String(mtimeKey)}`;
-      const existingConverted = converter.getAllConvertedMP3s()[cacheKey] as string | undefined;
-      if (existingConverted !== undefined && existsSync(existingConverted)) {
-        streamFileWithRange(req, res, existingConverted, "audio/mpeg");
+      const onDemandDir = path.join(converter.temporaryOutputDir, "on-demand");
+      const cachedOutputPath = path.join(onDemandDir, `${cacheKey}.mp3`);
+      if (existsSync(cachedOutputPath)) {
+        streamFileWithRange(req, res, cachedOutputPath, "audio/mpeg");
         return;
       }
 
       const transcode =
         options.transcodeToMp3 ??
         (async ({ inputFilepath, cacheKey: key }: { inputFilepath: string; cacheKey: string }) => {
-          const outputPath = path.join(converter.temporaryOutputDir, `${key}.mp3`);
+          mkdirSync(onDemandDir, { recursive: true });
+          const outputPath = path.join(onDemandDir, `${key}.mp3`);
           if (existsSync(outputPath)) {
             return outputPath;
           }
           const tempPath = path.join(
-            converter.temporaryOutputDir,
+            onDemandDir,
             `${key}.${String(process.pid)}.${String(Date.now())}.tmp.mp3`,
           );
           return new Promise<string>((resolve, reject) => {

@@ -255,7 +255,24 @@ export const createAudioAnalyzerSlice: AppStoreSliceCreator<
     },
 
     analyzePlaylist: function* (playlistID: string) {
-      const { libraryPlaylists } = get();
+      const stateNow = get();
+      if (stateNow.nativeLibraryStatus === "ready") {
+        const numericId = Number(
+          playlistID.startsWith("playlist:") ? playlistID.slice("playlist:".length) : playlistID,
+        );
+        if (!Number.isNaN(numericId) && numericId in stateNow.playlistsById) {
+          const nativePlaylist = stateNow.playlistsById[numericId];
+          const trackIds =
+            nativePlaylist.kind === "smart"
+              ? ((stateNow.smartPlaylistTrackIdsById[numericId] as number[] | undefined) ?? [])
+              : nativePlaylist.trackIds;
+          stateNow.enqueueTracksForAnalysis(trackIds);
+          yield* waitForActiveQueue();
+          return;
+        }
+      }
+
+      const { libraryPlaylists } = stateNow;
 
       if (libraryPlaylists === undefined) {
         log.error(

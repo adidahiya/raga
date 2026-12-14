@@ -24,7 +24,14 @@ import NotificationMessage from "../common/NotificationMessage";
 import LibraryLastModifiedText from "./libraryLastModifiedText";
 
 export default function LibraryControls() {
-  const isLibraryLoaded = appStore.use.libraryLoadingState() !== "none";
+  const isLegacyLoaded = appStore.use.libraryLoadingState() !== "none";
+  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
+  const tracksById = appStore.use.tracksById();
+  const playlistsById = appStore.use.playlistsById();
+  const hasNativeLibrary =
+    nativeLibraryStatus === "ready" &&
+    (Object.keys(tracksById).length > 0 || Object.keys(playlistsById).length > 0);
+  const isLibraryLoaded = hasNativeLibrary || isLegacyLoaded;
   const libraryInputFilepath = appStore.use.libraryInputFilepath();
   const libraryWriteState = appStore.use.libraryWriteState();
 
