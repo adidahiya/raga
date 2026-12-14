@@ -1,6 +1,9 @@
+import crypto from "node:crypto";
+import { existsSync, mkdirSync, renameSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
-import { normalizeSearchText } from "@adahiya/raga-lib";
+import { normalizeSearchText, toLocationKey } from "@adahiya/raga-lib";
 import type { FormatSwapCandidate } from "@adahiya/raga-types";
 
 import type { NativeLibraryStore, TrackRow } from "../db/libraryStore.js";
@@ -10,9 +13,25 @@ import type { VolumeStatusMonitor } from "../volumeStatus.js";
 const PREFERRED_SWAP_TARGET_FORMATS = new Set(["aiff", "mp3"]);
 
 function fileStemKey(filePath: string): string {
-  const dir = path.dirname(filePath).toLowerCase();
+  const dir = toLocationKey(path.dirname(filePath));
   const stem = path.basename(filePath, path.extname(filePath)).normalize("NFC").toLowerCase();
   return `${dir}::${stem}`;
+}
+
+function defaultTrashOldFile(filePath: string): void {
+  if (!existsSync(filePath)) {
+    return;
+  }
+  const trashDir = path.join(os.homedir(), ".Trash");
+  mkdirSync(trashDir, { recursive: true });
+  const base = path.basename(filePath);
+  let target = path.join(trashDir, base);
+  if (existsSync(target)) {
+    const ext = path.extname(base);
+    const name = path.basename(base, ext);
+    target = path.join(trashDir, `${name}-${String(Date.now())}${ext}`);
+  }
+  renameSync(filePath, target);
 }
 
 /**
@@ -34,7 +53,10 @@ export function getFormatSwapCandidates(store: NativeLibraryStore): FormatSwapCa
 
   const oldFlagged = activeRows.filter((r) => flaggedSet.has(r.format));
   const targetCandidates = activeRows.filter(
-    (r) => !flaggedSet.has(r.format) && PREFERRED_SWAP_TARGET_FORMATS.has(r.format),
+    (r) =>
+      r.file_status === "ok" &&
+      !flaggedSet.has(r.format) &&
+      PREFERRED_SWAP_TARGET_FORMATS.has(r.format),
   );
 
   const targetsByStem = new Map<string, TrackRow[]>();
@@ -107,6 +129,9 @@ export function getFormatSwapCandidates(store: NativeLibraryStore): FormatSwapCa
 
 export interface ApplyFormatSwapsOptions {
   pairs: { oldTrackId: number; newTrackId: number }[];
+  /** Action for the superseded old flagged file: move to Trash (default) or keep on disk & tombstone */
+  oldFileAction?: "trash" | "keep";
+  trashOldFile?: (filePath: string) => Promise<void> | void;
   fileTagWriter?: FileTagWriter;
   onTrackUpdated?: (trackId: number) => void;
   onTrackRemoved?: (trackId: number) => void;
@@ -118,7 +143,9 @@ export interface ApplyFormatSwapsOptions {
  * 2. Updates `oldTrack` in-place with `newTrack`'s file path, format, codec, bitrate, size, mtime, inode,
  *    clears `swinsian_location_url = NULL`, and sets `tags_dirty = 1` — preserving `oldTrack.id`,
  *    `persistent_id`, ratings, play count, genre, BPM, comments, and all `playlist_tracks` memberships.
- * 3. Immediately flushes Raga's tags into the new file on disk when online.
+ * 3. Handles the superseded old file (`trash` by default, or `keep` + tombstone fallback) so the watcher
+ *    never re-ingests the old flagged file on future reconciles.
+ * 4. Immediately flushes Raga's tags into the new file on disk when online.
  */
 export async function applyFormatSwaps(
   store: NativeLibraryStore,
@@ -128,6 +155,19 @@ export async function applyFormatSwaps(
   const updatedTrackIds: number[] = [];
   const removedTrackIds: number[] = [];
   const volumesToFlush = new Set<string>();
+  const oldFileAction = options.oldFileAction ?? "trash";
+  const trashOldFile = options.trashOldFile ?? defaultTrashOldFile;
+  const supersededOldFiles: {
+    location: string;
+    locationKey: string;
+    volumePath: string;
+    watchedFolderId: number | null;
+    format: string;
+    fileSize: number | null;
+    fileMtimeMs: number | null;
+    fileIno: string | null;
+    title: string;
+  }[] = [];
   const now = new Date().toISOString();
 
   store.db.transaction(() => {
@@ -143,6 +183,18 @@ export async function applyFormatSwaps(
       ) {
         continue;
       }
+
+      supersededOldFiles.push({
+        location: oldRow.location,
+        locationKey: oldRow.location_key,
+        volumePath: oldRow.volume_path,
+        watchedFolderId: oldRow.watched_folder_id,
+        format: oldRow.format,
+        fileSize: oldRow.file_size,
+        fileMtimeMs: oldRow.file_mtime_ms,
+        fileIno: oldRow.file_ino,
+        title: oldRow.title,
+      });
 
       // Preserve any playlist memberships that were already attached to newRow
       const newRowPlaylists = store.db
@@ -196,6 +248,46 @@ export async function applyFormatSwaps(
       volumesToFlush.add(newRow.volume_path);
     }
   });
+
+  // Step 3: Trash or tombstone superseded old files so reconcileScope never re-ingests them
+  const insertTombstoneStmt = store.db.prepare(
+    `INSERT OR IGNORE INTO tracks (
+      persistent_id, location, location_key, volume_path, watched_folder_id,
+      file_status, file_size, file_mtime_ms, file_ino, format, title,
+      excluded, date_added, date_modified
+    ) VALUES (?, ?, ?, ?, ?, 'ok', ?, ?, ?, ?, ?, 1, ?, ?)`,
+  );
+  for (const oldFile of supersededOldFiles) {
+    let trashed = false;
+    if (
+      oldFileAction === "trash" &&
+      volumeStatus.isVolumeOnline(oldFile.volumePath) &&
+      existsSync(oldFile.location)
+    ) {
+      try {
+        await trashOldFile(oldFile.location);
+        trashed = true;
+      } catch {
+        // Fall through to tombstone so watcher will not re-ingest the old file
+      }
+    }
+    if (!trashed) {
+      insertTombstoneStmt.run(
+        crypto.randomBytes(8).toString("hex"),
+        oldFile.location,
+        oldFile.locationKey,
+        oldFile.volumePath,
+        oldFile.watchedFolderId,
+        oldFile.fileSize,
+        oldFile.fileMtimeMs,
+        oldFile.fileIno,
+        oldFile.format,
+        oldFile.title,
+        now,
+        now,
+      );
+    }
+  }
 
   // Step 3: Immediately flush Raga tags into the swapped files on online volumes
   if (volumesToFlush.size > 0) {

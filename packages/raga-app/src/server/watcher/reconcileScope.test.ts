@@ -17,6 +17,7 @@ import { addTracksToPlaylist, createPlaylist } from "../playlists/playlistOperat
 import { removeTracksFromLibrary } from "../tags/tagService.js";
 import { VolumeStatusMonitor } from "../volumeStatus.js";
 import { addWatchedFolder, type ParsedAudioMetadata, reconcileScope } from "./reconcileScope.js";
+import { WatcherManager } from "./watcherManager.js";
 
 const tempDirs: string[] = [];
 
@@ -203,6 +204,67 @@ describe("reconcileScope (Phase 3 watcher & safety gates)", () => {
     expect(bypassedScan.circuitBreakerTrippedFolderIds).toEqual([]);
     expect(bypassedScan.markedMissingCount).toBe(2);
 
+    store.close();
+  });
+
+  it("reconciles all folders on the same volume together via WatcherManager and guards mid-scan volume unplug", async () => {
+    const rootDir = makeTempDir();
+    const folderA = path.join(rootDir, "folder-a");
+    const folderB = path.join(rootDir, "folder-b");
+    mkdirSync(folderA, { recursive: true });
+    mkdirSync(folderB, { recursive: true });
+
+    const trackInA = path.join(folderA, "move-me.mp3");
+    writeFileSync(trackInA, "AUDIO");
+
+    const store = new NativeLibraryStore({ dbPath: ":memory:" });
+    let online = true;
+    const volumeStatus = new VolumeStatusMonitor({
+      store,
+      checkMounted: () => online,
+      pollIntervalMs: 0,
+    });
+
+    addWatchedFolder(store, { folderPath: folderA });
+    addWatchedFolder(store, { folderPath: folderB });
+    const readMetadata = () => Promise.resolve(makeMeta());
+
+    const manager = new WatcherManager({
+      store,
+      volumeStatus,
+      debounceMs: 10,
+      readMetadata,
+    });
+
+    await manager.enqueueReconcileForVolumes(["/"]);
+    const initial = store.getAllActiveTracks();
+    expect(initial).toHaveLength(1);
+    const originalId = initial[0].id;
+
+    // Cross-folder same-volume move reconciled via volume-scoped queue preserves track ID
+    const trackInB = path.join(folderB, "move-me.mp3");
+    renameSync(trackInA, trackInB);
+    await manager.enqueueReconcileForVolumes(["/"]);
+    const afterMove = store.getAllActiveTracks();
+    expect(afterMove).toHaveLength(1);
+    expect(afterMove[0].id).toBe(originalId);
+    expect(afterMove[0].location).toBe(trackInB);
+
+    // Mid-scan volume disconnect: volume goes offline before Step 5 -> track is NOT marked missing
+    unlinkSync(trackInB);
+    const midScanResult = await reconcileScope(store, volumeStatus, {
+      readMetadata,
+      onProgress: (p) => {
+        if (p.phase === "walking") {
+          online = false;
+          volumeStatus.refreshNow(false);
+        }
+      },
+    });
+    expect(midScanResult.markedMissingCount).toBe(0);
+    expect(store.getTrackRowById(originalId)!.file_status).toBe("ok");
+
+    manager.stopAll();
     store.close();
   });
 });

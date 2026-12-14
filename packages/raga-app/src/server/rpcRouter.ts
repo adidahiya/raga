@@ -409,6 +409,7 @@ export class UtilityRpcRouter {
           payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.TRACKS_APPLY_FORMAT_SWAPS];
         return applyFormatSwaps(this.store, this.volumeStatus, {
           pairs: req.pairs,
+          oldFileAction: req.oldFileAction,
           onTrackRemoved: (trackId) => {
             this.emitTracksRemoved([trackId]);
           },

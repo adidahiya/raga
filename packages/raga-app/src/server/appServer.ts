@@ -74,7 +74,7 @@ export function initAppServer() {
           onTrackCommitted: (trackId) => {
             rpcRouter?.emitTracksUpserted([trackId]);
           },
-        });
+        }).then(() => watcherManager?.enqueueReconcileForVolumes(transitionedOnline));
       }
     },
   });

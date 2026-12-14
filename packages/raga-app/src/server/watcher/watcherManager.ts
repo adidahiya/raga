@@ -29,13 +29,19 @@ export class WatcherManager {
   private readonly onReconcileComplete?: () => void;
 
   private readonly watchers = new Map<number, FSWatcher>();
-  private readonly debounceTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  private readonly volumeDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly pendingVolumes = new Set<string>();
+  private reconcileQueue: Promise<void> = Promise.resolve();
+  private readonly readMetadata?: ReconcileScopeOptions["readMetadata"];
 
-  constructor(options: WatcherManagerOptions) {
+  constructor(
+    options: WatcherManagerOptions & { readMetadata?: ReconcileScopeOptions["readMetadata"] },
+  ) {
     this.store = options.store;
     this.volumeStatus = options.volumeStatus;
     this.artworkDir = options.artworkDir;
     this.debounceMs = options.debounceMs ?? 400;
+    this.readMetadata = options.readMetadata;
     this.onTrackCommitted = options.onTrackCommitted;
     this.onProgress = options.onProgress;
     this.onReconcileComplete = options.onReconcileComplete;
@@ -53,7 +59,7 @@ export class WatcherManager {
 
     try {
       const watcher = watch(folder.path, { recursive: true }, () => {
-        this.scheduleReconcile(folder.id);
+        this.scheduleVolumeReconcile(folder.volumePath);
       });
       watcher.on("error", () => {
         this.detachFolder(folder.id);
@@ -65,11 +71,6 @@ export class WatcherManager {
   }
 
   detachFolder(folderId: number): void {
-    const timer = this.debounceTimers.get(folderId);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      this.debounceTimers.delete(folderId);
-    }
     const existing = this.watchers.get(folderId);
     if (existing !== undefined) {
       try {
@@ -105,32 +106,60 @@ export class WatcherManager {
   }
 
   stopAll(): void {
+    for (const timer of this.volumeDebounceTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.volumeDebounceTimers.clear();
+    this.pendingVolumes.clear();
     for (const id of Array.from(this.watchers.keys())) {
       this.detachFolder(id);
     }
   }
 
-  private scheduleReconcile(folderId: number): void {
-    const existingTimer = this.debounceTimers.get(folderId);
+  /**
+   * Queues a single-flight volume-scoped reconciliation for all enabled watched folders
+   * on the given volumes (e.g. after a volume reconnects or after debounced fs.watch events).
+   */
+  enqueueReconcileForVolumes(volumePaths: string[]): Promise<void> {
+    for (const vp of volumePaths) {
+      this.pendingVolumes.add(vp);
+    }
+    this.reconcileQueue = this.reconcileQueue.then(async () => {
+      if (this.pendingVolumes.size === 0) {
+        return;
+      }
+      const batchVolumes = new Set(this.pendingVolumes);
+      this.pendingVolumes.clear();
+
+      const folders = this.store
+        .getWatchedFolders()
+        .filter((f) => f.enabled && batchVolumes.has(f.volumePath));
+      if (folders.length === 0) {
+        return;
+      }
+
+      await reconcileScope(this.store, this.volumeStatus, {
+        folders,
+        artworkDir: this.artworkDir,
+        readMetadata: this.readMetadata,
+        onTrackCommitted: this.onTrackCommitted,
+        onProgress: this.onProgress,
+      });
+      this.onReconcileComplete?.();
+    });
+    return this.reconcileQueue;
+  }
+
+  scheduleVolumeReconcile(volumePath: string): void {
+    const existingTimer = this.volumeDebounceTimers.get(volumePath);
     if (existingTimer !== undefined) {
       clearTimeout(existingTimer);
     }
     const timer = setTimeout(() => {
-      this.debounceTimers.delete(folderId);
-      const folder = this.store.getWatchedFolders().find((f) => f.id === folderId);
-      if (folder === undefined) {
-        return;
-      }
-      void reconcileScope(this.store, this.volumeStatus, {
-        folders: [folder],
-        artworkDir: this.artworkDir,
-        onTrackCommitted: this.onTrackCommitted,
-        onProgress: this.onProgress,
-      }).then(() => {
-        this.onReconcileComplete?.();
-      });
+      this.volumeDebounceTimers.delete(volumePath);
+      void this.enqueueReconcileForVolumes([volumePath]);
     }, this.debounceMs);
     timer.unref();
-    this.debounceTimers.set(folderId, timer);
+    this.volumeDebounceTimers.set(volumePath, timer);
   }
 }

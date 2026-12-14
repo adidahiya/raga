@@ -150,9 +150,10 @@ function walkAudioFiles(
   rootDir: string,
   watchedFolderId: number,
   volumePath: string,
-): { files: DiskFileEntry[]; directories: Set<string> } {
+): { files: DiskFileEntry[]; directories: Set<string>; unreadableDirKeys: Set<string> } {
   const files: DiskFileEntry[] = [];
   const directories = new Set<string>();
+  const unreadableDirKeys = new Set<string>();
   const stack: string[] = [rootDir];
 
   while (stack.length > 0) {
@@ -162,6 +163,7 @@ function walkAudioFiles(
     try {
       entries = readdirSync(dir, { withFileTypes: true });
     } catch {
+      unreadableDirKeys.add(toLocationKey(dir));
       continue;
     }
     for (const entry of entries) {
@@ -195,7 +197,7 @@ function walkAudioFiles(
     }
   }
 
-  return { files, directories };
+  return { files, directories, unreadableDirKeys };
 }
 
 export interface ReconcileScopeOptions {
@@ -282,6 +284,7 @@ export async function reconcileScope(
   const diskFilesByLocationKey = new Map<string, DiskFileEntry>();
   const allDirectories = new Set<string>();
   const diskKeysByFolderId = new Map<number, Set<string>>();
+  const unreadableDirKeysByFolderId = new Map<number, Set<string>>();
 
   for (const folder of onlineFolders) {
     options.onProgress?.({ folderId: folder.id, scanned: 0, phase: "walking" });
@@ -292,6 +295,7 @@ export async function reconcileScope(
       folderKeys.add(file.locationKey);
     }
     diskKeysByFolderId.set(folder.id, folderKeys);
+    unreadableDirKeysByFolderId.set(folder.id, walked.unreadableDirKeys);
     for (const dir of walked.directories) {
       allDirectories.add(dir);
     }
@@ -506,8 +510,25 @@ export async function reconcileScope(
     options.onTrackCommitted?.(newTrackId);
   }
 
-  // Step 5: Mark unmatched vanished active tracks as missing — guarded by Circuit Breaker
+  // Step 5: Mark unmatched vanished active tracks as missing — guarded by online re-check, unreadable dirs, and Circuit Breaker
   for (const folder of onlineFolders) {
+    // Re-check volume/folder availability immediately before marking tracks missing (guards mid-scan unplug)
+    if (!volumeStatus.isVolumeOnline(folder.volumePath) || !existsSync(folder.path)) {
+      result.skippedOfflineFolderIds.push(folder.id);
+      continue;
+    }
+
+    const unreadableDirs = unreadableDirKeysByFolderId.get(folder.id) ?? new Set<string>();
+    const isUnderUnreadableDir = (locationKey: string): boolean => {
+      for (const dirKey of unreadableDirs) {
+        const prefix = dirKey.endsWith("/") ? dirKey : `${dirKey}/`;
+        if (locationKey === dirKey || locationKey.startsWith(prefix)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     const activeInFolder =
       store.db
         .prepare<{
@@ -516,7 +537,7 @@ export async function reconcileScope(
         .get(folder.id)?.cnt ?? 0;
 
     const vanishedUnmatched = (vanishedByFolderId.get(folder.id) ?? []).filter(
-      (row) => !matchedVanishedIds.has(row.id),
+      (row) => !matchedVanishedIds.has(row.id) && !isUnderUnreadableDir(row.location_key),
     );
 
     if (vanishedUnmatched.length > 0) {

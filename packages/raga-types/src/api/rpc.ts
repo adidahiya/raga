@@ -200,6 +200,7 @@ export interface UtilityRpcRequestMap {
   [UtilityRpcChannel.TRACKS_GET_FORMAT_SWAP_CANDIDATES]: undefined;
   [UtilityRpcChannel.TRACKS_APPLY_FORMAT_SWAPS]: {
     pairs: { oldTrackId: number; newTrackId: number }[];
+    oldFileAction?: "trash" | "keep";
   };
   [UtilityRpcChannel.PLAYLISTS_CREATE]: {
     name: string;
