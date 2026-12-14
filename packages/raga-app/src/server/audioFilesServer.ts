@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -27,6 +27,15 @@ import type { VolumeStatusMonitor } from "./volumeStatus";
 
 const DISCOGS_USER_AGENT = "Raga/0.5.1 +https://github.com/adidahiya/raga";
 const ARTWORK_HASH_REGEX = /^[a-f0-9]{32}$/;
+const CONVERTED_TRACK_ID_REGEX = /^\d+$/;
+const ALLOWED_CORS_ORIGINS = new Set([
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "file://",
+  "null",
+]);
 
 let audioFilesServer: AudioFilesServer | undefined;
 
@@ -90,10 +99,27 @@ function streamFileWithRange(req: Request, res: Response, filePath: string, cont
 
   if (typeof rangeHeader === "string" && rangeHeader.startsWith("bytes=")) {
     const [rawStart, rawEnd] = rangeHeader.replace(/^bytes=/, "").split("-");
-    const start = rawStart.length > 0 ? Number.parseInt(rawStart, 10) : 0;
-    const end = rawEnd.length > 0 ? Number.parseInt(rawEnd, 10) : fileSize - 1;
+    let start: number;
+    let end: number;
 
-    if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || end >= fileSize || start > end) {
+    if (rawStart.length === 0) {
+      // RFC 9110 suffix range: bytes=-N (last N bytes)
+      const suffixLength = Number.parseInt(rawEnd, 10);
+      if (Number.isNaN(suffixLength) || suffixLength <= 0 || fileSize === 0) {
+        res.setHeader("Content-Range", `bytes */${String(fileSize)}`);
+        res.status(416).end();
+        return;
+      }
+      start = Math.max(0, fileSize - suffixLength);
+      end = fileSize - 1;
+    } else {
+      start = Number.parseInt(rawStart, 10);
+      const parsedEnd = rawEnd.length > 0 ? Number.parseInt(rawEnd, 10) : fileSize - 1;
+      // RFC 9110: clamp end to fileSize - 1 if it exceeds EOF
+      end = Math.min(parsedEnd, fileSize - 1);
+    }
+
+    if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || start >= fileSize || start > end) {
       res.setHeader("Content-Range", `bytes */${String(fileSize)}`);
       res.status(416).end();
       return;
@@ -103,13 +129,21 @@ function streamFileWithRange(req: Request, res: Response, filePath: string, cont
     res.status(206);
     res.setHeader("Content-Range", `bytes ${String(start)}-${String(end)}/${String(fileSize)}`);
     res.setHeader("Content-Length", String(chunkSize));
-    createReadStream(filePath, { start, end }).pipe(res);
+    const stream = createReadStream(filePath, { start, end });
+    res.on("close", () => {
+      stream.destroy();
+    });
+    stream.pipe(res);
     return;
   }
 
   res.status(200);
   res.setHeader("Content-Length", String(fileSize));
-  createReadStream(filePath).pipe(res);
+  const stream = createReadStream(filePath);
+  res.on("close", () => {
+    stream.destroy();
+  });
+  stream.pipe(res);
 }
 
 /**
@@ -184,12 +218,23 @@ function initServerApp(
   options: AudioFilesServerOptions,
 ): App {
   const app = new App();
+  const inFlightTranscodes = new Map<string, Promise<string>>();
 
-  // CORS for local web-app / renderer audio & artwork fetches
-  app.use((_req, res, next) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Headers", "Range, Content-Type");
-    res.setHeader("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length");
+  // Restrict CORS to Raga's local renderer origins (Vite dev server & Electron file:// app origin)
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (
+      typeof origin === "string" &&
+      (ALLOWED_CORS_ORIGINS.has(origin) || origin.startsWith("file://"))
+    ) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Headers", "Range, Content-Type");
+      res.setHeader(
+        "Access-Control-Expose-Headers",
+        "Content-Range, Accept-Ranges, Content-Length",
+      );
+    }
     next?.();
   });
 
@@ -245,22 +290,46 @@ function initServerApp(
           if (existsSync(outputPath)) {
             return outputPath;
           }
+          const tempPath = path.join(
+            converter.temporaryOutputDir,
+            `${key}.${String(process.pid)}.${String(Date.now())}.tmp.mp3`,
+          );
           return new Promise<string>((resolve, reject) => {
             ffmpeg(inputFilepath)
               .audioCodec("libmp3lame")
               .format("mp3")
-              .output(outputPath)
+              .output(tempPath)
               .on("end", () => {
-                resolve(outputPath);
+                try {
+                  renameSync(tempPath, outputPath);
+                  resolve(outputPath);
+                } catch (renameErr) {
+                  reject(renameErr instanceof Error ? renameErr : new Error(String(renameErr)));
+                }
               })
               .on("error", (err: Error) => {
+                try {
+                  if (existsSync(tempPath)) {
+                    unlinkSync(tempPath);
+                  }
+                } catch {
+                  // Ignore cleanup errors
+                }
                 reject(err);
               })
               .run();
           });
         });
 
-      void transcode({ inputFilepath: track.location, cacheKey })
+      let pending = inFlightTranscodes.get(cacheKey);
+      if (pending === undefined) {
+        pending = transcode({ inputFilepath: track.location, cacheKey }).finally(() => {
+          inFlightTranscodes.delete(cacheKey);
+        });
+        inFlightTranscodes.set(cacheKey, pending);
+      }
+
+      void pending
         .then((convertedPath) => {
           streamFileWithRange(req, res, convertedPath, "audio/mpeg");
         })
@@ -299,13 +368,24 @@ function initServerApp(
     createReadStream(artworkPath).pipe(res);
   }
 
-  function handleGetConvertedMP3FileRequest(req: Request, res: Response) {
-    const filepath = decodeURIComponent(req.params.filepath);
-    if (!existsSync(filepath)) {
+  function handleGetConvertedMP3ByTrackId(req: Request, res: Response) {
+    const trackId = req.params.trackId;
+    if (!CONVERTED_TRACK_ID_REGEX.test(trackId)) {
+      res.status(400).send("Invalid track ID");
+      return;
+    }
+    const convertedPath = converter.getAllConvertedMP3s()[trackId] as string | undefined;
+    if (convertedPath === undefined) {
       res.status(404).send(ServerErrors.CONVERTED_AUDIO_FILE_NOT_FOUND);
       return;
     }
-    res.status(200).sendFile(filepath);
+    const allowedDir = path.resolve(converter.temporaryOutputDir);
+    const resolved = path.resolve(convertedPath);
+    if (!resolved.startsWith(`${allowedDir}${path.sep}`) || !existsSync(resolved)) {
+      res.status(404).send(ServerErrors.CONVERTED_AUDIO_FILE_NOT_FOUND);
+      return;
+    }
+    streamFileWithRange(req, res, resolved, "audio/mpeg");
   }
 
   function handleGetAllConvertedMP3s(_req: Request, res: Response) {
@@ -316,7 +396,7 @@ function initServerApp(
     .get(ServerRoutes.GET_PING, handlePingRequest)
     .get("/audio/:trackId", handleGetAudioByTrackId)
     .get("/artwork/:hash", handleGetArtworkByHash)
-    .get(`${ServerRoutes.GET_CONVERTED_MP3}/:filepath`, handleGetConvertedMP3FileRequest)
+    .get("/converted/:trackId", handleGetConvertedMP3ByTrackId)
     .get(ServerRoutes.GET_ALL_CONVERTED_MP3S, handleGetAllConvertedMP3s)
     .post(ServerRoutes.POST_CONVERT_TO_MP3, getConvertToMP3RequestHandler(converter))
     .get(ServerRoutes.GET_DISCOGS_GENRES, getDiscogsGenresRequestHandler(discogs));

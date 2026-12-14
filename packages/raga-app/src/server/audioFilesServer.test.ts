@@ -160,6 +160,56 @@ describe("always-on audioFilesServer", () => {
     expect(artRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
     expect(await artRes.text()).toBe("RIFFWEBPTHUMB");
 
+    // 6. Legacy path-taking /convertedMP3/:filepath route is removed (404)
+    const traversalRes = await fetch(`${baseUrl}/convertedMP3/%2Fetc%2Fpasswd`);
+    expect(traversalRes.status).toBe(404);
+
+    // 7. CORS only reflects allowed local renderer origins, never wildcard *
+    const evilCorsRes = await fetch(`${baseUrl}/ping`, {
+      headers: { Origin: "https://evil.example" },
+    });
+    expect(evilCorsRes.headers.get("access-control-allow-origin")).toBeNull();
+
+    const localCorsRes = await fetch(`${baseUrl}/ping`, {
+      headers: { Origin: "http://localhost:3000" },
+    });
+    expect(localCorsRes.headers.get("access-control-allow-origin")).toBe("http://localhost:3000");
+
+    // 8. RFC 9110 suffix range & clamped end past EOF
+    const suffixRes = await fetch(`${baseUrl}/audio/1`, {
+      headers: { Range: "bytes=-6" },
+    });
+    expect(suffixRes.status).toBe(206);
+    expect(suffixRes.headers.get("content-range")).toBe("bytes 30-35/36");
+    expect(await suffixRes.text()).toBe("UVWXYZ");
+
+    const clampedRes = await fetch(`${baseUrl}/audio/1`, {
+      headers: { Range: "bytes=30-9999" },
+    });
+    expect(clampedRes.status).toBe(206);
+    expect(clampedRes.headers.get("content-range")).toBe("bytes 30-35/36");
+    expect(await clampedRes.text()).toBe("UVWXYZ");
+
+    // 9. Parallel ?as=mp3 requests are single-flighted into a single transcode
+    transcodeToMp3.mockClear();
+    let releaseTranscode!: (p: string) => void;
+    transcodeToMp3.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          releaseTranscode = resolve;
+        }),
+    );
+    const p1 = fetch(`${baseUrl}/audio/4?as=mp3`);
+    const p2 = fetch(`${baseUrl}/audio/4?as=mp3`);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(transcodeToMp3).toHaveBeenCalledTimes(1);
+    releaseTranscode(convertedMp3Path);
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    expect(await r1.text()).toBe("FAKE_CONVERTED_MP3");
+    expect(await r2.text()).toBe("FAKE_CONVERTED_MP3");
+
     store.close();
   });
 });

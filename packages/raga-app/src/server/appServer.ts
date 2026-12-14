@@ -27,6 +27,7 @@ import { serializeError } from "serialize-error";
 
 import { type AudioFilesServer, startAudioFilesServer } from "./audioFilesServer";
 import { log } from "./common/serverLogger";
+import { verifyNodeSqliteBoot } from "./db/adapter";
 import { NativeLibraryStore } from "./db/libraryStore";
 import { computeLibraryMetadata } from "./libraryMeta/computeLibraryMetadata";
 import { UtilityRpcRouter } from "./rpcRouter";
@@ -43,6 +44,9 @@ function resolveUserDataDir(): string {
 }
 
 export function initAppServer() {
+  const sqliteVersion = verifyNodeSqliteBoot();
+  log.info(`node:sqlite boot smoke passed (SQLite ${sqliteVersion})`);
+
   const userDataDir = resolveUserDataDir();
   const dbPath = path.join(userDataDir, "raga.db");
   const artworkDir = path.join(userDataDir, "artwork");

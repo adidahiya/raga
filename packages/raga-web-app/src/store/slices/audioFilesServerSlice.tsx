@@ -1,6 +1,5 @@
 import { toast } from "@adahiya/raga-design-system";
 import {
-  AudioFilesServerRoutes as ServerRoutes,
   type AudioFilesServerStartedEventPayload,
   ClientEventChannel,
   ServerEventChannel,
@@ -155,10 +154,9 @@ export const createAudioFilesServerSlice: AppStoreSliceCreator<
       if (res.ok) {
         const convertedFilePaths = (yield* call(() => res.json())) as Record<string, string>;
         const audioConvertedFileURLs: Record<number, string> = {};
-        for (const [trackID, filePath] of Object.entries(convertedFilePaths)) {
-          audioConvertedFileURLs[parseInt(trackID, 10)] = `${serverBaseURL}${
-            ServerRoutes.GET_CONVERTED_MP3
-          }/${encodeURIComponent(filePath)}`;
+        for (const trackID of Object.keys(convertedFilePaths)) {
+          audioConvertedFileURLs[parseInt(trackID, 10)] =
+            `${serverBaseURL}/converted/${encodeURIComponent(trackID)}`;
         }
         set({ audioConvertedFileURLs });
       }
@@ -185,9 +183,9 @@ export const createAudioFilesServerSlice: AppStoreSliceCreator<
             `[client] Successfully converted track ${trackID.toString()} to MP3 at: ${outputFilePath}`,
           );
 
-          const convertedFileURL = `${serverBaseURL}${
-            ServerRoutes.GET_CONVERTED_MP3
-          }/${encodeURIComponent(outputFilePath)}`;
+          const convertedFileURL = `${serverBaseURL}/converted/${encodeURIComponent(
+            trackID.toString(),
+          )}`;
           set((state) => {
             state.audioConvertedFileURLs[trackID] = convertedFileURL;
           });

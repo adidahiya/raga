@@ -75,6 +75,8 @@ function buildPlaylistIdsByTrackId(
   return index;
 }
 
+let inFlightSnapshotPromise: Promise<void> | null = null;
+
 export const createNativeLibrarySlice: AppStoreSliceCreator<
   NativeLibraryState & NativeLibraryActions
 > = (set, get) => ({
@@ -92,6 +94,11 @@ export const createNativeLibrarySlice: AppStoreSliceCreator<
   dirtyTagCount: 0,
 
   applyLibrarySnapshot: (snapshot) => {
+    const { serverEpoch, lastAppliedRevision } = get();
+    if (serverEpoch === snapshot.epoch && snapshot.revision < lastAppliedRevision) {
+      return;
+    }
+
     const tracksById: Record<number, NativeTrack> = {};
     for (const track of snapshot.tracks) {
       tracksById[track.id] = track;
@@ -146,7 +153,8 @@ export const createNativeLibrarySlice: AppStoreSliceCreator<
           state.excludedTracksCount = delta.payload.excludedTracksCount;
           break;
 
-        case "tracksRemoved":
+        case "tracksRemoved": {
+          const removedSet = new Set(delta.payload.trackIds);
           for (const trackId of delta.payload.trackIds) {
             // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
             delete state.tracksById[trackId];
@@ -155,18 +163,50 @@ export const createNativeLibrarySlice: AppStoreSliceCreator<
           }
           for (const playlist of Object.values(state.playlistsById)) {
             if (playlist.kind === "manual") {
-              playlist.trackIds = playlist.trackIds.filter(
-                (id) => !delta.payload.trackIds.includes(id),
-              );
+              playlist.trackIds = playlist.trackIds.filter((id) => !removedSet.has(id));
             }
           }
           state.excludedTracksCount = delta.payload.excludedTracksCount;
           break;
+        }
 
-        case "playlistUpdated":
-          state.playlistsById[delta.payload.playlist.id] = delta.payload.playlist;
-          state.playlistIdsByTrackId = buildPlaylistIdsByTrackId(state.playlistsById);
+        case "playlistUpdated": {
+          const nextPlaylist = delta.payload.playlist;
+          const prevPlaylist = state.playlistsById[nextPlaylist.id] as NativePlaylist | undefined;
+          const prevTrackIds =
+            prevPlaylist?.kind === "manual" ? new Set(prevPlaylist.trackIds) : new Set<number>();
+          const nextTrackIds =
+            nextPlaylist.kind === "manual" ? new Set(nextPlaylist.trackIds) : new Set<number>();
+
+          for (const trackId of prevTrackIds) {
+            if (!nextTrackIds.has(trackId)) {
+              const existing = state.playlistIdsByTrackId[trackId] as number[] | undefined;
+              if (existing !== undefined) {
+                const filtered = existing.filter((id) => id !== nextPlaylist.id);
+                if (filtered.length === 0) {
+                  // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+                  delete state.playlistIdsByTrackId[trackId];
+                } else {
+                  state.playlistIdsByTrackId[trackId] = filtered;
+                }
+              }
+            }
+          }
+
+          for (const trackId of nextTrackIds) {
+            if (!prevTrackIds.has(trackId)) {
+              const existing = state.playlistIdsByTrackId[trackId] as number[] | undefined;
+              if (existing === undefined) {
+                state.playlistIdsByTrackId[trackId] = [nextPlaylist.id];
+              } else if (!existing.includes(nextPlaylist.id)) {
+                existing.push(nextPlaylist.id);
+              }
+            }
+          }
+
+          state.playlistsById[nextPlaylist.id] = nextPlaylist;
           break;
+        }
 
         case "playlistsDeleted":
           for (const playlistId of delta.payload.playlistIds) {
@@ -186,20 +226,31 @@ export const createNativeLibrarySlice: AppStoreSliceCreator<
   },
 
   loadNativeSnapshot: async () => {
-    set({ nativeLibraryStatus: "loading" });
-    try {
-      const api = window.api as {
-        request?: <C extends UtilityRpcChannel>(channel: C) => Promise<LibrarySnapshot>;
-      };
-      if (typeof api.request !== "function") {
-        set({ nativeLibraryStatus: "error" });
-        return;
-      }
-      const snapshot = await api.request(UtilityRpcChannel.LIBRARY_LOAD_SNAPSHOT);
-      get().applyLibrarySnapshot(snapshot);
-    } catch {
-      set({ nativeLibraryStatus: "error" });
+    if (inFlightSnapshotPromise !== null) {
+      return inFlightSnapshotPromise;
     }
+
+    const requestPromise = (async () => {
+      set({ nativeLibraryStatus: "loading" });
+      try {
+        const api = window.api as {
+          request?: <C extends UtilityRpcChannel>(channel: C) => Promise<LibrarySnapshot>;
+        };
+        if (typeof api.request !== "function") {
+          set({ nativeLibraryStatus: "error" });
+          return;
+        }
+        const snapshot = await api.request(UtilityRpcChannel.LIBRARY_LOAD_SNAPSHOT);
+        get().applyLibrarySnapshot(snapshot);
+      } catch {
+        set({ nativeLibraryStatus: "error" });
+      } finally {
+        inFlightSnapshotPromise = null;
+      }
+    })();
+
+    inFlightSnapshotPromise = requestPromise;
+    return requestPromise;
   },
 
   setSelectedCollectionId: (selectedCollectionId) => {
