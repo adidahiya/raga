@@ -29,9 +29,9 @@ import { type AudioFilesServer, startAudioFilesServer } from "./audioFilesServer
 import { log } from "./common/serverLogger";
 import { verifyNodeSqliteBoot } from "./db/adapter";
 import { NativeLibraryStore } from "./db/libraryStore";
+import { emitPostLibraryChangeCandidates } from "./discovery/postReconcileHook";
 import { computeLibraryMetadata } from "./libraryMeta/computeLibraryMetadata";
 import { UtilityRpcRouter } from "./rpcRouter";
-import { getFormatSwapCandidates } from "./swaps/formatSwapService";
 import { flushDirtyTagsForVolumes } from "./tags/tagService";
 import { VolumeStatusMonitor } from "./volumeStatus";
 import { WatcherManager } from "./watcher/watcherManager";
@@ -95,9 +95,8 @@ export function initAppServer() {
     },
     onReconcileComplete: () => {
       if (libraryStore !== undefined) {
-        process.parentPort.postMessage({
-          channel: ServerEventChannel.FORMAT_SWAP_CANDIDATES_UPDATED,
-          data: { count: getFormatSwapCandidates(libraryStore).length },
+        emitPostLibraryChangeCandidates(libraryStore, (channel, data) => {
+          process.parentPort.postMessage({ channel, data });
         });
       }
     },

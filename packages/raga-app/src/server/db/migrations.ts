@@ -120,11 +120,96 @@ CREATE INDEX IF NOT EXISTS idx_playlist_tracks_playlist_pos ON playlist_tracks(p
 CREATE INDEX IF NOT EXISTS idx_playlist_tracks_track ON playlist_tracks(track_id);
 `;
 
+const SCHEMA_V2_DISCOVERY_SQL = `
+CREATE TABLE IF NOT EXISTS discovery_sources (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL CHECK (kind IN ('apple_music_playlist')),
+  name TEXT NOT NULL,
+  external_id TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  initial_cutoff_days INTEGER DEFAULT 30,
+  baseline_initialized_at TEXT,
+  last_sync_at TEXT,
+  last_sync_track_count INTEGER,
+  last_sync_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_discovery_sources_external_id
+  ON discovery_sources(kind, external_id)
+  WHERE external_id IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_discovery_sources_name_fallback
+  ON discovery_sources(kind, name)
+  WHERE external_id IS NULL;
+
+CREATE TABLE IF NOT EXISTS discovery_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('apple_music', 'manual')),
+  source_id INTEGER REFERENCES discovery_sources(id) ON DELETE SET NULL,
+  source_playlist_name TEXT,
+  external_id TEXT,
+
+  status TEXT NOT NULL DEFAULT 'to_acquire'
+    CHECK (status IN ('to_acquire', 'acquired', 'dismissed', 'baseline_skipped')),
+
+  title TEXT NOT NULL DEFAULT '',
+  artist TEXT NOT NULL DEFAULT '',
+  album TEXT NOT NULL DEFAULT '',
+  album_artist TEXT NOT NULL DEFAULT '',
+  genre TEXT NOT NULL DEFAULT '',
+  year INTEGER,
+  duration_ms INTEGER,
+  cloud_status TEXT,
+  source_date_added TEXT,
+
+  notes TEXT NOT NULL DEFAULT '',
+  matched_track_id INTEGER REFERENCES tracks(id) ON DELETE SET NULL,
+  matched_track_persistent_id TEXT,
+  acquired_at TEXT,
+  dismissed_at TEXT,
+  removed_from_source_at TEXT,
+
+  norm_title TEXT NOT NULL DEFAULT '',
+  norm_artist TEXT NOT NULL DEFAULT '',
+  core_title TEXT NOT NULL DEFAULT '',
+  remix_signature TEXT NOT NULL DEFAULT '',
+
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_discovery_items_external
+  ON discovery_items(source_kind, external_id)
+  WHERE external_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_discovery_items_status
+  ON discovery_items(status, source_date_added DESC);
+
+CREATE INDEX IF NOT EXISTS idx_discovery_items_matching
+  ON discovery_items(norm_artist, core_title)
+  WHERE status = 'to_acquire';
+
+CREATE TABLE IF NOT EXISTS discovery_rejected_matches (
+  discovery_item_id INTEGER NOT NULL REFERENCES discovery_items(id) ON DELETE CASCADE,
+  track_persistent_id TEXT NOT NULL,
+  rejected_at TEXT NOT NULL,
+  PRIMARY KEY (discovery_item_id, track_persistent_id)
+);
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
     name: "initial_native_library_schema",
     sql: SCHEMA_V1_SQL,
+  },
+  {
+    version: 2,
+    name: "discovery_inbox_schema",
+    sql: SCHEMA_V2_DISCOVERY_SQL,
   },
 ];
 

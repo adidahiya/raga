@@ -7,6 +7,7 @@ import { normalizeSearchText, toLocationKey } from "@adahiya/raga-lib";
 import type { FormatSwapCandidate } from "@adahiya/raga-types";
 
 import type { NativeLibraryStore, TrackRow } from "../db/libraryStore.js";
+import { repointDiscoveryTrackReferences } from "../discovery/discoveryStore.js";
 import { type FileTagWriter, flushDirtyTagsForVolumes } from "../tags/tagService.js";
 import type { VolumeStatusMonitor } from "../volumeStatus.js";
 
@@ -210,6 +211,15 @@ export async function applyFormatSwaps(
       for (const pl of newRowPlaylists) {
         copyPlaylistStmt.run(pl.playlist_id, oldRow.id, pl.position, pl.added_at);
       }
+
+      // Preserve any Discovery acquired links & rejected match pairs pointing at newRow
+      repointDiscoveryTrackReferences(
+        store.db,
+        newRow.id,
+        newRow.persistent_id,
+        oldRow.id,
+        oldRow.persistent_id,
+      );
 
       // Step 1: Delete newRow first so UNIQUE(location_key) is freed cleanly
       store.db.prepare("DELETE FROM tracks WHERE id = ?").run(newRow.id);

@@ -13,6 +13,12 @@ export {
   serializeLibraryPlist,
 } from "./convert-swinsian-to-itunes-xml-library/index.js";
 export {
+  buildBandcampSearchUrl,
+  buildDiscoverySearchQuery,
+  type DiscoverySearchTarget,
+} from "./discovery/searchQuery.js";
+export { type ParsedTitleClauses, parseTitleClauses } from "./discovery/titleClauses.js";
+export {
   buildMusicAppLibraryPlist,
   serializeNativeLibraryToRekordboxXml,
 } from "./native-library/exportNativeLibraryToMusicAppPlist.js";

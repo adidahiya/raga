@@ -3,7 +3,7 @@ import type { DuplicateGroup } from "@adahiya/raga-types";
 
 import type { NativeLibraryStore, TrackRow } from "../db/libraryStore.js";
 
-const FORMAT_QUALITY_RANK: Record<string, number> = {
+export const FORMAT_QUALITY_RANK: Record<string, number> = {
   aiff: 6,
   flac: 5,
   wav: 4,
@@ -29,7 +29,7 @@ function compareKeeperPriority(a: TrackRow, b: TrackRow): number {
   return a.id - b.id;
 }
 
-const DUPLICATE_DURATION_TOLERANCE_MS = 3_000;
+export const DUPLICATE_DURATION_TOLERANCE_MS = 3_000;
 
 function splitByDurationTolerance(rows: TrackRow[]): TrackRow[][] {
   const clusters: TrackRow[][] = [];

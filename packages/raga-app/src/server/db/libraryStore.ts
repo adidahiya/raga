@@ -28,6 +28,10 @@ export const APP_META_KEYS = {
   FLAGGED_FORMATS_JSON: "flagged_formats_json",
   LAST_SWINSIAN_IMPORT_AT: "last_swinsian_import_at",
   LAST_SWINSIAN_XML_PATH: "last_swinsian_xml_path",
+  DISCOVERY_AUTO_SYNC_ENABLED: "discovery_auto_sync_enabled",
+  DISCOVERY_AUTO_SYNC_INTERVAL_MS: "discovery_auto_sync_interval_ms",
+  DISCOVERY_DEFAULT_CUTOFF_DAYS: "discovery_default_cutoff_days",
+  DISCOVERY_LAST_AUTO_SYNC_AT: "discovery_last_auto_sync_at",
 } as const;
 
 export const DEFAULT_FLAGGED_FORMATS: readonly AudioFormat[] = ["wav"];

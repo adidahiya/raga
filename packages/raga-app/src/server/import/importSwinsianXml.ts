@@ -22,6 +22,7 @@ import type {
 
 import { createWalSafeBackup } from "../db/backup.js";
 import { APP_META_KEYS, type NativeLibraryStore } from "../db/libraryStore.js";
+import { relinkAcquiredTracksByPersistentId } from "../discovery/discoveryStore.js";
 
 export class LibraryNotEmptyError extends Error {
   readonly code = "LIBRARY_NOT_EMPTY" as const;
@@ -477,6 +478,9 @@ export function importSwinsianXml(
         position += 1;
       }
     }
+
+    // Re-link any Discovery acquired items whose matched_track_id was nulled by Replace DELETE FROM tracks
+    relinkAcquiredTracksByPersistentId(store.db);
   });
 
   return {
