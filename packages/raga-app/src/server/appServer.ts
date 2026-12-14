@@ -31,6 +31,7 @@ import { verifyNodeSqliteBoot } from "./db/adapter";
 import { NativeLibraryStore } from "./db/libraryStore";
 import { computeLibraryMetadata } from "./libraryMeta/computeLibraryMetadata";
 import { UtilityRpcRouter } from "./rpcRouter";
+import { flushDirtyTagsForVolumes } from "./tags/tagService";
 import { VolumeStatusMonitor } from "./volumeStatus";
 import { writeAudioFileTag } from "./writeAudioFileTag";
 
@@ -54,11 +55,22 @@ export function initAppServer() {
   libraryStore = new NativeLibraryStore({ dbPath });
   volumeStatusMonitor = new VolumeStatusMonitor({
     store: libraryStore,
-    onStatusChanged: (volumeStatusByPath) => {
+    onStatusChanged: (volumeStatusByPath, transitionedOnline) => {
       process.parentPort.postMessage({
         channel: ServerEventChannel.VOLUME_STATUS_CHANGED,
         data: { volumeStatusByPath },
       });
+      if (
+        transitionedOnline.length > 0 &&
+        libraryStore !== undefined &&
+        volumeStatusMonitor !== undefined
+      ) {
+        void flushDirtyTagsForVolumes(libraryStore, volumeStatusMonitor, transitionedOnline, {
+          onTrackCommitted: (trackId) => {
+            rpcRouter?.emitTracksUpserted([trackId]);
+          },
+        });
+      }
     },
   });
   volumeStatusMonitor.start();
@@ -66,6 +78,7 @@ export function initAppServer() {
   rpcRouter = new UtilityRpcRouter({
     store: libraryStore,
     volumeStatus: volumeStatusMonitor,
+    artworkDir,
     emitPush: (channel, data) => {
       process.parentPort.postMessage({ channel, data });
     },

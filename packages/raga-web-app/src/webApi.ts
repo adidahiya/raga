@@ -161,6 +161,210 @@ class MockLibraryBackend {
           tracks: this.removedTracks.map((t) => ({ ...t })),
         } as unknown as UtilityRpcResponseMap[C]);
 
+      case UtilityRpcChannel.TRACKS_UPDATE_TAGS: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.TRACKS_UPDATE_TAGS];
+        const updated: NativeTrack[] = [];
+        for (const id of req.trackIds) {
+          const track = this.tracks.find((t) => t.id === id);
+          if (track === undefined) continue;
+          const isOffline = this.volumeStatusByPath[track.volumePath] === "offline";
+          Object.assign(track, req.patch, {
+            tagsDirty: isOffline ? true : false,
+            dateModified: new Date().toISOString(),
+          });
+          updated.push({ ...track });
+        }
+        if (updated.length > 0) {
+          this.emitPush(ServerEventChannel.LIBRARY_TRACKS_UPSERTED, {
+            ...this.nextRev(),
+            tracks: updated,
+            dirtyTagCount: this.tracks.filter((t) => t.tagsDirty).length,
+            excludedTracksCount: this.removedTracks.length,
+          });
+        }
+        return Promise.resolve({ errors: [] } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.TRACKS_REMOVE_FROM_LIBRARY: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.TRACKS_REMOVE_FROM_LIBRARY];
+        const toRemove = this.tracks.filter((t) => req.trackIds.includes(t.id));
+        this.tracks = this.tracks.filter((t) => !req.trackIds.includes(t.id));
+        this.removedTracks.push(...toRemove);
+        for (const p of this.playlists) {
+          if (p.kind === "manual") {
+            p.trackIds = p.trackIds.filter((id) => !req.trackIds.includes(id));
+          }
+        }
+        if (toRemove.length > 0) {
+          this.emitPush(ServerEventChannel.LIBRARY_TRACKS_REMOVED, {
+            ...this.nextRev(),
+            trackIds: toRemove.map((t) => t.id),
+            excludedTracksCount: this.removedTracks.length,
+          });
+        }
+        return Promise.resolve({
+          removedCount: toRemove.length,
+        } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.TRACKS_RESTORE_TO_LIBRARY: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.TRACKS_RESTORE_TO_LIBRARY];
+        const toRestore = this.removedTracks.filter((t) => req.trackIds.includes(t.id));
+        this.removedTracks = this.removedTracks.filter((t) => !req.trackIds.includes(t.id));
+        this.tracks.push(...toRestore);
+        if (toRestore.length > 0) {
+          this.emitPush(ServerEventChannel.LIBRARY_TRACKS_UPSERTED, {
+            ...this.nextRev(),
+            tracks: toRestore.map((t) => ({ ...t })),
+            dirtyTagCount: this.tracks.filter((t) => t.tagsDirty).length,
+            excludedTracksCount: this.removedTracks.length,
+          });
+        }
+        return Promise.resolve({
+          restoredCount: toRestore.length,
+        } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.PLAYLISTS_CREATE: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.PLAYLISTS_CREATE];
+        const nextId = this.playlists.reduce((max, p) => Math.max(max, p.id), 0) + 1;
+        const playlist: NativePlaylist = {
+          id: nextId,
+          persistentId: nextId.toString(16).padStart(16, "0"),
+          name: req.name.trim(),
+          kind: req.kind,
+          origin: "raga",
+          parentId: req.parentId ?? null,
+          sortOrder: this.playlists.length,
+          description: req.description ?? "",
+          trackIds: [],
+          smartRules: req.smartRules,
+          smartSortBy: req.smartSortBy ?? null,
+          smartSortDir: req.smartSortDir ?? null,
+          smartLimit: req.smartLimit ?? null,
+        };
+        this.playlists.push(playlist);
+        this.emitPush(ServerEventChannel.LIBRARY_PLAYLIST_UPDATED, {
+          ...this.nextRev(),
+          playlist: { ...playlist, trackIds: [...playlist.trackIds] },
+        });
+        return Promise.resolve({ playlistId: nextId } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.PLAYLISTS_UPDATE: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.PLAYLISTS_UPDATE];
+        const playlist = this.playlists.find((p) => p.id === req.playlistId);
+        if (playlist === undefined) {
+          return Promise.reject(new Error(`Playlist ${String(req.playlistId)} not found`));
+        }
+        if (req.name !== undefined) playlist.name = req.name.trim();
+        if (req.parentId !== undefined) playlist.parentId = req.parentId;
+        if (req.sortOrder !== undefined) playlist.sortOrder = req.sortOrder;
+        if (req.description !== undefined) playlist.description = req.description;
+        if (req.smartRules !== undefined) playlist.smartRules = req.smartRules;
+        if (req.smartSortBy !== undefined) playlist.smartSortBy = req.smartSortBy;
+        if (req.smartSortDir !== undefined) playlist.smartSortDir = req.smartSortDir;
+        if (req.smartLimit !== undefined) playlist.smartLimit = req.smartLimit;
+        this.emitPush(ServerEventChannel.LIBRARY_PLAYLIST_UPDATED, {
+          ...this.nextRev(),
+          playlist: { ...playlist, trackIds: [...playlist.trackIds] },
+        });
+        return Promise.resolve({ ok: true } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.PLAYLISTS_DELETE: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.PLAYLISTS_DELETE];
+        const toDelete = new Set<number>([req.playlistId]);
+        let added = true;
+        while (added) {
+          added = false;
+          for (const p of this.playlists) {
+            if (p.parentId !== null && toDelete.has(p.parentId) && !toDelete.has(p.id)) {
+              toDelete.add(p.id);
+              added = true;
+            }
+          }
+        }
+        const deletedPlaylistIds = Array.from(toDelete);
+        this.playlists = this.playlists.filter((p) => !toDelete.has(p.id));
+        this.emitPush(ServerEventChannel.LIBRARY_PLAYLISTS_DELETED, {
+          ...this.nextRev(),
+          playlistIds: deletedPlaylistIds,
+        });
+        return Promise.resolve({
+          deletedPlaylistIds,
+        } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.PLAYLISTS_ADD_TRACKS: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.PLAYLISTS_ADD_TRACKS];
+        const playlist = this.playlists.find((p) => p.id === req.playlistId);
+        if (playlist === undefined) {
+          return Promise.reject(new Error(`Playlist ${String(req.playlistId)} not found`));
+        }
+        let addedCount = 0;
+        for (const id of req.trackIds) {
+          if (!playlist.trackIds.includes(id)) {
+            playlist.trackIds.push(id);
+            addedCount += 1;
+          }
+        }
+        if (addedCount > 0) {
+          this.emitPush(ServerEventChannel.LIBRARY_PLAYLIST_UPDATED, {
+            ...this.nextRev(),
+            playlist: { ...playlist, trackIds: [...playlist.trackIds] },
+          });
+        }
+        return Promise.resolve({ addedCount } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.PLAYLISTS_REMOVE_TRACKS: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.PLAYLISTS_REMOVE_TRACKS];
+        const playlist = this.playlists.find((p) => p.id === req.playlistId);
+        if (playlist === undefined) {
+          return Promise.reject(new Error(`Playlist ${String(req.playlistId)} not found`));
+        }
+        const before = playlist.trackIds.length;
+        playlist.trackIds = playlist.trackIds.filter((id) => !req.trackIds.includes(id));
+        const removedCount = before - playlist.trackIds.length;
+        if (removedCount > 0) {
+          this.emitPush(ServerEventChannel.LIBRARY_PLAYLIST_UPDATED, {
+            ...this.nextRev(),
+            playlist: { ...playlist, trackIds: [...playlist.trackIds] },
+          });
+        }
+        return Promise.resolve({ removedCount } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.PLAYLISTS_REORDER_TRACKS: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.PLAYLISTS_REORDER_TRACKS];
+        const playlist = this.playlists.find((p) => p.id === req.playlistId);
+        if (playlist === undefined) {
+          return Promise.reject(new Error(`Playlist ${String(req.playlistId)} not found`));
+        }
+        const curr = new Set(playlist.trackIds);
+        const next = new Set(req.trackIds);
+        if (
+          req.trackIds.length !== playlist.trackIds.length ||
+          curr.size !== next.size ||
+          !req.trackIds.every((id) => curr.has(id))
+        ) {
+          const err = new Error("PLAYLIST_MEMBERSHIP_CHANGED") as Error & { code: string };
+          err.code = "PLAYLIST_MEMBERSHIP_CHANGED";
+          return Promise.reject(err);
+        }
+        playlist.trackIds = [...req.trackIds];
+        this.emitPush(ServerEventChannel.LIBRARY_PLAYLIST_UPDATED, {
+          ...this.nextRev(),
+          playlist: { ...playlist, trackIds: [...playlist.trackIds] },
+        });
+        return Promise.resolve({ ok: true } as unknown as UtilityRpcResponseMap[C]);
+      }
+
       case UtilityRpcChannel.SMART_PLAYLISTS_EVALUATE: {
         const req =
           payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.SMART_PLAYLISTS_EVALUATE];
