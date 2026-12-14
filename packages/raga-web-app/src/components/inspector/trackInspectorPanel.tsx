@@ -137,6 +137,10 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
   const [isSaving, setIsSaving] = useState(false);
   const [saveErrors, setSaveErrors] = useState<{ trackId: number; message: string }[]>([]);
   const [isReplacingArtwork, setIsReplacingArtwork] = useState(false);
+  const [artworkReplaceProgress, setArtworkReplaceProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
   const [isDragOverArtwork, setIsDragOverArtwork] = useState(false);
   const [failedArtworkUrls, setFailedArtworkUrls] = useState<Set<string>>(() => new Set());
   const artworkFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -325,7 +329,10 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
     if (isOffline) {
       return;
     }
+    const targetTracks = activeTracks;
     setIsReplacingArtwork(true);
+    setArtworkReplaceProgress({ done: 0, total: targetTracks.length });
+    setSaveErrors([]);
     try {
       const buffer = await file.arrayBuffer();
       const bytes = new Uint8Array(buffer);
@@ -343,17 +350,45 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
         ) => Promise<{ artworkHash: string }>;
       };
       if (typeof api.request === "function") {
-        await api.request(UtilityRpcChannel.TRACKS_REPLACE_ARTWORK, {
-          trackId: primaryTrack.id,
-          imageBytesBase64,
-          mimeType,
-        });
-        toast.success("Updated album artwork");
+        const errors: { trackId: number; message: string }[] = [];
+        let succeeded = 0;
+        for (const track of targetTracks) {
+          try {
+            await api.request(UtilityRpcChannel.TRACKS_REPLACE_ARTWORK, {
+              trackId: track.id,
+              imageBytesBase64,
+              mimeType,
+            });
+            succeeded += 1;
+          } catch (err) {
+            errors.push({
+              trackId: track.id,
+              message: err instanceof Error ? err.message : String(err),
+            });
+          }
+          setArtworkReplaceProgress({
+            done: succeeded + errors.length,
+            total: targetTracks.length,
+          });
+        }
+
+        setFailedArtworkUrls(new Set());
+        if (errors.length > 0) {
+          setSaveErrors(errors);
+          toast.error(
+            `Updated artwork on ${String(succeeded)}/${String(targetTracks.length)} track(s); ${String(errors.length)} failed`,
+          );
+        } else if (targetTracks.length === 1) {
+          toast.success("Updated album artwork");
+        } else {
+          toast.success(`Updated album artwork on ${String(succeeded)} tracks`);
+        }
       }
     } catch {
       toast.error("Failed to replace artwork");
     } finally {
       setIsReplacingArtwork(false);
+      setArtworkReplaceProgress(null);
     }
   };
 
@@ -420,7 +455,34 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
 
       <div className="flex flex-col items-center gap-2">
         {isMultiSelect ? (
-          <div className="flex flex-col items-center gap-2 pt-1" data-testid="batch-artwork-stack">
+          <div
+            aria-label="Album artwork dropzone"
+            data-testid="batch-artwork-stack"
+            className={`flex flex-col items-center gap-2 rounded-md border p-2 transition-colors ${
+              isDragOverArtwork
+                ? "border-accent-500 ring-2 ring-accent-500/40"
+                : "border-transparent"
+            }`}
+            onDragOver={(e) => {
+              if (!isOffline) {
+                e.preventDefault();
+                setIsDragOverArtwork(true);
+              }
+            }}
+            onDragLeave={() => {
+              setIsDragOverArtwork(false);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragOverArtwork(false);
+              if (!isOffline) {
+                const file = e.dataTransfer.files.item(0);
+                if (file?.type.startsWith("image/") === true) {
+                  void replaceArtworkWithFile(file);
+                }
+              }
+            }}
+          >
             <div className="relative flex h-32 w-44 items-center justify-center">
               {activeTracks.slice(0, 3).map((t, idx, arr) => {
                 const url = resolveArtworkUrl(t.artworkHash, "thumb", t.id);
@@ -517,36 +579,42 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
             )}
           </div>
         )}
-        {!isMultiSelect && (
-          <>
-            <input
-              ref={artworkFileInputRef}
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              className="hidden"
-              onChange={(e) => {
-                void handleArtworkFileSelected(e);
-              }}
-            />
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={isOffline || isReplacingArtwork}
-              aria-label="Replace Artwork"
-              title={
-                isOffline
-                  ? "Volume is offline; artwork replacement requires online file"
-                  : "Replace album artwork"
-              }
-              onClick={() => {
-                artworkFileInputRef.current?.click();
-              }}
-            >
-              <IoImageOutline size={14} />
-              <span>{isReplacingArtwork ? "Replacing..." : "Replace Art"}</span>
-            </Button>
-          </>
-        )}
+        <input
+          ref={artworkFileInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          className="hidden"
+          onChange={(e) => {
+            void handleArtworkFileSelected(e);
+          }}
+        />
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={isOffline || isReplacingArtwork}
+          aria-label="Replace Artwork"
+          title={
+            isOffline
+              ? "Volume is offline; artwork replacement requires online files"
+              : isMultiSelect
+                ? `Replace album artwork on ${String(activeTracks.length)} selected tracks`
+                : "Replace album artwork"
+          }
+          onClick={() => {
+            artworkFileInputRef.current?.click();
+          }}
+        >
+          <IoImageOutline size={14} />
+          <span>
+            {isReplacingArtwork
+              ? artworkReplaceProgress !== null && artworkReplaceProgress.total > 1
+                ? `Replacing ${String(artworkReplaceProgress.done)}/${String(artworkReplaceProgress.total)}...`
+                : "Replacing..."
+              : isMultiSelect
+                ? `Replace Art (${String(activeTracks.length)} tracks)`
+                : "Replace Art"}
+          </span>
+        </Button>
         {!isMultiSelect && (
           <div className="flex w-full flex-col gap-1.5 rounded border border-border-default bg-surface-2/60 p-2 text-xs text-text-muted">
             <div className="flex flex-wrap items-center gap-1.5">

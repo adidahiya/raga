@@ -127,4 +127,57 @@ describe("TrackInspectorPanel", () => {
     const titleInput = container.querySelector<HTMLInputElement>('input[aria-label="Title"]');
     expect(titleInput?.placeholder).toBe("Multiple values");
   });
+
+  it("supports batch Replace Art across all selected tracks", async () => {
+    const mockRequest = vi.fn().mockResolvedValue({ artworkHash: "new-hash-123" });
+    (window as unknown as { api: Record<string, unknown> }).api = {
+      platform: "web",
+      request: mockRequest,
+    };
+
+    act(() => {
+      useAppStore.getState().setInspectorOpen(true);
+      useAppStore.getState().setInspectedTrackIds([1, 2, 3]);
+      root.render(<TrackInspectorPanel />);
+    });
+
+    const replaceBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Replace Artwork"]',
+    );
+    expect(replaceBtn).not.toBeNull();
+    expect(replaceBtn?.textContent).toContain("Replace Art (3 tracks)");
+
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fileInput).not.toBeNull();
+
+    const fakeImage = new File([new Uint8Array([1, 2, 3, 4])], "cover.jpg", {
+      type: "image/jpeg",
+    });
+    Object.defineProperty(fileInput, "files", {
+      value: [fakeImage],
+      configurable: true,
+    });
+
+    await act(async () => {
+      fileInput?.dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    expect(mockRequest).toHaveBeenCalledTimes(3);
+    expect(mockRequest).toHaveBeenNthCalledWith(
+      1,
+      UtilityRpcChannel.TRACKS_REPLACE_ARTWORK,
+      expect.objectContaining({ trackId: 1, mimeType: "image/jpeg" }),
+    );
+    expect(mockRequest).toHaveBeenNthCalledWith(
+      2,
+      UtilityRpcChannel.TRACKS_REPLACE_ARTWORK,
+      expect.objectContaining({ trackId: 2, mimeType: "image/jpeg" }),
+    );
+    expect(mockRequest).toHaveBeenNthCalledWith(
+      3,
+      UtilityRpcChannel.TRACKS_REPLACE_ARTWORK,
+      expect.objectContaining({ trackId: 3, mimeType: "image/jpeg" }),
+    );
+  });
 });
