@@ -151,6 +151,7 @@ class MockLibraryBackend {
           importedPlaylistsCount: this.playlists.filter((p) => p.kind === "manual").length,
           importedFoldersCount: this.playlists.filter((p) => p.kind === "folder").length,
           dedupedPlaylistEntriesCount: 0,
+          duplicateLocationCount: 0,
           danglingTrackRefsCount: 0,
           backupPath: req.mode === "replace" ? "/tmp/raga-backups/raga-backup-pre-import.db" : null,
           suggestedWatchedFolders: [

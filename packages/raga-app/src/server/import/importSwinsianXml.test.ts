@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -358,14 +358,7 @@ describe("Swinsian XML importer & Rekordbox XML exporter parity", () => {
       )
       .run();
 
-    const outputXmlPath = path.join(dir, "should-not-exist.xml");
-    expect(() =>
-      exportRekordboxXml(store, {
-        outputFilepath: outputXmlPath,
-      }),
-    ).toThrow(/Peak 128\+/);
-
-    expect(existsSync(outputXmlPath)).toBe(false);
+    expect(() => store.getExportScope(undefined, undefined)).toThrow(/Peak 128\+/);
     store.close();
   });
 

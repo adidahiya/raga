@@ -57,6 +57,21 @@ export interface CompiledSmartPlaylistQuery {
   params: (string | number)[];
 }
 
+function parseFiniteNumber(value: unknown): number | null {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.length === 0) {
+      return null;
+    }
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
 function compileRule(rule: SmartPlaylistRule, params: (string | number)[]): string | null {
   const { field, operator, value } = rule;
 
@@ -68,8 +83,8 @@ function compileRule(rule: SmartPlaylistRule, params: (string | number)[]): stri
     if (operator === "notInAnyManualPlaylist") {
       return "NOT EXISTS (SELECT 1 FROM playlist_tracks pt JOIN playlists p ON p.id = pt.playlist_id WHERE p.kind = 'manual' AND pt.track_id = tracks.id)";
     }
-    const playlistId = Number(value);
-    if (!Number.isFinite(playlistId)) {
+    const playlistId = parseFiniteNumber(value);
+    if (playlistId === null) {
       return null;
     }
     params.push(playlistId);
@@ -174,16 +189,16 @@ function compileRule(rule: SmartPlaylistRule, params: (string | number)[]): stri
       return `${numCol} IS NOT NULL`;
     }
     if (operator === "between" && Array.isArray(value) && value.length === 2) {
-      const n1 = Number(value[0]);
-      const n2 = Number(value[1]);
-      if (!Number.isFinite(n1) || !Number.isFinite(n2)) {
+      const n1 = parseFiniteNumber(value[0]);
+      const n2 = parseFiniteNumber(value[1]);
+      if (n1 === null || n2 === null) {
         return null;
       }
       params.push(n1, n2);
       return `${numCol} BETWEEN ? AND ?`;
     }
-    const n1 = Number(value);
-    if (!Number.isFinite(n1)) {
+    const n1 = parseFiniteNumber(value);
+    if (n1 === null) {
       return null;
     }
     switch (operator) {
@@ -213,8 +228,8 @@ function compileRule(rule: SmartPlaylistRule, params: (string | number)[]): stri
   // Date field (dateAdded)
   if (field === "dateAdded") {
     if (operator === "inLastDays" || operator === "notInLastDays") {
-      const days = Number(value);
-      if (!Number.isFinite(days) || days < 0) {
+      const days = parseFiniteNumber(value);
+      if (days === null || days < 0) {
         return null;
       }
       const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
@@ -252,17 +267,48 @@ function compileGroup(group: SmartPlaylistRuleGroup, params: (string | number)[]
   return parts.join(joiner);
 }
 
+export interface SmartRuleValidationResult {
+  valid: boolean;
+  errors: string[];
+}
+
+export function validateSmartRules(group: SmartPlaylistRuleGroup): SmartRuleValidationResult {
+  const errors: string[] = [];
+  const walk = (node: SmartPlaylistRuleGroup) => {
+    if (node.children.length === 0) {
+      errors.push(`Rule group "${node.id}" must contain at least one rule`);
+      return;
+    }
+    for (const child of node.children) {
+      if (child.kind === "group") {
+        walk(child);
+      } else {
+        const scratchParams: (string | number)[] = [];
+        const compiled = compileRule(child, scratchParams);
+        if (compiled === null) {
+          errors.push(
+            `Invalid smart playlist rule "${child.id}" (field="${child.field}", operator="${child.operator}")`,
+          );
+        }
+      }
+    }
+  };
+  walk(group);
+  return { valid: errors.length === 0, errors };
+}
+
 /**
  * Compiles a recursive `SmartPlaylistRuleGroup` tree into a strictly parameterized SQL query
- * over active (`excluded = 0`) tracks.
+ * over active (`excluded = 0`) tracks. Empty or invalid rule groups safely match 0 tracks (`0 = 1`).
  */
 export function compileSmartPlaylistRules(
   rules: SmartPlaylistRuleGroup,
   options: SmartPlaylistCompileOptions = {},
 ): CompiledSmartPlaylistQuery {
   const params: (string | number)[] = [];
-  const groupExpr = compileGroup(rules, params);
-  const whereClause = groupExpr !== null ? `excluded = 0 AND (${groupExpr})` : "excluded = 0";
+  const validation = validateSmartRules(rules);
+  const groupExpr = validation.valid ? compileGroup(rules, params) : null;
+  const whereClause = groupExpr !== null ? `excluded = 0 AND (${groupExpr})` : "0 = 1";
 
   const orderField =
     options.sortBy !== undefined && options.sortBy !== null

@@ -622,9 +622,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
             <Input
               aria-label="Genre"
               value={draft.genre}
-              placeholder={
-                initialComputed.mixed.has("genre") ? "— Mixed —" : "Deep House, Minimal"
-              }
+              placeholder={initialComputed.mixed.has("genre") ? "— Mixed —" : "Deep House, Minimal"}
               onChange={(e) => {
                 updateField("genre", e.target.value);
               }}

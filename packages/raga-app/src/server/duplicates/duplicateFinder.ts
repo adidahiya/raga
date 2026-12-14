@@ -63,26 +63,44 @@ export function scanDuplicates(
   store: NativeLibraryStore,
   mode: "metadata" | "exactSize" = "metadata",
 ): DuplicateGroup[] {
-  const rows = store.db
-    .prepare<TrackRow>("SELECT * FROM tracks WHERE excluded = 0 ORDER BY id ASC")
-    .all();
+  const rows =
+    mode === "exactSize"
+      ? store.db
+          .prepare<TrackRow>(
+            `SELECT * FROM tracks
+             WHERE excluded = 0
+               AND file_size IS NOT NULL
+               AND file_size > 0
+               AND file_size IN (
+                 SELECT file_size FROM tracks
+                 WHERE excluded = 0 AND file_size IS NOT NULL AND file_size > 0
+                 GROUP BY file_size
+                 HAVING COUNT(*) > 1
+               )
+             ORDER BY id ASC`,
+          )
+          .all()
+      : store.db
+          .prepare<TrackRow>(
+            `SELECT * FROM tracks
+             WHERE excluded = 0
+               AND norm_title != ''
+               AND (norm_artist, norm_title) IN (
+                 SELECT norm_artist, norm_title FROM tracks
+                 WHERE excluded = 0 AND norm_title != ''
+                 GROUP BY norm_artist, norm_title
+                 HAVING COUNT(*) > 1
+               )
+             ORDER BY id ASC`,
+          )
+          .all();
 
   const buckets = new Map<string, TrackRow[]>();
   for (const row of rows) {
-    let key: string;
-    if (mode === "exactSize") {
-      if (row.file_size === null || row.file_size <= 0) {
-        continue;
-      }
-      key = `size:${String(row.file_size)}`;
-    } else {
-      const artist = normalizeSearchText(row.artist);
-      const title = normalizeSearchText(row.title);
-      if (title.length === 0) {
-        continue;
-      }
-      key = `${artist}::${title}`;
-    }
+    const key =
+      mode === "exactSize"
+        ? `size:${String(row.file_size)}`
+        : `${row.norm_artist || normalizeSearchText(row.artist)}::${row.norm_title || normalizeSearchText(row.title)}`;
     const list = buckets.get(key) ?? [];
     list.push(row);
     buckets.set(key, list);

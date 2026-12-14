@@ -19,6 +19,7 @@ export function WatchedFoldersAndSwapsModal({ open, onClose }: WatchedFoldersAnd
   const [isLoadingSwaps, setIsLoadingSwaps] = useState(false);
   const [rescanningFolderId, setRescanningFolderId] = useState<number | null>(null);
   const [applyingPairKey, setApplyingPairKey] = useState<string | null>(null);
+  const [oldFileAction, setOldFileAction] = useState<"trash" | "keep">("trash");
   const [newFolderPath, setNewFolderPath] = useState("");
   const [isAddingFolder, setIsAddingFolder] = useState(false);
 
@@ -114,6 +115,7 @@ export function WatchedFoldersAndSwapsModal({ open, onClose }: WatchedFoldersAnd
       if (typeof api.request === "function") {
         await api.request(UtilityRpcChannel.TRACKS_APPLY_FORMAT_SWAPS, {
           pairs: [{ oldTrackId: candidate.oldTrackId, newTrackId: candidate.newTrackId }],
+          oldFileAction,
         });
         toast.success("Applied format swap");
         await loadCandidates();
@@ -234,9 +236,25 @@ export function WatchedFoldersAndSwapsModal({ open, onClose }: WatchedFoldersAnd
         </section>
 
         <section className="flex flex-1 flex-col gap-2 overflow-y-auto border-t border-border pt-3">
-          <h3 className="text-body-xs font-semibold uppercase tracking-wide text-text-secondary">
-            Format Swap Review ({candidates.length})
-          </h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-body-xs font-semibold uppercase tracking-wide text-text-secondary">
+              Format Swap Review ({candidates.length})
+            </h3>
+            <label className="flex items-center gap-1.5 text-body-xs text-text-secondary">
+              <span>Old file:</span>
+              <select
+                aria-label="Action for replaced old file"
+                className="rounded border border-border bg-surface-2 px-2 py-0.5 text-body-xs text-text-primary"
+                value={oldFileAction}
+                onChange={(e) => {
+                  setOldFileAction(e.target.value === "keep" ? "keep" : "trash");
+                }}
+              >
+                <option value="trash">Move to Trash (recommended)</option>
+                <option value="keep">Keep on disk (exclude from library)</option>
+              </select>
+            </label>
+          </div>
           {isLoadingSwaps ? (
             <p className="text-body-xs text-text-secondary">
               Checking for format swap candidates...

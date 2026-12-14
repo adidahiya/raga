@@ -82,6 +82,7 @@ describe("ImportSwinsianXmlModal", () => {
       importedPlaylistsCount: 8,
       importedFoldersCount: 2,
       dedupedPlaylistEntriesCount: 1,
+      duplicateLocationCount: 0,
       danglingTrackRefsCount: 0,
       backupPath: "/tmp/backups/raga-pre-import.db",
       suggestedWatchedFolders: [

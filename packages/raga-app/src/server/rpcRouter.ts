@@ -32,6 +32,7 @@ import {
   evaluateAllSmartPlaylistCounts,
   evaluateSmartPlaylist,
   evaluateSmartRules,
+  validateSmartRules,
 } from "./smartPlaylists/smartPlaylistCompiler.js";
 import { applyFormatSwaps, getFormatSwapCandidates } from "./swaps/formatSwapService.js";
 import {
@@ -339,6 +340,15 @@ export class UtilityRpcRouter {
 
       case UtilityRpcChannel.PLAYLISTS_CREATE: {
         const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.PLAYLISTS_CREATE];
+        if (req.kind === "smart") {
+          if (req.smartRules === undefined) {
+            throw new Error("Smart playlists require valid smartRules");
+          }
+          const validation = validateSmartRules(req.smartRules);
+          if (!validation.valid) {
+            throw new Error(validation.errors.join("; "));
+          }
+        }
         const { playlistId, playlist } = createPlaylist(this.store, req);
         this.emitPlaylistUpdated(playlist);
         return {
@@ -348,6 +358,12 @@ export class UtilityRpcRouter {
 
       case UtilityRpcChannel.PLAYLISTS_UPDATE: {
         const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.PLAYLISTS_UPDATE];
+        if (req.smartRules !== undefined) {
+          const validation = validateSmartRules(req.smartRules);
+          if (!validation.valid) {
+            throw new Error(validation.errors.join("; "));
+          }
+        }
         const playlist = updatePlaylist(this.store, req);
         this.emitPlaylistUpdated(playlist);
         return {
@@ -546,10 +562,13 @@ export class UtilityRpcRouter {
           this.emitTracksRemoved(merged.tombstonedTrackIds);
         }
         this.emitTracksUpserted([merged.keepTrackId]);
-        for (const playlistId of merged.affectedPlaylistIds) {
-          const updatedPl = this.store.getAllPlaylists().find((p) => p.id === playlistId);
-          if (updatedPl !== undefined) {
-            this.emitPlaylistUpdated(updatedPl);
+        if (merged.affectedPlaylistIds.length > 0) {
+          const playlistsById = new Map(this.store.getAllPlaylists().map((p) => [p.id, p]));
+          for (const playlistId of merged.affectedPlaylistIds) {
+            const updatedPl = playlistsById.get(playlistId);
+            if (updatedPl !== undefined) {
+              this.emitPlaylistUpdated(updatedPl);
+            }
           }
         }
         return {

@@ -14,6 +14,7 @@ import {
   evaluateAllSmartPlaylistCounts,
   evaluateSmartPlaylist,
   evaluateSmartRules,
+  validateSmartRules,
 } from "./smartPlaylistCompiler.js";
 
 const tempDirs: string[] = [];
@@ -126,6 +127,35 @@ describe("smartPlaylistCompiler & Rekordbox materialization", () => {
 
     const { playlistId: manualId } = createPlaylist(store, { name: "Warmup", kind: "manual" });
     addTracksToPlaylist(store, manualId, [1]);
+
+    // Invalid/empty rules & blank numeric values must fail validation and compile to 0 = 1 (0 matches)
+    const invalidNumericRules: SmartPlaylistRuleGroup = {
+      kind: "group",
+      id: "root",
+      match: "all",
+      children: [{ kind: "rule", id: "r-blank", field: "bpm", operator: "gte", value: "" }],
+    };
+    expect(validateSmartRules(invalidNumericRules).valid).toBe(false);
+    expect(compileSmartPlaylistRules(invalidNumericRules).sql).toContain("WHERE 0 = 1");
+    expect(evaluateSmartRules(store, invalidNumericRules)).toEqual([]);
+
+    const invalidOpRules: SmartPlaylistRuleGroup = {
+      kind: "group",
+      id: "root",
+      match: "all",
+      children: [{ kind: "rule", id: "r-bad-op", field: "bpm", operator: "contains", value: 120 }],
+    };
+    expect(validateSmartRules(invalidOpRules).valid).toBe(false);
+    expect(evaluateSmartRules(store, invalidOpRules)).toEqual([]);
+
+    const emptyRules: SmartPlaylistRuleGroup = {
+      kind: "group",
+      id: "root",
+      match: "all",
+      children: [],
+    };
+    expect(validateSmartRules(emptyRules).valid).toBe(false);
+    expect(evaluateSmartRules(store, emptyRules)).toEqual([]);
 
     // Parameterized query with SQL-injection-like string does not break or interpolate
     const injectionRules: SmartPlaylistRuleGroup = {
