@@ -2,6 +2,7 @@ import { toast } from "@adahiya/raga-design-system";
 import type {
   LoadedSwinsianLibraryEventPayload,
   LoadSwinsianLibraryOptions,
+  NativeTrack,
   PlaylistDefinition,
   SwinsianLibraryPlist,
   SwinsianTrackDefinition,
@@ -72,6 +73,31 @@ export interface LibraryActions {
   clearLibraryTrackHasNoDiscogsGenre: (trackId: number) => void;
 }
 
+function nativeTrackToTrackDef(track: NativeTrack): SwinsianTrackDefinition {
+  const encodedLocation = track.location.startsWith("file://")
+    ? track.location
+    : `file://${encodeURI(track.location)}`;
+  return {
+    "Track ID": track.id,
+    "Persistent ID": track.persistentId,
+    Name: track.title,
+    Artist: track.artist || undefined,
+    "Album Artist": track.albumArtist || undefined,
+    Album: track.album || undefined,
+    Genre: track.genre || undefined,
+    Comments: track.comments || undefined,
+    Location: encodedLocation,
+    "Total Time": track.durationMs ?? undefined,
+    BPM: track.bpm !== null && track.bpm > 0 ? track.bpm : undefined,
+    Rating: track.rating,
+    "Track Number": track.trackNumber ?? undefined,
+    Year: track.year ?? undefined,
+    "Bit Rate": track.bitrate ?? undefined,
+    "Sample Rate": track.sampleRate ?? undefined,
+    "Play Count": track.playCount,
+  };
+}
+
 export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActions> = (
   set,
   get,
@@ -91,7 +117,13 @@ export const createLibrarySlice: AppStoreSliceCreator<LibraryState & LibraryActi
   pendingScrollToSelectedTrack: false,
 
   // simple getters
-  getTrackDef: (id) => get().library?.Tracks[id],
+  getTrackDef: (id) => {
+    const state = get();
+    if (state.nativeLibraryStatus === "ready" && id in state.tracksById) {
+      return nativeTrackToTrackDef(state.tracksById[id]);
+    }
+    return state.library?.Tracks[id];
+  },
   getPlaylistTrackIds: (playlistId: string) =>
     get().libraryPlaylists?.[playlistId]?.["Playlist Items"].map((item) => item["Track ID"]),
   getPlaylistTrackDefs: (playlistId: string) => {

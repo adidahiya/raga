@@ -5,6 +5,8 @@ import {
   ServerEventChannel,
   type SupportedTagName,
   type TrackDefinition,
+  type TrackTagPatch,
+  UtilityRpcChannel,
   type WriteAudioFileTagCompleteEventPayload,
   type WriteAudioFileTagOptions,
 } from "@adahiya/raga-types";
@@ -206,9 +208,98 @@ export const createAudioFilesServerSlice: AppStoreSliceCreator<
     },
 
     writeAudioFileTag: function* (trackDef, tagName, newValue): Operation<void> {
-      const { userEmail } = get();
+      const stateSnapshot = get();
+      const { userEmail } = stateSnapshot;
       const trackID = trackDef["Track ID"];
-      const library = get().library;
+
+      if (stateSnapshot.nativeLibraryStatus === "ready" && trackID in stateSnapshot.tracksById) {
+        const patch: TrackTagPatch = {};
+        switch (tagName) {
+          case "BPM":
+            patch.bpm = typeof newValue === "number" ? newValue : null;
+            break;
+          case "Rating":
+            patch.rating = typeof newValue === "number" ? newValue : 0;
+            break;
+          case "Artist":
+            patch.artist = typeof newValue === "string" ? newValue : "";
+            break;
+          case "Album":
+            patch.album = typeof newValue === "string" ? newValue : "";
+            break;
+          case "Title":
+            patch.title = typeof newValue === "string" ? newValue : "";
+            break;
+          case "Genre":
+            patch.genre = typeof newValue === "string" ? newValue : "";
+            break;
+          default:
+            return;
+        }
+
+        const api = window.api as {
+          request?: (
+            channel: UtilityRpcChannel,
+            payload: unknown,
+          ) => Promise<{ errors: { trackId: number; message: string }[] }>;
+        };
+        if (typeof api.request !== "function") {
+          return;
+        }
+
+        try {
+          const res = yield* call(() =>
+            api.request!(UtilityRpcChannel.TRACKS_UPDATE_TAGS, {
+              trackIds: [trackID],
+              patch,
+              userEmail,
+            }),
+          );
+          if (res.errors.length > 0) {
+            throw new Error(res.errors[0].message);
+          }
+
+          log.info(
+            `[client] completed updating native '${tagName}' tag for track ${trackID.toString()}`,
+          );
+
+          set((draft) => {
+            if (!(trackID in draft.tracksById)) {
+              return;
+            }
+            const target = draft.tracksById[trackID];
+            if (patch.bpm !== undefined) {
+              target.bpm = patch.bpm;
+            }
+            if (patch.rating !== undefined) {
+              target.rating = patch.rating;
+            }
+            if (patch.artist !== undefined) {
+              target.artist = patch.artist;
+            }
+            if (patch.album !== undefined) {
+              target.album = patch.album;
+            }
+            if (patch.title !== undefined) {
+              target.title = patch.title;
+            }
+            if (patch.genre !== undefined) {
+              target.genre = patch.genre;
+              if (patch.genre.trim().length > 0) {
+                const idx = draft.libraryTrackIdsWithoutDiscogsGenres.indexOf(trackID);
+                if (idx !== -1) {
+                  draft.libraryTrackIdsWithoutDiscogsGenres.splice(idx, 1);
+                }
+              }
+            }
+          });
+        } catch (e) {
+          log.error(`[client] Failed to write native audio file tag: ${(e as Error).message}`);
+        }
+        return;
+      }
+
+      const library = stateSnapshot.library;
       const requestId = crypto.randomUUID();
       const options = {
         requestId,
