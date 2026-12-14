@@ -455,6 +455,17 @@ export class NativeLibraryStore {
     const exportPlaylists: NativeExportPlaylist[] = [];
     const referencedTrackIds = new Set<number>();
 
+    if (evaluateSmartPlaylist === undefined) {
+      const unevaluatedSmartNames = allPlaylistRows
+        .filter((row) => includedPlaylistIds.has(row.id) && row.kind === "smart")
+        .map((row) => row.name);
+      if (unevaluatedSmartNames.length > 0) {
+        throw new Error(
+          `Cannot export Rekordbox XML without a smart playlist evaluator for: ${unevaluatedSmartNames.join(", ")}`,
+        );
+      }
+    }
+
     for (const row of allPlaylistRows) {
       if (!includedPlaylistIds.has(row.id)) {
         continue;

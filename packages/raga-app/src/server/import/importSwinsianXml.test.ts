@@ -1,7 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   convertSwinsianToItunesXmlLibrary,
@@ -11,9 +11,10 @@ import {
 import type { MusicAppTrackDefinition } from "@adahiya/raga-types";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { verifyNodeSqliteBoot } from "../db/adapter.js";
 import { NativeLibraryStore } from "../db/libraryStore.js";
 import { exportRekordboxXml } from "../export/exportRekordboxXml.js";
-import { importSwinsianXml } from "./importSwinsianXml.js";
+import { importSwinsianXml, LibraryNotEmptyError } from "./importSwinsianXml.js";
 
 const FIXTURE_PATH = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -113,12 +114,8 @@ describe("Swinsian XML importer & Rekordbox XML exporter parity", () => {
       // Encoder round-trip check for every Location in the fixture
       expect(toMusicAppFileUrl(fileURLToPath(nativeTrack.Location))).toBe(nativeTrack.Location);
 
-      // Persistent ID parity: exact match for safe integers (including a-f hex), and lossless BigInt for > 2^53
-      if (trackId === 103) {
-        expect(nativeTrack["Persistent ID"]).toBe("0020000000000001");
-      } else {
-        expect(nativeTrack["Persistent ID"]).toBe(legacy["Persistent ID"]);
-      }
+      // Persistent ID parity: exact match with legacy converter for every track
+      expect(nativeTrack["Persistent ID"]).toBe(legacy["Persistent ID"]);
 
       // Carried metadata fields match legacy output
       for (const field of CARRIED_METADATA_FIELDS) {
@@ -244,6 +241,182 @@ describe("Swinsian XML importer & Rekordbox XML exporter parity", () => {
     // Tracks under /Volumes/DJ_SSD/Bandcamp should be linked to the preserved watched folder
     const bandcampTrack = store.getTrackRowById(101);
     expect(bandcampTrack?.watched_folder_id).toBe(store.getWatchedFolders()[0].id);
+
+    store.close();
+  });
+
+  it("verifies node:sqlite boot smoke returns SQLite version", () => {
+    const version = verifyNodeSqliteBoot();
+    expect(version).toMatch(/^\d+\.\d+\.\d+/);
+  });
+
+  it("throws LibraryNotEmptyError on mode=initial against a non-empty library", () => {
+    const dir = makeTempDir();
+    const store = new NativeLibraryStore({ dbPath: path.join(dir, "raga.db") });
+
+    importSwinsianXml(store, {
+      filepath: FIXTURE_PATH,
+      mode: "initial",
+      isVolumeOnline: () => false,
+    });
+
+    expect(() =>
+      importSwinsianXml(store, {
+        filepath: FIXTURE_PATH,
+        mode: "initial",
+        isVolumeOnline: () => false,
+      }),
+    ).toThrow(LibraryNotEmptyError);
+
+    // Existing data remains untouched
+    expect(store.getAllActiveTracks()).toHaveLength(20);
+    store.close();
+  });
+
+  it("keeps the first entry for case-only duplicate file paths and merges playlist membership", () => {
+    const dir = makeTempDir();
+    const xmlPath = path.join(dir, "dup-case.xml");
+    writeFileSync(
+      xmlPath,
+      `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Library Persistent ID</key><string>AABBCCDDEEFF0011</string>
+  <key>Tracks</key><dict>
+    <key>1</key><dict>
+      <key>Track ID</key><integer>1</integer>
+      <key>Persistent ID</key><string>12345678901234567890</string>
+      <key>Name</key><string>Original Track</string>
+      <key>Artist</key><string>DJ One</string>
+      <key>Location</key><string>file:///Volumes/DJ_SSD/Music/Track.aiff</string>
+    </dict>
+    <key>2</key><dict>
+      <key>Track ID</key><integer>2</integer>
+      <key>Persistent ID</key><string>9876543210987654321</string>
+      <key>Name</key><string>Duplicate Case Track</string>
+      <key>Artist</key><string>DJ One</string>
+      <key>Location</key><string>file:///Volumes/DJ_SSD/Music/track.AIFF</string>
+    </dict>
+  </dict>
+  <key>Playlists</key><array>
+    <dict>
+      <key>Name</key><string>Crate A</string>
+      <key>Playlist Persistent ID</key><string>PL00000000000001</string>
+      <key>Playlist Items</key><array>
+        <dict><key>Track ID</key><integer>2</integer></dict>
+      </array>
+    </dict>
+    <dict>
+      <key>Name</key><string>Crate B</string>
+      <key>Playlist Persistent ID</key><string>PL00000000000002</string>
+      <key>Playlist Items</key><array>
+        <dict><key>Track ID</key><integer>1</integer></dict>
+        <dict><key>Track ID</key><integer>2</integer></dict>
+      </array>
+    </dict>
+  </array>
+</dict></plist>`,
+    );
+
+    const store = new NativeLibraryStore({ dbPath: path.join(dir, "raga.db") });
+    const summary = importSwinsianXml(store, {
+      filepath: xmlPath,
+      mode: "initial",
+      isVolumeOnline: () => false,
+    });
+
+    expect(summary.importedTracksCount).toBe(1);
+    expect(summary.duplicateLocationCount).toBe(1);
+    expect(summary.dedupedPlaylistEntriesCount).toBe(1);
+
+    const tracks = store.getAllActiveTracks();
+    expect(tracks).toHaveLength(1);
+    expect(tracks[0].id).toBe(1);
+
+    const playlists = store.getAllPlaylists();
+    expect(playlists).toHaveLength(2);
+    expect(playlists[0].trackIds).toEqual([1]);
+    expect(playlists[1].trackIds).toEqual([1]);
+
+    store.close();
+  });
+
+  it("blocks Rekordbox export when a smart playlist is in scope without an evaluator and creates no file", () => {
+    const dir = makeTempDir();
+    const store = new NativeLibraryStore({ dbPath: path.join(dir, "raga.db") });
+
+    importSwinsianXml(store, {
+      filepath: FIXTURE_PATH,
+      mode: "initial",
+      isVolumeOnline: () => false,
+    });
+
+    store.db
+      .prepare(
+        `INSERT INTO playlists (persistent_id, name, kind, origin, sort_order, smart_rules_json, created_at, updated_at)
+         VALUES ('ragasmart0000099', 'Peak 128+', 'smart', 'raga', 99, '{"kind":"group","id":"g1","match":"all","children":[]}', '2026-12-12T10:10:00Z', '2026-12-12T10:10:00Z')`,
+      )
+      .run();
+
+    const outputXmlPath = path.join(dir, "should-not-exist.xml");
+    expect(() =>
+      exportRekordboxXml(store, {
+        outputFilepath: outputXmlPath,
+      }),
+    ).toThrow(/Peak 128\+/);
+
+    expect(existsSync(outputXmlPath)).toBe(false);
+    store.close();
+  });
+
+  it("stats present and absent files on online volumes to populate file_size, file_mtime_ms, file_ino, and file_status", () => {
+    const dir = makeTempDir();
+    const presentPath = path.join(dir, "present.aiff");
+    const absentPath = path.join(dir, "absent.mp3");
+    writeFileSync(presentPath, Buffer.alloc(4096, 1));
+
+    const xmlPath = path.join(dir, "online-test.xml");
+    writeFileSync(
+      xmlPath,
+      `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Library Persistent ID</key><string>1122334455667788</string>
+  <key>Tracks</key><dict>
+    <key>501</key><dict>
+      <key>Track ID</key><integer>501</integer>
+      <key>Persistent ID</key><string>501</string>
+      <key>Name</key><string>Present Track</string>
+      <key>Artist</key><string>Live</string>
+      <key>Location</key><string>${pathToFileURL(presentPath).href}</string>
+    </dict>
+    <key>502</key><dict>
+      <key>Track ID</key><integer>502</integer>
+      <key>Persistent ID</key><string>502</string>
+      <key>Name</key><string>Absent Track</string>
+      <key>Artist</key><string>Missing</string>
+      <key>Location</key><string>${pathToFileURL(absentPath).href}</string>
+    </dict>
+  </dict>
+  <key>Playlists</key><array></array>
+</dict></plist>`,
+    );
+
+    const store = new NativeLibraryStore({ dbPath: path.join(dir, "raga.db") });
+    importSwinsianXml(store, {
+      filepath: xmlPath,
+      mode: "initial",
+    });
+
+    const presentRow = store.getTrackRowById(501);
+    expect(presentRow?.file_status).toBe("ok");
+    expect(presentRow?.file_size).toBe(4096);
+    expect(presentRow?.file_mtime_ms).toBeGreaterThan(0);
+    expect(presentRow?.file_ino).toBeTruthy();
+
+    const absentRow = store.getTrackRowById(502);
+    expect(absentRow?.file_status).toBe("missing");
+    expect(absentRow?.file_ino).toBeNull();
 
     store.close();
   });

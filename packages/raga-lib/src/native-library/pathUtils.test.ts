@@ -64,10 +64,14 @@ void describe("native-library pathUtils", () => {
     assert.strictEqual(kindFromFormat("wav"), "WAV audio file");
   });
 
-  void test("convertSwinsianPersistentIdToHex handles a-f hex and > 2^53 values without precision loss", () => {
+  void test("convertSwinsianPersistentIdToHex matches legacy parseInt(id, 10).toString(16) parity", () => {
     // 11259375 === 0xabcdef
     assert.strictEqual(convertSwinsianPersistentIdToHex("11259375"), "0000000000abcdef");
-    // 2^53 + 1 === 9007199254740993 === 0x0020000000000001
-    assert.strictEqual(convertSwinsianPersistentIdToHex("9007199254740993"), "0020000000000001");
+    // 2^53 + 1 rounds to 2^53 in JS Number, matching legacy Raga exports for Rekordbox continuity
+    assert.strictEqual(convertSwinsianPersistentIdToHex("9007199254740993"), "0020000000000000");
+    assert.strictEqual(
+      convertSwinsianPersistentIdToHex("12345678901234567890"),
+      "ab54a98ceb1f0800",
+    );
   });
 });

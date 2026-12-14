@@ -123,12 +123,13 @@ export function kindFromFormat(format: AudioFormat): string {
 
 /**
  * Converts a Swinsian decimal `Persistent ID` string into a 16-char lowercase hex string
- * matching `convertSwinsianTrackToMusicAppTrack`, using BigInt so values > 2^53 never lose precision.
+ * matching the legacy `convertSwinsianTrackToMusicAppTrack` formula (`parseInt(id, 10).toString(16)`),
+ * so Rekordbox recognizes existing tracks exported by earlier versions of Raga.
  */
 export function convertSwinsianPersistentIdToHex(rawPersistentId: string): string {
   const trimmed = rawPersistentId.trim();
   if (/^\d+$/.test(trimmed)) {
-    return BigInt(trimmed).toString(16).padStart(16, "0");
+    return parseInt(trimmed, 10).toString(16).padStart(16, "0");
   }
   if (/^[0-9a-fA-F]{1,16}$/.test(trimmed)) {
     return trimmed.toLowerCase().padStart(16, "0");

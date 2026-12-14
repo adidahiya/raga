@@ -23,6 +23,17 @@ import type {
 import { createWalSafeBackup } from "../db/backup.js";
 import { APP_META_KEYS, type NativeLibraryStore } from "../db/libraryStore.js";
 
+export class LibraryNotEmptyError extends Error {
+  readonly code = "LIBRARY_NOT_EMPTY" as const;
+
+  constructor(existingTrackCount: number, existingPlaylistCount: number) {
+    super(
+      `Library already contains ${String(existingTrackCount)} track(s) and ${String(existingPlaylistCount)} playlist(s); use mode "replace" to overwrite.`,
+    );
+    this.name = "LibraryNotEmptyError";
+  }
+}
+
 export interface ImportSwinsianXmlOptions {
   filepath: string;
   mode: SwinsianImportMode;
@@ -147,6 +158,16 @@ export function importSwinsianXml(
   store: NativeLibraryStore,
   options: ImportSwinsianXmlOptions,
 ): SwinsianImportSummary {
+  if (options.mode === "initial") {
+    const existingTrackCount =
+      store.db.prepare<{ cnt: number }>("SELECT COUNT(*) AS cnt FROM tracks").get()?.cnt ?? 0;
+    const existingPlaylistCount =
+      store.db.prepare<{ cnt: number }>("SELECT COUNT(*) AS cnt FROM playlists").get()?.cnt ?? 0;
+    if (existingTrackCount > 0 || existingPlaylistCount > 0) {
+      throw new LibraryNotEmptyError(existingTrackCount, existingPlaylistCount);
+    }
+  }
+
   const library = loadSwinsianLibrary(options.filepath);
   const now = options.now ?? new Date();
   const nowIso = now.toISOString();
@@ -187,6 +208,7 @@ export function importSwinsianXml(
   let importedFoldersCount = 0;
   let dedupedPlaylistEntriesCount = 0;
   let danglingTrackRefsCount = 0;
+  let duplicateLocationCount = 0;
   const importedTrackPaths: { location: string; volumePath: string }[] = [];
 
   store.db.transaction(() => {
@@ -236,12 +258,23 @@ export function importSwinsianXml(
     `);
 
     const importedTrackIds = new Set<number>();
+    const keptTrackIdByLocationKey = new Map<string, number>();
+    const remappedTrackId = new Map<number, number>();
 
     for (const track of rawTracks) {
       const trackId = track["Track ID"];
       const rawLocationUrl = track.Location;
       const location = fromMusicAppFileUrl(rawLocationUrl);
       const locationKey = toLocationKey(location);
+
+      const existingTrackId = keptTrackIdByLocationKey.get(locationKey);
+      if (existingTrackId !== undefined) {
+        duplicateLocationCount += 1;
+        remappedTrackId.set(trackId, existingTrackId);
+        continue;
+      }
+      keptTrackIdByLocationKey.set(locationKey, trackId);
+
       const volumePath = resolveVolumePath(location);
       const persistentId = convertSwinsianPersistentIdToHex(track["Persistent ID"]);
       const format = formatFromExtension(location);
@@ -392,7 +425,8 @@ export function importSwinsianXml(
       const seenTrackIds = new Set<number>();
       let position = 0;
       for (const item of entry.items) {
-        const trackId = item["Track ID"];
+        const rawTrackId = item["Track ID"];
+        const trackId = remappedTrackId.get(rawTrackId) ?? rawTrackId;
         if (!importedTrackIds.has(trackId)) {
           danglingTrackRefsCount += 1;
           continue;
@@ -414,6 +448,7 @@ export function importSwinsianXml(
     importedFoldersCount,
     dedupedPlaylistEntriesCount,
     danglingTrackRefsCount,
+    duplicateLocationCount,
     backupPath,
     suggestedWatchedFolders: computeSuggestedWatchedFolders(importedTrackPaths),
   };

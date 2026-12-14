@@ -125,6 +125,7 @@ export interface SwinsianImportSummary {
   importedFoldersCount: number;
   dedupedPlaylistEntriesCount: number;
   danglingTrackRefsCount: number;
+  duplicateLocationCount: number;
   backupPath: string | null;
   suggestedWatchedFolders: SuggestedWatchedFolder[];
 }

@@ -101,3 +101,22 @@ export class NodeSqliteAdapter implements DatabaseAdapter {
 export function openSqliteDatabase(filename: string): DatabaseAdapter {
   return new NodeSqliteAdapter(filename);
 }
+
+/**
+ * Boot-time smoke check confirming `node:sqlite` (`DatabaseSync`) loads and executes queries
+ * inside the active Node/Electron runtime. Returns the SQLite version string.
+ */
+export function verifyNodeSqliteBoot(): string {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const row = db.prepare("SELECT sqlite_version() AS version").get() as
+      | { version?: string }
+      | undefined;
+    if (typeof row?.version !== "string" || row.version.length === 0) {
+      throw new Error("node:sqlite boot smoke failed: sqlite_version() returned empty result");
+    }
+    return row.version;
+  } finally {
+    db.close();
+  }
+}
