@@ -71,6 +71,24 @@ void describe("parseTitleClauses & buildDiscoverySearchQuery", () => {
     assert.strictEqual(parsed.remixSignature, "dj sprinkles remix");
   });
 
+  void test("preserves remix/version credits in mixed remaster clauses while stripping remaster noise", () => {
+    const parsedRemix = parseTitleClauses("Track (DJ Sprinkles Remix - 2024 Remaster)");
+    assert.strictEqual(parsedRemix.coreTitle, "track");
+    assert.deepStrictEqual(parsedRemix.versionClauses, ["DJ Sprinkles Remix"]);
+    assert.deepStrictEqual(parsedRemix.strippedNoiseClauses, ["2024 Remaster"]);
+    assert.strictEqual(parsedRemix.remixSignature, "dj sprinkles remix");
+    assert.strictEqual(
+      buildDiscoverySearchQuery("Artist", "Track (DJ Sprinkles Remix - 2024 Remaster)"),
+      "Artist Track DJ Sprinkles Remix",
+    );
+
+    const parsedExtended = parseTitleClauses("Track [Extended Mix - Remastered]");
+    assert.strictEqual(parsedExtended.coreTitle, "track");
+    assert.deepStrictEqual(parsedExtended.versionClauses, ["Extended Mix"]);
+    assert.deepStrictEqual(parsedExtended.strippedNoiseClauses, ["Remastered"]);
+    assert.strictEqual(parsedExtended.remixSignature, "extended mix");
+  });
+
   void test("builds a properly URL-encoded Bandcamp search URL", () => {
     const url = buildBandcampSearchUrl("Maurizio", 'M04A (Full 12" Length)');
     assert.strictEqual(url, "https://bandcamp.com/search?q=Maurizio%20M04A");

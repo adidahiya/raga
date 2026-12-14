@@ -6,7 +6,7 @@ import type {
   DiscoveryMatchReason,
 } from "@adahiya/raga-types";
 
-import type { NativeLibraryStore, TrackRow } from "../db/libraryStore.js";
+import type { NativeLibraryStore } from "../db/libraryStore.js";
 import {
   DUPLICATE_DURATION_TOLERANCE_MS,
   FORMAT_QUALITY_RANK,
@@ -14,7 +14,62 @@ import {
 import type { DiscoveryItemRow } from "./discoveryStore.js";
 
 const ARTIST_SPLIT_RE = /\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bx\b)\s*/i;
-const TOKEN_SPLIT_RE = /[^a-z0-9]+/i;
+const TOKEN_SPLIT_RE = /[^\p{L}\p{N}]+/u;
+
+interface MatcherTrackRow extends Record<string, unknown> {
+  id: number;
+  persistent_id: string;
+  title: string;
+  artist: string;
+  norm_title: string;
+  norm_artist: string;
+  duration_ms: number | null;
+  format: string;
+  bitrate: number | null;
+  location: string;
+  date_added: string;
+  date_modified: string;
+}
+
+interface ParsedTitleCacheEntry {
+  dateModified: string;
+  title: string;
+  coreTitle: string;
+  remixSignature: string;
+}
+
+const parsedTitleCacheByStore = new WeakMap<
+  NativeLibraryStore,
+  Map<number, ParsedTitleCacheEntry>
+>();
+
+function getCachedParsedTitle(
+  store: NativeLibraryStore,
+  row: MatcherTrackRow,
+): { coreTitle: string; remixSignature: string } {
+  let storeCache = parsedTitleCacheByStore.get(store);
+  if (storeCache === undefined) {
+    storeCache = new Map();
+    parsedTitleCacheByStore.set(store, storeCache);
+  }
+  const cached = storeCache.get(row.id);
+  if (
+    cached !== undefined &&
+    cached.dateModified === row.date_modified &&
+    cached.title === row.title
+  ) {
+    return cached;
+  }
+  const parsed = parseTitleClauses(row.title);
+  const entry: ParsedTitleCacheEntry = {
+    dateModified: row.date_modified,
+    title: row.title,
+    coreTitle: parsed.coreTitle,
+    remixSignature: parsed.remixSignature,
+  };
+  storeCache.set(row.id, entry);
+  return entry;
+}
 
 function toArtistTokens(normalizedArtist: string): string[] {
   return normalizedArtist.split(TOKEN_SPLIT_RE).filter((t) => t.length > 0);
@@ -78,7 +133,7 @@ function remixSignaturesCompatible(sigA: string, sigB: string): boolean {
 }
 
 interface IndexedTrack {
-  row: TrackRow;
+  row: MatcherTrackRow;
   normArtist: string;
   normTitle: string;
   coreTitle: string;
@@ -86,8 +141,8 @@ interface IndexedTrack {
 }
 
 function compareCandidateTrackPriority(
-  a: { confidence: DiscoveryMatchConfidence; track: TrackRow },
-  b: { confidence: DiscoveryMatchConfidence; track: TrackRow },
+  a: { confidence: DiscoveryMatchConfidence; track: MatcherTrackRow },
+  b: { confidence: DiscoveryMatchConfidence; track: MatcherTrackRow },
 ): number {
   if (a.confidence !== b.confidence) {
     return a.confidence === "high" ? -1 : 1;
@@ -123,7 +178,13 @@ export function getDiscoveryMatchCandidates(store: NativeLibraryStore): Discover
   }
 
   const activeTracks = store.db
-    .prepare<TrackRow>("SELECT * FROM tracks WHERE excluded = 0 ORDER BY id ASC")
+    .prepare<MatcherTrackRow>(
+      `SELECT id, persistent_id, title, artist, norm_title, norm_artist,
+              duration_ms, format, bitrate, location, date_added, date_modified
+       FROM tracks
+       WHERE excluded = 0
+       ORDER BY id ASC`,
+    )
     .all();
   if (activeTracks.length === 0) {
     return [];
@@ -146,7 +207,7 @@ export function getDiscoveryMatchCandidates(store: NativeLibraryStore): Discover
   for (const row of activeTracks) {
     const normArtist = row.norm_artist || normalizeSearchText(row.artist);
     const normTitle = row.norm_title || normalizeSearchText(row.title);
-    const parsed = parseTitleClauses(row.title);
+    const parsed = getCachedParsedTitle(store, row);
     const indexed: IndexedTrack = {
       row,
       normArtist,
@@ -191,7 +252,7 @@ export function getDiscoveryMatchCandidates(store: NativeLibraryStore): Discover
     const scored: {
       confidence: DiscoveryMatchConfidence;
       reason: DiscoveryMatchReason;
-      track: TrackRow;
+      track: MatcherTrackRow;
     }[] = [];
 
     for (const candidate of poolById.values()) {

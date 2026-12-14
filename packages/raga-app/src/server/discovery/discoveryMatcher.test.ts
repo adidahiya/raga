@@ -76,6 +76,43 @@ describe("discoveryMatcher", () => {
     expect(artistsMatchByTokens("Wilfy D,Pariah", "wilfy d,pariah", "Wilfy D", "wilfy d")).toBe(
       true,
     );
+    expect(
+      artistsMatchByTokens("坂本龍一", "坂本龍一", "坂本龍一, Alva Noto", "坂本龍一, alva noto"),
+    ).toBe(true);
+    expect(
+      artistsMatchByTokens(
+        "Gry Bagøien",
+        "gry bagøien",
+        "Francis Harris feat. Gry Bagøien",
+        "francis harris feat. gry bagøien",
+      ),
+    ).toBe(true);
+  });
+
+  it("does not produce a high-confidence match between an original mix and a remastered remix", () => {
+    const store = openStore();
+    const ds = new DiscoveryStore(store);
+
+    insertTrack(store, {
+      persistentId: "0000000000000099",
+      location: "/music/original.aiff",
+      format: "aiff",
+      title: "Track",
+      artist: "Artist",
+      durationMs: 360_000,
+    });
+    const item = ds.addManualItem({
+      artist: "Artist",
+      title: "Track (DJ Sprinkles Remix - 2024 Remaster)",
+    });
+
+    const candidates = getDiscoveryMatchCandidates(store);
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]).toMatchObject({
+      discoveryItemId: item.id,
+      confidence: "possible",
+      reason: "version_diff",
+    });
   });
 
   it("scores high-confidence matches, prefers AIFF over MP3, and sets alreadyInLibrary", () => {
