@@ -16,8 +16,11 @@ import {
   type UtilityRpcRequestMap,
   type UtilityRpcResponseMap,
 } from "@adahiya/raga-types";
+import { Roarr } from "roarr";
 
 import { generateMockNativeLibrary } from "./common/mockNativeLibrary";
+
+const log = Roarr.child({ module: "webApi" });
 
 type ServerEventCallback<T = unknown> = (event: unknown, payload: T) => void;
 
@@ -668,12 +671,15 @@ class WebApi implements WebContextBridgeApi {
   }
 
   invokeMain<TRes = unknown>(channel: MainInvokeChannel): Promise<TRes> {
-    console.warn(`[WebApi] invokeMain called with channel: ${channel}`);
+    log.warn({ channel }, `[WebApi] invokeMain called with channel: ${channel}`);
     return Promise.resolve(null as TRes);
   }
 
   send(channel: ClientEventChannel, ...args: unknown[]): void {
-    console.warn(`[WebApi] IPC send called with channel: ${channel}`, args);
+    log.warn(
+      { channel, argCount: args.length },
+      `[WebApi] IPC send called with channel: ${channel}`,
+    );
   }
 
   handle<T = unknown>(channel: ServerEventChannel, callback: ServerEventCallback<T>): void {
@@ -693,7 +699,7 @@ class WebApi implements WebContextBridgeApi {
   }
 
   waitForResponse<T = unknown>(channel: ServerEventChannel, _timeoutMs = 0): () => Promise<T> {
-    console.warn(`[WebApi] IPC waitForResponse called with channel: ${channel}`);
+    log.warn({ channel }, `[WebApi] IPC waitForResponse called with channel: ${channel}`);
     return () => Promise.reject(new Error(`Web API does not support IPC channel: ${channel}`));
   }
 

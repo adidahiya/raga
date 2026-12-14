@@ -136,7 +136,7 @@ export default class AudioFileConverter {
     }
 
     return new Promise<string>((resolve, reject) => {
-      console.time(`convertAudioFileToMP3`);
+      log.time(`convertAudioFileToMP3`);
       this.ffmpeg(inputFileStream)
         .audioCodec(codec)
         .audioBitrate(bitrate)
@@ -144,7 +144,7 @@ export default class AudioFileConverter {
         .noVideo()
         .save(outputFilePath)
         .on("end", () => {
-          console.timeEnd(`convertAudioFileToMP3`);
+          log.timeEnd(`convertAudioFileToMP3`);
           log.debug(`Wrote converted MP3 at ${outputFilePath}`);
           resolve(outputFilePath);
         })

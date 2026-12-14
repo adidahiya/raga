@@ -47,8 +47,20 @@ export default tseslint.config(
         "error",
         { varsIgnorePattern: "^_", argsIgnorePattern: "^_" },
       ],
+      "no-console": "error",
       "simple-import-sort/imports": "error",
       "simple-import-sort/exports": "error",
+    },
+  },
+  {
+    files: [
+      "packages/raga-cli/**/*.{ts,mts,tsx,js,mjs}",
+      "**/scripts/**/*.{ts,mts,tsx,js,mjs}",
+      "packages/raga-app/src/common/logUtils.ts",
+      "packages/raga-lib/src/utils/log.ts",
+    ],
+    rules: {
+      "no-console": "off",
     },
   },
   {
