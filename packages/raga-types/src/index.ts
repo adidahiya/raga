@@ -1,5 +1,6 @@
 export * from "./api/audioFilesServerAPI.js";
 export * from "./api/clientEvents.js";
+export * from "./api/rpc.js";
 export * from "./api/serverEvents.js";
 export * from "./models/audioFile.js";
 export type * from "./models/library.js";
