@@ -47,6 +47,7 @@ const StringTrackProperty = {
   ALBUM_ARTIST: "Album Artist" as const,
   ALBUM: "Album" as const,
   ARTIST: "Artist" as const,
+  COMMENTS: "Comments" as const,
   GENRE: "Genre" as const,
   GROUPING: "Grouping" as const,
   NAME: "Name" as const,
@@ -118,7 +119,7 @@ export type MusicAppTrackProperty =
   (typeof MusicAppTrackProperty)[keyof typeof MusicAppTrackProperty];
 
 export type MusicAppTrackDefinition = TrackDefinition &
-  Partial<Record<MusicAppTrackProperty, string | number | boolean>>;
+  Partial<Record<MusicAppTrackProperty, string | number | boolean | Date>>;
 
 /** Track properties present in Swinsian library */
 export const SwinsianTrackProperty = {
