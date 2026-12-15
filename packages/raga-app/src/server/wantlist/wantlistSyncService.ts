@@ -180,6 +180,7 @@ export class WantlistSyncService {
         }
       }
 
+      const enabledSourceIds = new Set(sources.filter((s) => s.enabled).map((s) => s.id));
       const targetSources = sources.filter(
         (s) => s.enabled && (options.sourceIds === undefined || options.sourceIds.includes(s.id)),
       );
@@ -249,6 +250,7 @@ export class WantlistSyncService {
           nowIso,
           initializeBaseline: source.baselineInitializedAt === null && isValidBaselineRead,
           syncError,
+          enabledSourceIds,
         });
 
         addedToAcquireCount += perSource.addedToAcquireCount;
@@ -342,6 +344,7 @@ export class WantlistSyncService {
       nowIso: string;
       initializeBaseline: boolean;
       syncError: string | null;
+      enabledSourceIds: ReadonlySet<number>;
     },
   ): {
     addedToAcquireCount: number;
@@ -437,9 +440,17 @@ export class WantlistSyncService {
         const existing = existingByExternalId.get(track.persistentId);
 
         if (existing !== undefined) {
+          const keepExistingSource =
+            existing.source_id !== null &&
+            existing.source_id !== source.id &&
+            ctx.enabledSourceIds.has(existing.source_id);
+          const nextSourceId = keepExistingSource ? existing.source_id : source.id;
+          const nextPlaylistName = keepExistingSource
+            ? existing.source_playlist_name
+            : playlistName;
           updateStmt.run(
-            source.id,
-            playlistName,
+            nextSourceId,
+            nextPlaylistName,
             track.title,
             track.artist,
             track.album,

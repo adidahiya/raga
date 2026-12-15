@@ -394,4 +394,66 @@ describe("WantlistSyncService, WantlistSyncScheduler & Wantlist RPCs", () => {
     expect(firstRes.outcome).toBe("music_not_running");
     expect(launchRes.outcome).toBe("synced");
   });
+
+  it("preserves original source attribution when the same track appears in two enabled playlists, and re-attributes if the original source is disabled", async () => {
+    const store = openStore();
+    const sharedTrack = makeTrack("SHARED_1", "2026-12-12T00:00:00.000Z");
+    const renamedSharedTrack = { ...sharedTrack, title: "Track SHARED_1 (Updated)" };
+
+    const fetchMock = vi.fn(({ externalId }: { externalId: string | null }) =>
+      Promise.resolve({
+        resolvedBy: "persistent_id" as const,
+        resolvedExternalId: externalId,
+        resolvedName: externalId === "PL_FAV" ? "Favorite Songs" : "Crate Digs",
+        expectedCount: 1,
+        rawCount: 1,
+        completeRead: true,
+        tracks: [externalId === "PL_FAV" ? sharedTrack : renamedSharedTrack],
+      }),
+    );
+
+    const mockBridge = {
+      isMusicAppRunning: vi.fn(() => Promise.resolve(true)),
+      listPlaylists: vi.fn(() => Promise.resolve([])),
+      fetchPlaylistTracks: fetchMock,
+      playTrack: vi.fn(() => Promise.resolve(true)),
+      revealTrack: vi.fn(() => Promise.resolve(true)),
+    } as unknown as AppleMusicBridge;
+
+    const service = new WantlistSyncService({
+      store,
+      bridge: mockBridge,
+      emitPush: () => undefined,
+    });
+
+    const favSource = service.wantlistStore.upsertSource({
+      kind: "apple_music_playlist",
+      name: "Favorite Songs",
+      externalId: "PL_FAV",
+      enabled: true,
+      initialCutoffDays: 14,
+    });
+    const crateSource = service.wantlistStore.upsertSource({
+      kind: "apple_music_playlist",
+      name: "Crate Digs",
+      externalId: "PL_CRATE",
+      enabled: true,
+      initialCutoffDays: 14,
+    });
+
+    await service.syncSources({ isManual: true, now: new Date("2026-12-13T00:00:00.000Z") });
+    const afterBothEnabled = service.wantlistStore.listVisibleItems();
+    expect(afterBothEnabled).toHaveLength(1);
+    expect(afterBothEnabled[0].sourceId).toBe(favSource.id);
+    expect(afterBothEnabled[0].sourcePlaylistName).toBe("Favorite Songs");
+    expect(afterBothEnabled[0].title).toBe("Track SHARED_1 (Updated)");
+
+    // Disabling Favorite Songs allows Crate Digs to adopt attribution cleanly on the next sync
+    service.wantlistStore.setSourceEnabled(favSource.id, false);
+    await service.syncSources({ isManual: true, now: new Date("2026-12-13T01:00:00.000Z") });
+    const afterFavDisabled = service.wantlistStore.listVisibleItems();
+    expect(afterFavDisabled).toHaveLength(1);
+    expect(afterFavDisabled[0].sourceId).toBe(crateSource.id);
+    expect(afterFavDisabled[0].sourcePlaylistName).toBe("Crate Digs");
+  });
 });
