@@ -1,6 +1,7 @@
 export interface SelectionState {
   selectedRows: Set<number>;
   lastClickedRow: number | undefined;
+  activeRow?: number | undefined;
 }
 
 export interface SelectionAction {
@@ -8,6 +9,14 @@ export interface SelectionAction {
   shiftKey: boolean;
   metaKey: boolean;
   ctrlKey: boolean;
+}
+
+export type ArrowNavigationDirection = "up" | "down";
+
+export interface ArrowNavigationAction {
+  direction: ArrowNavigationDirection;
+  shiftKey: boolean;
+  rowCount: number;
 }
 
 /** Creates a range of row indices (inclusive) */
@@ -35,7 +44,7 @@ export function toggleRowInSelection(selectedRows: Set<number>, row: number): Se
 /** Selects all visible rows (0..rowCount-1). */
 export function selectAllRows(rowCount: number): SelectionState {
   if (rowCount <= 0) {
-    return { selectedRows: new Set(), lastClickedRow: undefined };
+    return { selectedRows: new Set(), lastClickedRow: undefined, activeRow: undefined };
   }
   const selectedRows = new Set<number>();
   for (let i = 0; i < rowCount; i++) {
@@ -44,6 +53,7 @@ export function selectAllRows(rowCount: number): SelectionState {
   return {
     selectedRows,
     lastClickedRow: rowCount - 1,
+    activeRow: rowCount - 1,
   };
 }
 
@@ -52,7 +62,11 @@ export function pruneSelectionForRowCount(
   currentState: SelectionState,
   rowCount: number,
 ): SelectionState {
-  if (currentState.selectedRows.size === 0 && currentState.lastClickedRow === undefined) {
+  if (
+    currentState.selectedRows.size === 0 &&
+    currentState.lastClickedRow === undefined &&
+    currentState.activeRow === undefined
+  ) {
     return currentState;
   }
 
@@ -73,13 +87,25 @@ export function pruneSelectionForRowCount(
       ? currentState.lastClickedRow
       : undefined;
 
-  if (!changed && nextLastClicked === currentState.lastClickedRow) {
+  const nextActiveRow =
+    currentState.activeRow !== undefined &&
+    currentState.activeRow >= 0 &&
+    currentState.activeRow < rowCount
+      ? currentState.activeRow
+      : undefined;
+
+  if (
+    !changed &&
+    nextLastClicked === currentState.lastClickedRow &&
+    nextActiveRow === currentState.activeRow
+  ) {
     return currentState;
   }
 
   return {
     selectedRows: nextRows,
     lastClickedRow: nextLastClicked,
+    activeRow: nextActiveRow,
   };
 }
 
@@ -136,24 +162,103 @@ export function computeNextSelection(
   const isModifierClick = metaKey || ctrlKey;
 
   if (shiftKey && lastClickedRow !== undefined) {
-    // Range selection: add all rows between lastClickedRow and current row
     const range = createRowRange(lastClickedRow, row);
     const newSelection = new Set(selectedRows);
     for (const r of range) {
       newSelection.add(r);
     }
-    return { selectedRows: newSelection, lastClickedRow };
+    return { selectedRows: newSelection, lastClickedRow, activeRow: row };
   } else if (isModifierClick) {
-    // Toggle selection
     return {
       selectedRows: toggleRowInSelection(selectedRows, row),
       lastClickedRow: row,
+      activeRow: row,
     };
   } else {
-    // Single selection - replace
     return {
       selectedRows: new Set([row]),
       lastClickedRow: row,
+      activeRow: row,
     };
   }
+}
+
+/**
+ * Computes the next selection state for ArrowUp / ArrowDown (and Shift+ArrowUp / Shift+ArrowDown).
+ * Plain arrows move single-row selection and reset the anchor; Shift+arrows keep the anchor
+ * fixed and set selection to the contiguous range `[min(anchor, active), max(anchor, active)]`.
+ */
+export function computeArrowNavigationSelection(
+  currentState: SelectionState,
+  action: ArrowNavigationAction,
+): SelectionState {
+  const { direction, shiftKey, rowCount } = action;
+  if (rowCount <= 0) {
+    return currentState.selectedRows.size === 0 &&
+      currentState.lastClickedRow === undefined &&
+      currentState.activeRow === undefined
+      ? currentState
+      : { selectedRows: new Set(), lastClickedRow: undefined, activeRow: undefined };
+  }
+
+  const { selectedRows, lastClickedRow, activeRow } = currentState;
+
+  if (selectedRows.size === 0) {
+    const initialRow = direction === "down" ? 0 : rowCount - 1;
+    return {
+      selectedRows: new Set([initialRow]),
+      lastClickedRow: initialRow,
+      activeRow: initialRow,
+    };
+  }
+
+  let fallbackRow = 0;
+  let hasFallback = false;
+  for (const row of selectedRows) {
+    if (row >= 0 && row < rowCount) {
+      if (!hasFallback || (direction === "down" ? row > fallbackRow : row < fallbackRow)) {
+        fallbackRow = row;
+        hasFallback = true;
+      }
+    }
+  }
+
+  const anchor =
+    lastClickedRow !== undefined && lastClickedRow >= 0 && lastClickedRow < rowCount
+      ? lastClickedRow
+      : hasFallback
+        ? fallbackRow
+        : direction === "down"
+          ? 0
+          : rowCount - 1;
+
+  const currentActive =
+    activeRow !== undefined && activeRow >= 0 && activeRow < rowCount ? activeRow : anchor;
+
+  const delta = direction === "down" ? 1 : -1;
+  const nextActive = Math.max(0, Math.min(rowCount - 1, currentActive + delta));
+
+  if (shiftKey) {
+    const nextRows = new Set(createRowRange(anchor, nextActive));
+    return {
+      selectedRows: nextRows,
+      lastClickedRow: anchor,
+      activeRow: nextActive,
+    };
+  }
+
+  if (
+    selectedRows.size === 1 &&
+    selectedRows.has(nextActive) &&
+    lastClickedRow === nextActive &&
+    activeRow === nextActive
+  ) {
+    return currentState;
+  }
+
+  return {
+    selectedRows: new Set([nextActive]),
+    lastClickedRow: nextActive,
+    activeRow: nextActive,
+  };
 }

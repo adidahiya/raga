@@ -5,12 +5,14 @@ import { TRACK_TABLE_ROW_HEIGHT } from "../../common/constants";
 import { appStore } from "../../store/appStore";
 import { getTableScrollingContainer } from "./trackTableDOMUtils";
 import styles from "./trackTableFilterBar.module.scss";
+import { type ArrowNavigationDirection } from "./trackTableSelection";
 
 export interface UseTrackTableHotkeysOptions {
   containerElement: React.RefObject<HTMLElement | null>;
   sortedTrackIds: number[];
   selectedTrackIds: number[];
   onSelectAll: () => void;
+  onArrowNavigate?: (direction: ArrowNavigationDirection, shiftKey: boolean) => void;
   onAnalyzeSelected: () => void;
   onFetchGenresSelected?: () => void;
 }
@@ -19,6 +21,7 @@ export interface UseTrackTableHotkeysOptions {
 const VERTICAL_SCROLL_BUFFER = 40;
 
 const EDITABLE_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT"]);
+const DIALOG_OR_MENU_SELECTOR = "[role='dialog'], [role='alertdialog'], [role='menu'], dialog";
 
 export function isEditableEventTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
@@ -30,6 +33,13 @@ export function isEditableEventTarget(target: EventTarget | null): boolean {
   return target.isContentEditable || target.closest("[contenteditable='true']") !== null;
 }
 
+function isInsideDialogOrMenu(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  return target.closest(DIALOG_OR_MENU_SELECTOR) !== null;
+}
+
 export function isTrackTableFocused(
   container: HTMLElement | null,
   eventTarget: EventTarget | null,
@@ -37,7 +47,12 @@ export function isTrackTableFocused(
   if (container === null) {
     return false;
   }
-  if (isEditableEventTarget(eventTarget) || isEditableEventTarget(document.activeElement)) {
+  if (
+    isEditableEventTarget(eventTarget) ||
+    isEditableEventTarget(document.activeElement) ||
+    isInsideDialogOrMenu(eventTarget) ||
+    isInsideDialogOrMenu(document.activeElement)
+  ) {
     return false;
   }
   if (eventTarget instanceof Node && container.contains(eventTarget)) {
@@ -51,6 +66,7 @@ export default function useTrackTableHotkeys({
   sortedTrackIds,
   selectedTrackIds,
   onSelectAll,
+  onArrowNavigate,
   onAnalyzeSelected,
   onFetchGenresSelected,
 }: UseTrackTableHotkeysOptions) {
@@ -144,6 +160,35 @@ export default function useTrackTableHotkeys({
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [containerElement, sortedTrackIds.length, onSelectAll]);
+
+  useEffect(() => {
+    if (onArrowNavigate === undefined) {
+      return;
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
+        return;
+      }
+      if (event.altKey || event.metaKey || event.ctrlKey) {
+        return;
+      }
+      if (sortedTrackIds.length === 0) {
+        return;
+      }
+      if (!isTrackTableFocused(containerElement.current, event.target)) {
+        return;
+      }
+
+      event.preventDefault();
+      onArrowNavigate(event.key === "ArrowUp" ? "up" : "down", event.shiftKey);
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [containerElement, sortedTrackIds.length, onArrowNavigate]);
 
   const handleAnalyzeSelectedHotkey = useCallback(
     (event: KeyboardEvent) => {

@@ -31,12 +31,14 @@ const mockStorage = vi.hoisted(() => {
 
 import { TRACK_TABLE_ROW_HEIGHT } from "../../common/constants";
 import { useAppStore } from "../../store/appStore";
+import { type ArrowNavigationDirection } from "./trackTableSelection";
 import useTrackTableHotkeys from "./useTrackTableHotkeys";
 
 interface HarnessProps {
   sortedTrackIds: number[];
   selectedTrackIds: number[];
   onSelectAll: () => void;
+  onArrowNavigate?: (direction: ArrowNavigationDirection, shiftKey: boolean) => void;
   onAnalyzeSelected: () => void;
   onFetchGenresSelected?: () => void;
 }
@@ -45,6 +47,7 @@ function HotkeyHarness({
   sortedTrackIds,
   selectedTrackIds,
   onSelectAll,
+  onArrowNavigate,
   onAnalyzeSelected,
   onFetchGenresSelected,
 }: HarnessProps) {
@@ -54,6 +57,7 @@ function HotkeyHarness({
     sortedTrackIds,
     selectedTrackIds,
     onSelectAll,
+    onArrowNavigate,
     onAnalyzeSelected,
     onFetchGenresSelected,
   });
@@ -63,10 +67,23 @@ function HotkeyHarness({
       <button type="button" data-testid="outside-button">
         Outside
       </button>
+      <div role="tree" data-testid="sidebar-tree">
+        <div role="treeitem" tabIndex={0} data-testid="sidebar-treeitem">
+          Playlist 1
+        </div>
+      </div>
+      <div role="dialog" data-testid="modal-dialog">
+        <button type="button" data-testid="dialog-button">
+          Dialog Action
+        </button>
+      </div>
       <div ref={containerElement} data-testid="table-container">
         <div className="dvn-scroller" data-testid="table-scroller" />
         <input type="search" data-testid="filter-input" />
         <textarea data-testid="notes-textarea" />
+        <select data-testid="sort-select">
+          <option value="name">Name</option>
+        </select>
         <div contentEditable="true" data-testid="editable-div" />
         <div tabIndex={-1} data-testid="grid-focus-target">
           Grid
@@ -358,5 +375,135 @@ describe("useTrackTableHotkeys", () => {
     });
     expect(shiftGInInput.defaultPrevented).toBe(false);
     expect(onFetchGenresSelected).toHaveBeenCalledTimes(1);
+  });
+
+  it("triggers onArrowNavigate for ArrowDown, ArrowUp, Shift+ArrowDown, and Shift+ArrowUp when TrackTable is focused", () => {
+    const onSelectAll = vi.fn();
+    const onAnalyzeSelected = vi.fn();
+    const onArrowNavigate = vi.fn();
+
+    act(() => {
+      root.render(
+        <HotkeyHarness
+          sortedTrackIds={[10, 20, 30]}
+          selectedTrackIds={[10]}
+          onSelectAll={onSelectAll}
+          onArrowNavigate={onArrowNavigate}
+          onAnalyzeSelected={onAnalyzeSelected}
+        />,
+      );
+    });
+
+    const gridTarget = mountEl.querySelector<HTMLElement>('[data-testid="grid-focus-target"]')!;
+    gridTarget.focus();
+
+    const events: [string, boolean, ArrowNavigationDirection][] = [
+      ["ArrowDown", false, "down"],
+      ["ArrowUp", false, "up"],
+      ["ArrowDown", true, "down"],
+      ["ArrowUp", true, "up"],
+    ];
+
+    for (const [key, shiftKey] of events) {
+      const ev = new KeyboardEvent("keydown", {
+        key,
+        shiftKey,
+        bubbles: true,
+        cancelable: true,
+      });
+      act(() => {
+        gridTarget.dispatchEvent(ev);
+      });
+      expect(ev.defaultPrevented).toBe(true);
+    }
+
+    expect(onArrowNavigate.mock.calls).toEqual([
+      ["down", false],
+      ["up", false],
+      ["down", true],
+      ["up", true],
+    ]);
+  });
+
+  it("ignores Alt/Cmd/Ctrl arrow key combos so manual playlist reorder and OS shortcuts are preserved", () => {
+    const onSelectAll = vi.fn();
+    const onAnalyzeSelected = vi.fn();
+    const onArrowNavigate = vi.fn();
+
+    act(() => {
+      root.render(
+        <HotkeyHarness
+          sortedTrackIds={[10, 20, 30]}
+          selectedTrackIds={[10]}
+          onSelectAll={onSelectAll}
+          onArrowNavigate={onArrowNavigate}
+          onAnalyzeSelected={onAnalyzeSelected}
+        />,
+      );
+    });
+
+    const gridTarget = mountEl.querySelector<HTMLElement>('[data-testid="grid-focus-target"]')!;
+    gridTarget.focus();
+
+    for (const init of [{ altKey: true }, { metaKey: true }, { ctrlKey: true }]) {
+      const ev = new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        ...init,
+        bubbles: true,
+        cancelable: true,
+      });
+      act(() => {
+        gridTarget.dispatchEvent(ev);
+      });
+      expect(ev.defaultPrevented).toBe(false);
+    }
+
+    expect(onArrowNavigate).not.toHaveBeenCalled();
+  });
+
+  it("does not hijack ArrowUp/ArrowDown when focus is in inputs, select, dialog, or playlist sidebar tree", () => {
+    const onSelectAll = vi.fn();
+    const onAnalyzeSelected = vi.fn();
+    const onArrowNavigate = vi.fn();
+
+    act(() => {
+      root.render(
+        <HotkeyHarness
+          sortedTrackIds={[10, 20, 30]}
+          selectedTrackIds={[10]}
+          onSelectAll={onSelectAll}
+          onArrowNavigate={onArrowNavigate}
+          onAnalyzeSelected={onAnalyzeSelected}
+        />,
+      );
+    });
+
+    const targets = [
+      mountEl.querySelector<HTMLElement>('[data-testid="filter-input"]')!,
+      mountEl.querySelector<HTMLElement>('[data-testid="notes-textarea"]')!,
+      mountEl.querySelector<HTMLElement>('[data-testid="sort-select"]')!,
+      mountEl.querySelector<HTMLElement>('[data-testid="editable-div"]')!,
+      mountEl.querySelector<HTMLElement>('[data-testid="sidebar-treeitem"]')!,
+      mountEl.querySelector<HTMLElement>('[data-testid="dialog-button"]')!,
+      mountEl.querySelector<HTMLElement>('[data-testid="outside-button"]')!,
+    ];
+
+    for (const target of targets) {
+      target.focus();
+      for (const shiftKey of [false, true]) {
+        const ev = new KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          shiftKey,
+          bubbles: true,
+          cancelable: true,
+        });
+        act(() => {
+          target.dispatchEvent(ev);
+        });
+        expect(ev.defaultPrevented).toBe(false);
+      }
+    }
+
+    expect(onArrowNavigate).not.toHaveBeenCalled();
   });
 });
