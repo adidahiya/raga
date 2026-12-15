@@ -31,7 +31,7 @@ describe("NativeLibraryStore & WAL-safe backups", () => {
     const dbPath = path.join(dir, "raga.db");
 
     const store = new NativeLibraryStore({ dbPath });
-    expect(store.schemaVersion).toBe(2);
+    expect(store.schemaVersion).toBe(3);
 
     const journalMode = store.db.prepare<{ journal_mode: string }>("PRAGMA journal_mode;").get();
     expect(journalMode?.journal_mode.toLowerCase()).toBe("wal");
@@ -45,7 +45,7 @@ describe("NativeLibraryStore & WAL-safe backups", () => {
 
     // Reopening applies migrations idempotently and retains app_meta
     const reopened = new NativeLibraryStore({ dbPath });
-    expect(reopened.schemaVersion).toBe(2);
+    expect(reopened.schemaVersion).toBe(3);
     expect(reopened.getFlaggedFormats()).toEqual(["wav", "flac"]);
     reopened.close();
   });

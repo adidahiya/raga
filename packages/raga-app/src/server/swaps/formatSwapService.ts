@@ -225,6 +225,7 @@ export async function applyFormatSwaps(
       store.db.prepare("DELETE FROM tracks WHERE id = ?").run(newRow.id);
 
       // Step 2: Update oldRow in-place with newRow's file properties and mark tags_dirty = 1
+      // with tags_dirty_fields = NULL so all disk-writable tags flush onto the new file.
       store.db
         .prepare(
           `UPDATE tracks
@@ -232,7 +233,7 @@ export async function applyFormatSwaps(
                swinsian_location_url = NULL, file_status = 'ok',
                file_size = ?, file_mtime_ms = ?, file_ino = ?,
                format = ?, codec = ?, bitrate = ?, sample_rate = ?, bit_depth = ?, duration_ms = ?,
-               tags_dirty = 1, date_modified = ?
+               tags_dirty = 1, tags_dirty_fields = NULL, date_modified = ?
            WHERE id = ?`,
         )
         .run(

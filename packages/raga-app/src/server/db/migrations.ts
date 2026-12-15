@@ -200,6 +200,10 @@ CREATE TABLE IF NOT EXISTS wantlist_rejected_matches (
 );
 `;
 
+const SCHEMA_V3_TAGS_DIRTY_FIELDS_SQL = `
+ALTER TABLE tracks ADD COLUMN tags_dirty_fields TEXT;
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
@@ -210,6 +214,11 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 2,
     name: "wantlist_inbox_schema",
     sql: SCHEMA_V2_WANTLIST_SQL,
+  },
+  {
+    version: 3,
+    name: "track_tags_dirty_fields",
+    sql: SCHEMA_V3_TAGS_DIRTY_FIELDS_SQL,
   },
 ];
 

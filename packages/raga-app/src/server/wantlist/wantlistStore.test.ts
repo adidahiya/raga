@@ -75,7 +75,7 @@ describe("WantlistStore (v2 migration, CRUD, Format Swap & Replace preservation)
 
   it("applies migration v2 cleanly and excludes baseline_skipped from listVisibleItems", () => {
     const store = openStore();
-    expect(store.schemaVersion).toBe(2);
+    expect(store.schemaVersion).toBeGreaterThanOrEqual(2);
 
     const ds = new WantlistStore(store);
     const src = ds.upsertSource({
