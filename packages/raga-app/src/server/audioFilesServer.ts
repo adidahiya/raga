@@ -253,7 +253,7 @@ function initServerApp(
         "Content-Range, Accept-Ranges, Content-Length",
       );
     }
-    next?.();
+    next();
   });
 
   function handlePingRequest(_req: Request, res: Response) {
