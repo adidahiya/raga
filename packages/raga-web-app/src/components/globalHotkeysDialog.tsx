@@ -1,8 +1,9 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, Kbd } from "@adahiya/raga-design-system";
 import { useDisclosure, useHotkeys } from "@adahiya/raga-design-system/hooks";
-import { useCallback, useMemo } from "react";
+import { Fragment, useCallback, useMemo } from "react";
 
 import { useAppStore } from "../store/appStore";
+import { getWorkspaceNavShortcuts, WORKSPACE_NAV_TABS } from "./chrome/workspaceNavigation";
 
 /**
  * Global hotkeys modal dialog.
@@ -47,6 +48,15 @@ export default function GlobalHotkeysDialog() {
           <div className="grid grid-cols-2 gap-x-4 gap-y-2 items-center">
             <ShortcutKeys keys={["⌘", "i"]} />
             <span>Keyboard shortcuts</span>
+
+            {getWorkspaceNavShortcuts(WORKSPACE_NAV_TABS).map(
+              ({ tab, displayKeys, description }) => (
+                <Fragment key={tab.value}>
+                  <ShortcutKeys keys={displayKeys} />
+                  <span>{description}</span>
+                </Fragment>
+              ),
+            )}
 
             <ShortcutKeys keys={["⌘", "f"]} />
             <span>Find in track table</span>

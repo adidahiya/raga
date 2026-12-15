@@ -1,15 +1,17 @@
 import type { AppStoreSliceCreator } from "../zustandUtils";
 
+export type WorkspaceMode = "tracks" | "wantlist" | "export";
+
 /**
  * High-level workspace layout, controlling which major mode or view is active.
  */
 export interface WorkspaceState {
   /** @default "tracks" */
-  workspaceMode: "tracks" | "wantlist" | "export";
+  workspaceMode: WorkspaceMode;
 }
 
 export interface WorkspaceActions {
-  setWorkspaceMode: (mode: WorkspaceState["workspaceMode"]) => void;
+  setWorkspaceMode: (mode: WorkspaceMode) => void;
 }
 
 export const createWorkspaceSlice: AppStoreSliceCreator<WorkspaceState & WorkspaceActions> = (
