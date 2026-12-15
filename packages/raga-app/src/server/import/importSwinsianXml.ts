@@ -2,7 +2,6 @@ import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 
 import {
-  canonicalizeGenre,
   convertSwinsianPersistentIdToHex,
   formatFromExtension,
   fromMusicAppFileUrl,
@@ -312,7 +311,7 @@ export function importSwinsianXml(
       const artist = toStringOrEmpty(track.Artist);
       const album = toStringOrEmpty(track.Album);
       const albumArtist = toStringOrEmpty(track["Album Artist"]);
-      const { display: genre } = canonicalizeGenre(toStringOrEmpty(track.Genre));
+      const genre = toStringOrEmpty(track.Genre);
       const grouping = toStringOrEmpty(track.Grouping);
       const comments = toStringOrEmpty(track.Comments);
 

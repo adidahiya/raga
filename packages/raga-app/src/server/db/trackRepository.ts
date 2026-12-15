@@ -14,6 +14,7 @@ export interface TrackNormalizedTextInput {
 }
 
 export interface TrackNormalizedColumns {
+  canonicalGenre: string;
   normTitle: string;
   normArtist: string;
   normAlbum: string;
@@ -26,12 +27,14 @@ export interface TrackNormalizedColumns {
 export function computeTrackNormalizedColumns(
   fields: TrackNormalizedTextInput,
 ): TrackNormalizedColumns {
+  const genre = canonicalizeGenre(fields.genre);
   return {
+    canonicalGenre: genre.display,
     normTitle: normalizeSearchText(fields.title),
     normArtist: normalizeSearchText(fields.artist),
     normAlbum: normalizeSearchText(fields.album),
     normAlbumArtist: normalizeSearchText(fields.albumArtist),
-    normGenre: canonicalizeGenre(fields.genre).normalized,
+    normGenre: genre.normalized,
     normGrouping: normalizeSearchText(fields.grouping),
     normComments: normalizeSearchText(fields.comments),
   };
@@ -286,7 +289,7 @@ export class TrackRepository {
       $artist: input.artist,
       $album: input.album,
       $albumArtist: input.albumArtist,
-      $genre: input.genre,
+      $genre: norm.canonicalGenre,
       $grouping: input.grouping,
       $comments: input.comments,
       $year: input.year,
@@ -351,7 +354,7 @@ export class TrackRepository {
       $artist: input.artist,
       $album: input.album,
       $albumArtist: input.albumArtist,
-      $genre: input.genre,
+      $genre: norm.canonicalGenre,
       $grouping: input.grouping,
       $comments: input.comments,
       $year: input.year,
@@ -375,11 +378,11 @@ export class TrackRepository {
     this.insertTombstoneIgnoreStmt ??= this.db.prepare(`
       INSERT OR IGNORE INTO tracks (
         persistent_id, location, location_key, volume_path, watched_folder_id,
-        file_status, file_size, file_mtime_ms, file_ino, format, title,
+        file_status, file_size, file_mtime_ms, file_ino, format, title, norm_title,
         excluded, date_added, date_modified
       ) VALUES (
         $persistentId, $location, $locationKey, $volumePath, $watchedFolderId,
-        'ok', $fileSize, $fileMtimeMs, $fileIno, $format, $title,
+        'ok', $fileSize, $fileMtimeMs, $fileIno, $format, $title, $normTitle,
         1, $dateAdded, $dateModified
       )
     `);
@@ -395,6 +398,7 @@ export class TrackRepository {
       $fileIno: input.fileIno,
       $format: input.format,
       $title: input.title,
+      $normTitle: normalizeSearchText(input.title),
       $dateAdded: input.dateAdded,
       $dateModified: input.dateModified,
     });
@@ -434,7 +438,7 @@ export class TrackRepository {
       $artist: input.artist,
       $album: input.album,
       $albumArtist: input.albumArtist,
-      $genre: input.genre,
+      $genre: norm.canonicalGenre,
       $grouping: input.grouping,
       $comments: input.comments,
       $year: input.year,

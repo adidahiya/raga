@@ -2,12 +2,7 @@ import crypto from "node:crypto";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
-import {
-  canonicalizeGenre,
-  formatFromExtension,
-  resolveVolumePath,
-  toLocationKey,
-} from "@adahiya/raga-lib";
+import { formatFromExtension, resolveVolumePath, toLocationKey } from "@adahiya/raga-lib";
 import type { AudioFormat, WatchedFolder } from "@adahiya/raga-types";
 import {
   File as TaglibFile,
@@ -362,7 +357,6 @@ export async function reconcileScope(
 
       if (mtimeChanged && existing.tags_dirty === 0) {
         const meta = await readMetadata(diskFile.filePath);
-        const canonicalGenre = canonicalizeGenre(meta.genre);
         store.tracks.updateFromDiskMetadata({
           id: existing.id,
           watchedFolderId: diskFile.watchedFolderId,
@@ -379,7 +373,7 @@ export async function reconcileScope(
           artist: meta.artist,
           album: meta.album,
           albumArtist: meta.albumArtist,
-          genre: canonicalGenre.display,
+          genre: meta.genre,
           grouping: meta.grouping,
           comments: meta.comments,
           year: meta.year,
@@ -425,7 +419,6 @@ export async function reconcileScope(
 
     // Brand-new audio file -> ingest
     const meta = await readMetadata(diskFile.filePath);
-    const canonicalGenre = canonicalizeGenre(meta.genre);
     const persistentId = crypto.randomBytes(8).toString("hex");
 
     const newTrackId = store.tracks.insertDiscoveredTrack({
@@ -447,7 +440,7 @@ export async function reconcileScope(
       artist: meta.artist,
       album: meta.album,
       albumArtist: meta.albumArtist,
-      genre: canonicalGenre.display,
+      genre: meta.genre,
       grouping: meta.grouping,
       comments: meta.comments,
       year: meta.year,

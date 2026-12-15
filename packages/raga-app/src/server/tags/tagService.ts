@@ -202,7 +202,6 @@ function buildFullPatchFromRow(row: TrackRow, overlay?: TrackTagPatch): TrackTag
   };
 }
 
-<<<<<<< HEAD
 function buildPatchFromRowFields(
   row: TrackRow,
   fields: readonly TrackTagField[],
@@ -267,28 +266,6 @@ function buildFlushPatchFromRow(row: TrackRow, overlayDiskPatch?: TrackTagPatch)
   );
 }
 
-function computeNormalizedColumns(fields: {
-  title: string;
-  artist: string;
-  album: string;
-  albumArtist: string;
-  genre: string;
-  grouping: string;
-  comments: string;
-}) {
-  return {
-    normTitle: normalizeSearchText(fields.title),
-    normArtist: normalizeSearchText(fields.artist),
-    normAlbum: normalizeSearchText(fields.album),
-    normAlbumArtist: normalizeSearchText(fields.albumArtist),
-    normGenre: canonicalizeGenre(fields.genre).normalized,
-    normGrouping: normalizeSearchText(fields.grouping),
-    normComments: normalizeSearchText(fields.comments),
-  };
-}
-
-=======
->>>>>>> 916c9dc (refactor(raga-app): use SQLite named params and consolidate TrackRepository mutations)
 function yieldEventLoop(): Promise<void> {
   return new Promise((resolve) => {
     setImmediate(resolve);

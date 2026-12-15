@@ -36,12 +36,28 @@ describe("DatabaseAdapter named parameter support", () => {
     const res = insertNamed.run({ $label: "alpha", $score: 10, $payload: bytes });
     expect(Number(res.lastInsertRowid)).toBe(1);
 
-    // Positional Uint8Array must not be misclassified as a named-parameter object
-    db.prepare("INSERT INTO items (label, score, payload) VALUES (?, ?, ?)").run(
+    // Positional Uint8Array in params[0] must not be misclassified as a named-parameter object
+    db.prepare("INSERT INTO items (payload, label, score) VALUES (?, ?, ?)").run(
+      new Uint8Array([5, 6]),
       "beta",
       20,
-      new Uint8Array([5, 6]),
     );
+
+    const betaRow = db
+      .prepare<{
+        label: string;
+        payload: Uint8Array;
+      }>("SELECT label, payload FROM items WHERE label = ?")
+      .get("beta");
+    expect(betaRow?.label).toBe("beta");
+    expect(Array.from(betaRow?.payload ?? [])).toEqual([5, 6]);
+
+    // Mixed named + positional parameters forward trailing args cleanly
+    const mixedRow = db
+      .prepare<{ label: string; payload: Uint8Array }>("SELECT $label AS label, ? AS payload")
+      .get({ $label: "mixed" }, new Uint8Array([7, 8]));
+    expect(mixedRow?.label).toBe("mixed");
+    expect(Array.from(mixedRow?.payload ?? [])).toEqual([7, 8]);
 
     const byNamed = db
       .prepare<{
@@ -86,7 +102,7 @@ describe("TrackRepository", () => {
       artist: "Énergía",
       album: "Ibiza",
       albumArtist: "Various Artists",
-      genre: "House, Deep House",
+      genre: "  House,  Deep House  ",
       grouping: "Peak",
       comments: "Warmup",
       year: 1993,
@@ -106,10 +122,11 @@ describe("TrackRepository", () => {
       artist: "Énergía",
       album: "Ibiza",
       albumArtist: "Various Artists",
-      genre: "House, Deep House",
+      genre: "  House,  Deep House  ",
       grouping: "Peak",
       comments: "Warmup",
     });
+    expect(imported.genre).toBe("House, Deep House");
     expect(imported.norm_title).toBe(expectedNorm.normTitle);
     expect(imported.norm_artist).toBe(expectedNorm.normArtist);
     expect(imported.norm_genre).toBe(",house,deep house,");
@@ -340,7 +357,7 @@ describe("TrackRepository", () => {
     expect(store.tracks.restore(id)).toBe(1);
     expect(store.tracks.restore(id)).toBe(0);
 
-    // insertTombstoneIgnore inserts excluded=1 row and ignores duplicate location_key
+    // insertTombstoneIgnore inserts excluded=1 row with norm_title populated and ignores duplicate location_key
     store.tracks.insertTombstoneIgnore({
       persistentId: "0000000000000002",
       location: "/Volumes/DJ/Old.wav",
@@ -351,7 +368,7 @@ describe("TrackRepository", () => {
       fileMtimeMs: 1700000000000,
       fileIno: "300",
       format: "wav",
-      title: "Track",
+      title: "Déjà Vu",
       dateAdded: now,
       dateModified: now,
     });
@@ -365,11 +382,21 @@ describe("TrackRepository", () => {
       fileMtimeMs: 1700000000000,
       fileIno: "300",
       format: "wav",
-      title: "Track",
+      title: "Déjà Vu",
       dateAdded: now,
       dateModified: now,
     });
     expect(store.getExcludedTracksCount()).toBe(1);
+
+    const tombstoneRow = store.db
+      .prepare<{
+        id: number;
+        norm_title: string;
+      }>("SELECT id, norm_title FROM tracks WHERE location_key = ?")
+      .get("/volumes/dj/old.wav")!;
+    expect(tombstoneRow.norm_title).toBe("deja vu");
+    expect(store.tracks.restore(tombstoneRow.id)).toBe(1);
+    expect(store.getTrackRowById(tombstoneRow.id)?.norm_title).toBe("deja vu");
 
     store.tracks.deleteById(id);
     expect(store.getTrackRowById(id)).toBeUndefined();
