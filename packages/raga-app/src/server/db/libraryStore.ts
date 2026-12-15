@@ -47,6 +47,7 @@ export interface TrackRow extends Record<string, unknown> {
   file_status: string;
   excluded: number;
   tags_dirty: number;
+  tags_dirty_fields: string | null;
   file_size: number | null;
   file_mtime_ms: number | null;
   file_ino: string | null;
