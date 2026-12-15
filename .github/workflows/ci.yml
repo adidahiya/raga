@@ -17,12 +17,73 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
+    outputs:
+      nx-base: ${{ steps.nx-shas.outputs.base }}
+      nx-head: ${{ steps.nx-shas.outputs.head }}
+      has-artifacts: ${{ steps.check-artifacts.outputs.has-artifacts }}
+      run-e2e: ${{ steps.affected.outputs.run-e2e }}
+      run-dist: ${{ steps.affected.outputs.run-dist }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/setup-node-yarn
+      - name: Restore Nx cache
+        uses: actions/cache@v4
+        with:
+          path: .nx/cache
+          key: nx-cache-${{ runner.os }}-build-${{ github.sha }}
+          restore-keys: |
+            nx-cache-${{ runner.os }}-build-
+            nx-cache-${{ runner.os }}-
+      - name: Derive Nx base/head SHAs
+        id: nx-shas
+        if: github.event_name == 'pull_request'
+        uses: nrwl/nx-set-shas@v4
+      - name: Determine affected targets
+        id: affected
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "run-e2e=true" >> "$GITHUB_OUTPUT"
+            echo "run-dist=true" >> "$GITHUB_OUTPUT"
+            echo "Non-PR event (${{ github.event_name }}): running full suite."
+            exit 0
+          fi
+
+          E2E_PROJECTS=$(yarn exec nx show projects --affected --base="$NX_BASE" --head="$NX_HEAD" --with-target=test:e2e)
+          DIST_PROJECTS=$(yarn exec nx show projects --affected --base="$NX_BASE" --head="$NX_HEAD" --with-target=dist)
+
+          echo "Affected test:e2e projects: ${E2E_PROJECTS:-none}"
+          echo "Affected dist projects: ${DIST_PROJECTS:-none}"
+
+          if [ -n "$E2E_PROJECTS" ]; then
+            echo "run-e2e=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run-e2e=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ -n "$DIST_PROJECTS" ]; then
+            echo "run-dist=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run-dist=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build packages
-        run: yarn build
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            yarn exec nx affected -t build --base="$NX_BASE" --head="$NX_HEAD"
+          else
+            yarn build
+          fi
+      - name: Check build artifacts
+        id: check-artifacts
+        run: |
+          if compgen -G "packages/*/lib" > /dev/null || compgen -G "packages/*/dist" > /dev/null; then
+            echo "has-artifacts=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has-artifacts=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Upload build artifacts
+        if: steps.check-artifacts.outputs.has-artifacts == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: build-artifacts
@@ -33,7 +94,6 @@ jobs:
 
   check-format:
     name: Check format
-    needs: [build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,7 +103,6 @@ jobs:
 
   check-tokens:
     name: Check design tokens
-    needs: [build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -59,14 +118,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/setup-node-yarn
+      - name: Restore Nx cache
+        uses: actions/cache@v4
+        with:
+          path: .nx/cache
+          key: nx-cache-${{ runner.os }}-lint-${{ github.sha }}
+          restore-keys: |
+            nx-cache-${{ runner.os }}-lint-
+            nx-cache-${{ runner.os }}-
       - name: Download build artifacts
+        if: needs.build.outputs.has-artifacts == 'true'
         uses: actions/download-artifact@v4
         with:
           name: build-artifacts
           path: packages
       - name: Lint packages
-        run: yarn check-lint
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            yarn exec nx affected -t check-lint --base="${{ needs.build.outputs.nx-base }}" --head="${{ needs.build.outputs.nx-head }}"
+          else
+            yarn check-lint
+          fi
 
   check-types:
     name: Check types
@@ -74,14 +149,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/setup-node-yarn
+      - name: Restore Nx cache
+        uses: actions/cache@v4
+        with:
+          path: .nx/cache
+          key: nx-cache-${{ runner.os }}-types-${{ github.sha }}
+          restore-keys: |
+            nx-cache-${{ runner.os }}-types-
+            nx-cache-${{ runner.os }}-
       - name: Download build artifacts
+        if: needs.build.outputs.has-artifacts == 'true'
         uses: actions/download-artifact@v4
         with:
           name: build-artifacts
           path: packages
       - name: Type-check packages
-        run: yarn check-types
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            yarn exec nx affected -t check-types --base="${{ needs.build.outputs.nx-base }}" --head="${{ needs.build.outputs.nx-head }}"
+          else
+            yarn check-types
+          fi
 
   test:
     name: Test
@@ -89,8 +180,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/setup-node-yarn
+      - name: Restore Nx cache
+        uses: actions/cache@v4
+        with:
+          path: .nx/cache
+          key: nx-cache-${{ runner.os }}-test-${{ github.sha }}
+          restore-keys: |
+            nx-cache-${{ runner.os }}-test-
+            nx-cache-${{ runner.os }}-
       - name: Download build artifacts
+        if: needs.build.outputs.has-artifacts == 'true'
         uses: actions/download-artifact@v4
         with:
           name: build-artifacts
@@ -98,49 +200,97 @@ jobs:
       - name: Check test fixture sizes
         run: yarn check-fixtures
       - name: Run tests
-        run: yarn test
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            yarn exec nx affected -t test --base="${{ needs.build.outputs.nx-base }}" --head="${{ needs.build.outputs.nx-head }}"
+          else
+            yarn test
+          fi
 
   test-e2e:
     name: Test E2E (Web Audio)
     needs: [build]
     runs-on: ubuntu-latest
     steps:
+      - name: Skip unaffected E2E
+        if: needs.build.outputs.run-e2e != 'true'
+        run: |
+          echo "Skipping Web Audio E2E tests: @adahiya/raga-web-app is not affected."
       - uses: actions/checkout@v4
+        if: needs.build.outputs.run-e2e == 'true'
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/setup-node-yarn
+        if: needs.build.outputs.run-e2e == 'true'
       - name: Download build artifacts
+        if: needs.build.outputs.run-e2e == 'true' && needs.build.outputs.has-artifacts == 'true'
         uses: actions/download-artifact@v4
         with:
           name: build-artifacts
           path: packages
       - name: Cache Playwright browsers
+        if: needs.build.outputs.run-e2e == 'true'
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('packages/raga-web-app/package.json') }}
       - name: Install Playwright Chromium
+        if: needs.build.outputs.run-e2e == 'true'
         run: yarn workspace @adahiya/raga-web-app exec playwright install --with-deps chromium
       - name: Run Web Audio E2E tests
-        run: yarn test:e2e
+        if: needs.build.outputs.run-e2e == 'true'
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            yarn exec nx affected -t test:e2e --base="${{ needs.build.outputs.nx-base }}" --head="${{ needs.build.outputs.nx-head }}"
+          else
+            yarn test:e2e
+          fi
 
   dist:
     name: Dist
     needs: [build]
     runs-on: ubuntu-latest
     steps:
+      - name: Skip unaffected Dist
+        if: needs.build.outputs.run-dist != 'true'
+        run: |
+          echo "Skipping Dist: no distributable packages are affected."
       - uses: actions/checkout@v4
+        if: needs.build.outputs.run-dist == 'true'
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/setup-node-yarn
+        if: needs.build.outputs.run-dist == 'true'
+      - name: Restore Nx cache
+        if: needs.build.outputs.run-dist == 'true'
+        uses: actions/cache@v4
+        with:
+          path: .nx/cache
+          key: nx-cache-${{ runner.os }}-dist-${{ github.sha }}
+          restore-keys: |
+            nx-cache-${{ runner.os }}-dist-
+            nx-cache-${{ runner.os }}-
       - name: Download build artifacts
+        if: needs.build.outputs.run-dist == 'true' && needs.build.outputs.has-artifacts == 'true'
         uses: actions/download-artifact@v4
         with:
           name: build-artifacts
           path: packages
       - name: Install @electron-forge/maker-deb Linux dependencies
+        if: needs.build.outputs.run-dist == 'true'
         run: |
           sudo apt-get update -y
           sudo apt-get install -y dpkg fakeroot
       - name: Install Deno
+        if: needs.build.outputs.run-dist == 'true'
         uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
       - name: Build CLI and App distributions
-        run: yarn dist
+        if: needs.build.outputs.run-dist == 'true'
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            yarn exec nx affected -t dist --base="${{ needs.build.outputs.nx-base }}" --head="${{ needs.build.outputs.nx-head }}"
+          else
+            yarn dist
+          fi
