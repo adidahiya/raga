@@ -1,10 +1,20 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import type { AudioFileConverter } from "@adahiya/raga-lib";
+import { AudioFilesServerRoutes as ServerRoutes } from "@adahiya/raga-types";
 import { run } from "effection";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { type AudioFilesServer, startAudioFilesServer } from "./audioFilesServer.js";
 import { NativeLibraryStore } from "./db/libraryStore.js";
@@ -211,5 +221,157 @@ describe("always-on audioFilesServer", () => {
     expect(await r2.text()).toBe("FAKE_CONVERTED_MP3");
 
     store.close();
+  });
+});
+
+interface SyntheticFixturesModule {
+  generateClickTrack: (options: {
+    outputPath: string;
+    bpm: number;
+    durationSec?: number;
+    format?: "mp3" | "wav" | "aiff" | "flac";
+  }) => string;
+}
+
+const repoRoot = path.resolve(import.meta.dirname, "../../../..");
+const cc0AudioDir = path.join(repoRoot, "test-fixtures", "audio");
+
+async function loadSyntheticFixtures(): Promise<SyntheticFixturesModule> {
+  const modPath = pathToFileURL(path.join(repoRoot, "test-fixtures", "synthetic.mjs")).href;
+  return (await import(modPath)) as SyntheticFixturesModule;
+}
+
+describe("audioFilesServer (integration)", () => {
+  let workDir: string | undefined;
+  let rootFolder: string;
+  let convertedDir: string;
+  let aiffPath: string;
+  let server: AudioFilesServer | undefined;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    const synthetic = await loadSyntheticFixtures();
+    workDir = mkdtempSync(path.join(os.tmpdir(), "raga-server-test-"));
+    rootFolder = path.join(workDir, "library");
+    convertedDir = path.join(workDir, "converted");
+
+    aiffPath = synthetic.generateClickTrack({
+      outputPath: path.join(rootFolder, "click-120.aiff"),
+      bpm: 120,
+      durationSec: 2,
+      format: "aiff",
+    });
+
+    for (const filename of [
+      "synth-pop-4otf.mp3",
+      "ambient-ck61.flac",
+      "synth-hiphop-stem.m4a",
+      "synth-pop-4otf.wav",
+    ]) {
+      copyFileSync(path.join(cc0AudioDir, filename), path.join(rootFolder, filename));
+    }
+
+    const started = await run(() =>
+      startAudioFilesServer({
+        audioFilesRootFolder: rootFolder,
+        port: 0,
+        temporaryOutputDir: convertedDir,
+      }),
+    );
+
+    if (started === undefined) {
+      throw new Error("Failed to start audioFilesServer for integration test");
+    }
+
+    server = started;
+    baseUrl = `http://127.0.0.1:${server.port.toString()}`;
+  });
+
+  afterAll(async () => {
+    await server?.stop();
+    server?.converter.cleanup();
+    if (workDir !== undefined && existsSync(workDir)) {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it("responds to GET /ping with 200 pong", async () => {
+    const res = await fetch(`${baseUrl}${ServerRoutes.GET_PING}`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("pong");
+  });
+
+  it("serves committed CC0 audio clips across MP3, FLAC, M4A, and WAV formats", async () => {
+    for (const filename of [
+      "synth-pop-4otf.mp3",
+      "ambient-ck61.flac",
+      "synth-hiphop-stem.m4a",
+      "synth-pop-4otf.wav",
+    ]) {
+      const expectedSize = statSync(path.join(rootFolder, filename)).size;
+      const res = await fetch(`${baseUrl}/${filename}`);
+      expect(res.status).toBe(200);
+      const buf = new Uint8Array(await res.arrayBuffer());
+      expect(buf.byteLength).toBe(expectedSize);
+    }
+  });
+
+  it("supports HTTP Range requests (206 Partial Content) for audio streaming/seeking", async () => {
+    const expectedTotal = statSync(path.join(rootFolder, "synth-pop-4otf.mp3")).size;
+    const res = await fetch(`${baseUrl}/synth-pop-4otf.mp3`, {
+      headers: { Range: "bytes=0-1023" },
+    });
+
+    expect(res.status).toBe(206);
+    expect(res.headers.get("content-range")).toBe(`bytes 0-1023/${expectedTotal.toString()}`);
+    const chunk = new Uint8Array(await res.arrayBuffer());
+    expect(chunk.byteLength).toBe(1024);
+  });
+
+  it("converts AIFF via POST /convert-to-mp3, lists it, and serves converted MP3", async () => {
+    const convertRes = await fetch(`${baseUrl}${ServerRoutes.POST_CONVERT_TO_MP3}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        trackDefinition: {
+          "Track ID": 77,
+          "Persistent ID": "TRACK00000000077",
+          Location: pathToFileURL(aiffPath).href,
+        },
+      }),
+    });
+
+    expect(convertRes.status).toBe(200);
+    const convertedPath = await convertRes.text();
+    expect(existsSync(convertedPath)).toBe(true);
+    expect(convertedPath.endsWith(".mp3")).toBe(true);
+
+    const listRes = await fetch(`${baseUrl}${ServerRoutes.GET_ALL_CONVERTED_MP3S}`);
+    expect(listRes.status).toBe(200);
+    const allConverted = (await listRes.json()) as Record<string, string>;
+    expect(allConverted["77"]).toBe(convertedPath);
+
+    const fetchRes = await fetch(`${baseUrl}/converted/77`);
+    expect(fetchRes.status).toBe(200);
+    const mp3Bytes = new Uint8Array(await fetchRes.arrayBuffer());
+    expect(mp3Bytes.byteLength).toBeGreaterThan(1000);
+  });
+
+  it("returns 404 for missing converted MP3 and missing conversion input file", async () => {
+    const missingConverted = await fetch(`${baseUrl}/converted/999`);
+    expect(missingConverted.status).toBe(404);
+
+    const missingInput = await fetch(`${baseUrl}${ServerRoutes.POST_CONVERT_TO_MP3}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        trackDefinition: {
+          "Track ID": 999,
+          "Persistent ID": "TRACK00000000999",
+          Location: pathToFileURL(path.join(rootFolder, "does-not-exist.aiff")).href,
+        },
+      }),
+    });
+    expect(missingInput.status).toBe(404);
   });
 });
