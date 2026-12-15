@@ -4,6 +4,16 @@
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/index.js"
+    },
+    "./wantlist": {
+      "types": "./lib/wantlist/searchQuery.d.ts",
+      "import": "./lib/wantlist/searchQuery.js"
+    }
+  },
   "scripts": {
     "build": "tsc",
     "check-lint": "eslint .",

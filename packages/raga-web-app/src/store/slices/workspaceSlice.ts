@@ -5,7 +5,7 @@ import type { AppStoreSliceCreator } from "../zustandUtils";
  */
 export interface WorkspaceState {
   /** @default "tracks" */
-  workspaceMode: "tracks" | "export";
+  workspaceMode: "tracks" | "wantlist" | "export";
 }
 
 export interface WorkspaceActions {

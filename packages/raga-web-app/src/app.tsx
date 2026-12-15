@@ -11,6 +11,7 @@ import { useNativeLibrarySync } from "./hooks/useNativeLibrarySync";
 import { appStore } from "./store/appStore";
 import ExportView from "./views/export";
 import LibraryView from "./views/libraryView";
+import WantlistView from "./views/wantlist";
 
 interface AppProps {
   useMockData?: boolean;
@@ -62,7 +63,13 @@ export default function App({ useMockData = false }: AppProps) {
       <div className={styles.app}>
         <AppChrome />
         <LibraryLoader>
-          {workspaceMode === "tracks" ? <LibraryView /> : <ExportView />}
+          {workspaceMode === "tracks" ? (
+            <LibraryView />
+          ) : workspaceMode === "wantlist" ? (
+            <WantlistView />
+          ) : (
+            <ExportView />
+          )}
         </LibraryLoader>
         <GlobalHotkeysDialog />
       </div>

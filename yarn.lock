@@ -121,7 +121,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@adahiya/raga-lib@workspace:^, @adahiya/raga-lib@workspace:packages/raga-lib":
+"@adahiya/raga-lib@workspace:*, @adahiya/raga-lib@workspace:^, @adahiya/raga-lib@workspace:packages/raga-lib":
   version: 0.0.0-use.local
   resolution: "@adahiya/raga-lib@workspace:packages/raga-lib"
   dependencies:
@@ -157,6 +157,7 @@ __metadata:
   resolution: "@adahiya/raga-web-app@workspace:packages/raga-web-app"
   dependencies:
     "@adahiya/raga-design-system": "workspace:*"
+    "@adahiya/raga-lib": "workspace:*"
     "@adahiya/raga-types": "workspace:*"
     "@faker-js/faker": "npm:^9.8.0"
     "@glideapps/glide-data-grid": "npm:^6.0.3"

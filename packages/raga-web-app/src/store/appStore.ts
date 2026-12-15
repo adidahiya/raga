@@ -52,6 +52,11 @@ import {
   type UserSettingsState,
 } from "./slices/userSettingsSlice";
 import {
+  createWantlistSlice,
+  type WantlistActions,
+  type WantlistState,
+} from "./slices/wantlistSlice";
+import {
   createWatchedFoldersSlice,
   type WatchedFoldersActions,
   type WatchedFoldersState,
@@ -67,6 +72,7 @@ import { createSelectors } from "./zustandUtils";
 export type AppState = AudioFilesServerState &
   LibraryState &
   NativeLibraryState &
+  WantlistState &
   WatchedFoldersState &
   InspectorState &
   AudioAnalyzerState &
@@ -81,6 +87,7 @@ export type AppState = AudioFilesServerState &
 export type AppActions = AudioFilesServerActions &
   LibraryActions &
   NativeLibraryActions &
+  WantlistActions &
   WatchedFoldersActions &
   InspectorActions &
   AudioAnalyzerActions &
@@ -102,6 +109,7 @@ export const useAppStore = create<AppStore>()(
       ...createAudioFilesServerSlice(...args),
       ...createLibrarySlice(...args),
       ...createNativeLibrarySlice(...args),
+      ...createWantlistSlice(...args),
       ...createWatchedFoldersSlice(...args),
       ...createInspectorSlice(...args),
       ...createAudioAnalyzerSlice(...args),
