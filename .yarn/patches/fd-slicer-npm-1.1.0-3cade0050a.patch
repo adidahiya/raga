@@ -1,0 +1,49 @@
+diff --git a/index.js b/index.js
+index 65d32a3ecb7d22329f5465cb2ef127f70e54be43..aa1b4b424186f403bfff77358004e9a7d42e3781 100644
+--- a/index.js
++++ b/index.js
+@@ -88,30 +88,31 @@ function ReadStream(context, options) {
+   this.endOffset = options.end;
+   this.pos = this.start;
+   this.destroyed = false;
++  this._eof = false;
+ }
+ 
+ ReadStream.prototype._read = function(n) {
+   var self = this;
+-  if (self.destroyed) return;
++  if (self.destroyed || self._eof) return;
+ 
+   var toRead = Math.min(self._readableState.highWaterMark, n);
+   if (self.endOffset != null) {
+     toRead = Math.min(toRead, self.endOffset - self.pos);
+   }
+   if (toRead <= 0) {
+-    self.destroyed = true;
++    self._eof = true;
+     self.push(null);
+     self.context.unref();
+     return;
+   }
+   self.context.pend.go(function(cb) {
+-    if (self.destroyed) return cb();
++    if (self.destroyed || self._eof) return cb();
+     var buffer = new Buffer(toRead);
+     fs.read(self.context.fd, buffer, 0, toRead, self.pos, function(err, bytesRead) {
+       if (err) {
+         self.destroy(err);
+       } else if (bytesRead === 0) {
+-        self.destroyed = true;
++        self._eof = true;
+         self.push(null);
+         self.context.unref();
+       } else {
+@@ -124,7 +125,7 @@ ReadStream.prototype._read = function(n) {
+ };
+ 
+ ReadStream.prototype.destroy = function(err) {
+-  if (this.destroyed) return;
++  if (this.destroyed || this._eof) return;
+   err = err || new Error("stream destroyed");
+   this.destroyed = true;
+   this.emit('error', err);
