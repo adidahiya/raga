@@ -1,6 +1,5 @@
 import "@glideapps/glide-data-grid/dist/index.css";
 
-import { Button } from "@adahiya/raga-design-system";
 import {
   type NativePlaylist,
   type NativeTrack,
@@ -609,7 +608,6 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
 
   // Column definitions & native collection state
   const showTrackTableThumbnails = appStore.use.showTrackTableThumbnails();
-  const setShowTrackTableThumbnails = appStore.use.setShowTrackTableThumbnails();
   const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
   const selectedCollectionId = appStore.use.selectedCollectionId();
   const playlistsById = appStore.use.playlistsById();
@@ -1098,16 +1096,6 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
               {filteredTrackDefNodes.nodes.length === 1 ? "track" : "tracks"})
             </span>
           </span>
-          <Button
-            size="sm"
-            variant={showTrackTableThumbnails ? "secondary" : "ghost"}
-            aria-label="Toggle track thumbnails"
-            onClick={() => {
-              setShowTrackTableThumbnails(!showTrackTableThumbnails);
-            }}
-          >
-            {showTrackTableThumbnails ? "Art: On" : "Art: Off"}
-          </Button>
         </div>
       )}
       <TrackTableFilterBar

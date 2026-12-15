@@ -7,6 +7,7 @@ import {
   PopoverTrigger,
   SegmentedControl,
   Separator,
+  Switch,
 } from "@adahiya/raga-design-system";
 import { type ChangeEvent, useCallback, useState } from "react";
 import { IoCheckmark, IoChevronDown, IoClose, IoSettingsOutline } from "react-icons/io5";
@@ -34,6 +35,10 @@ export default function UserSettingsDropdown() {
           <Separator orientation="horizontal" />
           <div className="px-3.5 py-3">
             <ThemeFormGroup />
+          </div>
+          <Separator orientation="horizontal" />
+          <div className="px-3.5 py-3">
+            <TrackTableArtFormGroup />
           </div>
         </div>
       </PopoverContent>
@@ -128,6 +133,33 @@ function ThemeFormGroup() {
         onChange={handleValueChange}
         data={THEME_OPTIONS}
         value={userThemePreference}
+      />
+    </div>
+  );
+}
+
+function TrackTableArtFormGroup() {
+  const showTrackTableThumbnails = appStore.use.showTrackTableThumbnails();
+  const setShowTrackTableThumbnails = appStore.use.setShowTrackTableThumbnails();
+  const handleCheckedChange = useCallback(
+    (checked: boolean) => {
+      setShowTrackTableThumbnails(checked);
+    },
+    [setShowTrackTableThumbnails],
+  );
+
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-col gap-0.5">
+        <span className="text-body-sm font-medium text-text-primary">Album art in table</span>
+        <span className="text-caption text-text-muted">
+          Show spanning covers beside grouped tracks
+        </span>
+      </div>
+      <Switch
+        aria-label="Toggle album art in track table"
+        checked={showTrackTableThumbnails}
+        onCheckedChange={handleCheckedChange}
       />
     </div>
   );

@@ -13,7 +13,7 @@ export interface UserSettingsState {
   userThemePreference: UserThemePreference;
   previouslyUsedLibraries: Set<PreviouslyUsedLibrary>;
   userEmail: string | undefined;
-  /** Whether optional 24px album-art thumbnails render in the track table (default false) */
+  /** Whether spanning album art renders in the track table (default true) */
   showTrackTableThumbnails: boolean;
 }
 
@@ -37,7 +37,7 @@ export const createUserSettingsSlice: AppStoreSliceCreator<
 
   userEmail: undefined,
 
-  showTrackTableThumbnails: false,
+  showTrackTableThumbnails: true,
 
   setUserThemePreference: (pref) => {
     set({ userThemePreference: pref });
