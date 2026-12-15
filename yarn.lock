@@ -8016,12 +8016,21 @@ __metadata:
   languageName: node
   linkType: hard
 
-"fd-slicer@npm:~1.1.0":
+"fd-slicer@npm:1.1.0":
   version: 1.1.0
   resolution: "fd-slicer@npm:1.1.0"
   dependencies:
     pend: "npm:~1.2.0"
   checksum: 10/db3e34fa483b5873b73f248e818f8a8b59a6427fd8b1436cd439c195fdf11e8659419404826059a642b57d18075c856d06d6a50a1413b714f12f833a9341ead3
+  languageName: node
+  linkType: hard
+
+"fd-slicer@patch:fd-slicer@npm%3A1.1.0#~/.yarn/patches/fd-slicer-npm-1.1.0-3cade0050a.patch":
+  version: 1.1.0
+  resolution: "fd-slicer@patch:fd-slicer@npm%3A1.1.0#~/.yarn/patches/fd-slicer-npm-1.1.0-3cade0050a.patch::version=1.1.0&hash=dd1c5f"
+  dependencies:
+    pend: "npm:~1.2.0"
+  checksum: 10/eabaaf44b95ff73d908620a8c0b8a8270ad737ea8d9df9307f6634a35bc0097d33560456f0346cb508919a9688fa0ff72631af2e0b66be30b7d752f872207972
   languageName: node
   linkType: hard
 
