@@ -1,12 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 
-import {
-  canonicalizeGenre,
-  formatFromExtension,
-  normalizeSearchText,
-  resolveVolumePath,
-  toLocationKey,
-} from "@adahiya/raga-lib";
+import { formatFromExtension, resolveVolumePath, toLocationKey } from "@adahiya/raga-lib";
 import type { TrackTagPatch, TrackTagWriteError } from "@adahiya/raga-types";
 import {
   File as TaglibFile,
@@ -208,6 +202,7 @@ function buildFullPatchFromRow(row: TrackRow, overlay?: TrackTagPatch): TrackTag
   };
 }
 
+<<<<<<< HEAD
 function buildPatchFromRowFields(
   row: TrackRow,
   fields: readonly TrackTagField[],
@@ -292,6 +287,8 @@ function computeNormalizedColumns(fields: {
   };
 }
 
+=======
+>>>>>>> 916c9dc (refactor(raga-app): use SQLite named params and consolidate TrackRepository mutations)
 function yieldEventLoop(): Promise<void> {
   return new Promise((resolve) => {
     setImmediate(resolve);
@@ -339,15 +336,6 @@ export async function updateTrackTags(
     const now = new Date().toISOString();
     const isOnline = volumeStatus.isVolumeOnline(row.volume_path);
     const nextGenre = merged.genre ?? "";
-    const norm = computeNormalizedColumns({
-      title: merged.title ?? "",
-      artist: merged.artist ?? "",
-      album: merged.album ?? "",
-      albumArtist: merged.albumArtist ?? "",
-      genre: nextGenre,
-      grouping: merged.grouping ?? "",
-      comments: merged.comments ?? "",
-    });
 
     const diskPatch = stripNonDiskWritableFields(row.format, options.patch);
     const hasDiskChanges = hasDefinedPatchFields(diskPatch);
@@ -358,41 +346,23 @@ export async function updateTrackTags(
       const nextTagsDirtyFields = markDirty
         ? mergeDirtyFields(row.tags_dirty_fields, row.tags_dirty, diskPatch)
         : row.tags_dirty_fields;
-      store.db
-        .prepare(
-          `UPDATE tracks
-           SET title = ?, artist = ?, album = ?, album_artist = ?, genre = ?,
-               grouping = ?, comments = ?, year = ?, track_number = ?, bpm = ?, rating = ?,
-               tags_dirty = ?, tags_dirty_fields = ?,
-               norm_title = ?, norm_artist = ?, norm_album = ?, norm_album_artist = ?,
-               norm_genre = ?, norm_grouping = ?, norm_comments = ?,
-               date_modified = ?
-           WHERE id = ?`,
-        )
-        .run(
-          merged.title ?? "",
-          merged.artist ?? "",
-          merged.album ?? "",
-          merged.albumArtist ?? "",
-          nextGenre,
-          merged.grouping ?? "",
-          merged.comments ?? "",
-          merged.year ?? null,
-          merged.trackNumber ?? null,
-          merged.bpm ?? null,
-          merged.rating ?? 0,
-          nextTagsDirty,
-          nextTagsDirtyFields,
-          norm.normTitle,
-          norm.normArtist,
-          norm.normAlbum,
-          norm.normAlbumArtist,
-          norm.normGenre,
-          norm.normGrouping,
-          norm.normComments,
-          now,
-          trackId,
-        );
+      store.tracks.updateTags({
+        id: trackId,
+        title: merged.title ?? "",
+        artist: merged.artist ?? "",
+        album: merged.album ?? "",
+        albumArtist: merged.albumArtist ?? "",
+        genre: nextGenre,
+        grouping: merged.grouping ?? "",
+        comments: merged.comments ?? "",
+        year: merged.year ?? null,
+        trackNumber: merged.trackNumber ?? null,
+        bpm: merged.bpm ?? null,
+        rating: merged.rating ?? 0,
+        tagsDirty: nextTagsDirty,
+        tagsDirtyFields: nextTagsDirtyFields,
+        dateModified: now,
+      });
       options.onTrackCommitted?.(trackId);
       completed += 1;
       options.onProgress?.({ completed, total, failed: errors.length });
@@ -410,40 +380,24 @@ export async function updateTrackTags(
         ? Math.trunc(statSync(row.location).mtimeMs)
         : row.file_mtime_ms;
 
-      store.db
-        .prepare(
-          `UPDATE tracks
-           SET title = ?, artist = ?, album = ?, album_artist = ?, genre = ?,
-               grouping = ?, comments = ?, year = ?, track_number = ?, bpm = ?, rating = ?,
-               tags_dirty = 0, tags_dirty_fields = NULL, file_mtime_ms = ?,
-               norm_title = ?, norm_artist = ?, norm_album = ?, norm_album_artist = ?,
-               norm_genre = ?, norm_grouping = ?, norm_comments = ?,
-               date_modified = ?
-           WHERE id = ?`,
-        )
-        .run(
-          merged.title ?? "",
-          merged.artist ?? "",
-          merged.album ?? "",
-          merged.albumArtist ?? "",
-          nextGenre,
-          merged.grouping ?? "",
-          merged.comments ?? "",
-          merged.year ?? null,
-          merged.trackNumber ?? null,
-          merged.bpm ?? null,
-          merged.rating ?? 0,
-          mtimeMs,
-          norm.normTitle,
-          norm.normArtist,
-          norm.normAlbum,
-          norm.normAlbumArtist,
-          norm.normGenre,
-          norm.normGrouping,
-          norm.normComments,
-          now,
-          trackId,
-        );
+      store.tracks.updateTags({
+        id: trackId,
+        title: merged.title ?? "",
+        artist: merged.artist ?? "",
+        album: merged.album ?? "",
+        albumArtist: merged.albumArtist ?? "",
+        genre: nextGenre,
+        grouping: merged.grouping ?? "",
+        comments: merged.comments ?? "",
+        year: merged.year ?? null,
+        trackNumber: merged.trackNumber ?? null,
+        bpm: merged.bpm ?? null,
+        rating: merged.rating ?? 0,
+        tagsDirty: 0,
+        tagsDirtyFields: null,
+        fileMtimeMs: mtimeMs,
+        dateModified: now,
+      });
       options.onTrackCommitted?.(trackId);
     } catch (err) {
       errors.push({
@@ -496,11 +450,7 @@ export async function flushDirtyTagsForVolumes(
       const mtimeMs = existsSync(row.location)
         ? Math.trunc(statSync(row.location).mtimeMs)
         : row.file_mtime_ms;
-      store.db
-        .prepare(
-          "UPDATE tracks SET tags_dirty = 0, tags_dirty_fields = NULL, file_mtime_ms = ? WHERE id = ?",
-        )
-        .run(mtimeMs, row.id);
+      store.tracks.markTagsClean(row.id, mtimeMs);
       flushedCount += 1;
       options.onTrackCommitted?.(row.id);
     } catch (err) {
@@ -533,17 +483,13 @@ export function removeTracksFromLibrary(
     const deletePlaylistMembershipStmt = store.db.prepare(
       "DELETE FROM playlist_tracks WHERE track_id = ?",
     );
-    const tombstoneStmt = store.db.prepare(
-      "UPDATE tracks SET excluded = 1 WHERE id = ? AND excluded = 0",
-    );
 
     for (const trackId of trackIds) {
       for (const row of findPlaylistsStmt.all(trackId)) {
         affectedPlaylistIds.add(row.playlist_id);
       }
       deletePlaylistMembershipStmt.run(trackId);
-      const res = tombstoneStmt.run(trackId);
-      removedCount += Number(res.changes);
+      removedCount += store.tracks.tombstone(trackId);
     }
   });
 
@@ -559,12 +505,8 @@ export function restoreTracksToLibrary(
 ): { restoredCount: number } {
   let restoredCount = 0;
   store.db.transaction(() => {
-    const restoreStmt = store.db.prepare(
-      "UPDATE tracks SET excluded = 0 WHERE id = ? AND excluded = 1",
-    );
     for (const trackId of trackIds) {
-      const res = restoreStmt.run(trackId);
-      restoredCount += Number(res.changes);
+      restoredCount += store.tracks.restore(trackId);
     }
   });
   return { restoredCount };
@@ -594,23 +536,15 @@ export async function relinkTrackFile(
   const stats = existsSync(options.newFilepath) ? statSync(options.newFilepath) : null;
   const now = new Date().toISOString();
 
-  store.db
-    .prepare(
-      `UPDATE tracks
-       SET location = ?, location_key = ?, volume_path = ?, swinsian_location_url = NULL,
-           file_status = 'ok', file_size = COALESCE(?, file_size),
-           file_mtime_ms = COALESCE(?, file_mtime_ms), date_modified = ?
-       WHERE id = ?`,
-    )
-    .run(
-      options.newFilepath,
-      locationKey,
-      volumePath,
-      stats?.size ?? null,
-      stats !== null ? Math.trunc(stats.mtimeMs) : null,
-      now,
-      options.trackId,
-    );
+  store.tracks.relinkLocation({
+    id: options.trackId,
+    location: options.newFilepath,
+    locationKey,
+    volumePath,
+    fileSize: stats?.size ?? null,
+    fileMtimeMs: stats !== null ? Math.trunc(stats.mtimeMs) : null,
+    dateModified: now,
+  });
 
   if (row.tags_dirty === 1 && volumeStatus.isVolumeOnline(volumePath)) {
     const writer = options.fileTagWriter ?? writeTrackTagsToDisk;
@@ -620,10 +554,10 @@ export async function relinkTrackFile(
       await writer(options.newFilepath, patchToWrite, options.userEmail);
     }
     const afterStats = existsSync(options.newFilepath) ? statSync(options.newFilepath) : null;
-    store.db
-      .prepare(
-        "UPDATE tracks SET tags_dirty = 0, tags_dirty_fields = NULL, file_mtime_ms = COALESCE(?, file_mtime_ms) WHERE id = ?",
-      )
-      .run(afterStats !== null ? Math.trunc(afterStats.mtimeMs) : null, options.trackId);
+    store.tracks.markTagsClean(
+      options.trackId,
+      afterStats !== null ? Math.trunc(afterStats.mtimeMs) : null,
+      true,
+    );
   }
 }

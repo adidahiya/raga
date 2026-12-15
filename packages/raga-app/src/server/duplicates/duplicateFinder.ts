@@ -172,7 +172,6 @@ export function mergeDuplicates(
       "INSERT OR IGNORE INTO playlist_tracks (playlist_id, track_id, position, added_at) VALUES (?, ?, ?, ?)",
     );
     const deletePlaylistStmt = store.db.prepare("DELETE FROM playlist_tracks WHERE track_id = ?");
-    const tombstoneStmt = store.db.prepare("UPDATE tracks SET excluded = 1 WHERE id = ?");
 
     for (const dropId of uniqueDrops) {
       const row = store.getTrackRowById(dropId);
@@ -192,15 +191,18 @@ export function mergeDuplicates(
       }
 
       deletePlaylistStmt.run(dropId);
-      tombstoneStmt.run(dropId);
+      store.tracks.tombstone(dropId);
       tombstonedTrackIds.push(dropId);
       droppedFilePaths.push(row.location);
     }
 
     if (tombstonedTrackIds.length > 0) {
-      store.db
-        .prepare("UPDATE tracks SET rating = ?, play_count = ?, date_modified = ? WHERE id = ?")
-        .run(maxRating, totalPlays, new Date().toISOString(), input.keepTrackId);
+      store.tracks.updateStats({
+        id: input.keepTrackId,
+        rating: maxRating,
+        playCount: totalPlays,
+        dateModified: new Date().toISOString(),
+      });
     }
   });
 

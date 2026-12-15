@@ -22,6 +22,7 @@ import type {
 
 import { type DatabaseAdapter, openSqliteDatabase } from "./adapter.js";
 import { runMigrations } from "./migrations.js";
+import { TrackRepository } from "./trackRepository.js";
 
 export const APP_META_KEYS = {
   LIBRARY_PERSISTENT_ID: "library_persistent_id",
@@ -222,6 +223,7 @@ export function generatePersistentIdHex(): string {
 
 export class NativeLibraryStore {
   readonly db: DatabaseAdapter;
+  readonly tracks: TrackRepository;
   readonly dbPath: string;
   readonly backupsDir: string | null;
   readonly schemaVersion: number;
@@ -237,6 +239,7 @@ export class NativeLibraryStore {
 
     this.db = openSqliteDatabase(options.dbPath);
     this.schemaVersion = runMigrations(this.db);
+    this.tracks = new TrackRepository(this.db);
   }
 
   close(): void {

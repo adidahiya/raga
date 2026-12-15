@@ -5,7 +5,6 @@ import path from "node:path";
 import {
   canonicalizeGenre,
   formatFromExtension,
-  normalizeSearchText,
   resolveVolumePath,
   toLocationKey,
 } from "@adahiya/raga-lib";
@@ -364,59 +363,39 @@ export async function reconcileScope(
       if (mtimeChanged && existing.tags_dirty === 0) {
         const meta = await readMetadata(diskFile.filePath);
         const canonicalGenre = canonicalizeGenre(meta.genre);
-        store.db
-          .prepare(
-            `UPDATE tracks
-             SET watched_folder_id = ?, file_status = 'ok', file_size = ?, file_mtime_ms = ?, file_ino = ?,
-                 format = ?, codec = ?, bitrate = ?, sample_rate = ?, bit_depth = ?, duration_ms = ?,
-                 title = ?, artist = ?, album = ?, album_artist = ?, genre = ?, grouping = ?, comments = ?,
-                 year = ?, track_number = ?, bpm = ?,
-                 norm_title = ?, norm_artist = ?, norm_album = ?, norm_album_artist = ?,
-                 norm_genre = ?, norm_grouping = ?, norm_comments = ?,
-                 date_modified = ?
-             WHERE id = ?`,
-          )
-          .run(
-            diskFile.watchedFolderId,
-            diskFile.fileSize,
-            diskFile.fileMtimeMs,
-            diskFile.fileIno,
-            diskFile.format,
-            meta.codec,
-            meta.bitrate,
-            meta.sampleRate,
-            meta.bitDepth,
-            meta.durationMs,
-            meta.title,
-            meta.artist,
-            meta.album,
-            meta.albumArtist,
-            canonicalGenre.display,
-            meta.grouping,
-            meta.comments,
-            meta.year,
-            meta.trackNumber,
-            meta.bpm,
-            normalizeSearchText(meta.title),
-            normalizeSearchText(meta.artist),
-            normalizeSearchText(meta.album),
-            normalizeSearchText(meta.albumArtist),
-            canonicalGenre.normalized,
-            normalizeSearchText(meta.grouping),
-            normalizeSearchText(meta.comments),
-            now,
-            existing.id,
-          );
+        store.tracks.updateFromDiskMetadata({
+          id: existing.id,
+          watchedFolderId: diskFile.watchedFolderId,
+          fileSize: diskFile.fileSize,
+          fileMtimeMs: diskFile.fileMtimeMs,
+          fileIno: diskFile.fileIno,
+          format: diskFile.format,
+          codec: meta.codec,
+          bitrate: meta.bitrate,
+          sampleRate: meta.sampleRate,
+          bitDepth: meta.bitDepth,
+          durationMs: meta.durationMs,
+          title: meta.title,
+          artist: meta.artist,
+          album: meta.album,
+          albumArtist: meta.albumArtist,
+          genre: canonicalGenre.display,
+          grouping: meta.grouping,
+          comments: meta.comments,
+          year: meta.year,
+          trackNumber: meta.trackNumber,
+          bpm: meta.bpm,
+          dateModified: now,
+        });
         result.updatedCount += 1;
         options.onTrackCommitted?.(existing.id);
       } else if (needsStatusOrInoUpdate) {
-        store.db
-          .prepare(
-            `UPDATE tracks
-             SET watched_folder_id = ?, file_status = 'ok', file_size = ?, file_ino = ?
-             WHERE id = ?`,
-          )
-          .run(diskFile.watchedFolderId, diskFile.fileSize, diskFile.fileIno, existing.id);
+        store.tracks.updateFileStatusAndInode({
+          id: existing.id,
+          watchedFolderId: diskFile.watchedFolderId,
+          fileSize: diskFile.fileSize,
+          fileIno: diskFile.fileIno,
+        });
         result.updatedCount += 1;
         options.onTrackCommitted?.(existing.id);
       }
@@ -428,22 +407,15 @@ export async function reconcileScope(
     const movedRow = vanishedByVolumeIno.get(inoKey);
     if (movedRow !== undefined && !matchedVanishedIds.has(movedRow.id)) {
       matchedVanishedIds.add(movedRow.id);
-      store.db
-        .prepare(
-          `UPDATE tracks
-           SET location = ?, location_key = ?, volume_path = ?, watched_folder_id = ?,
-               swinsian_location_url = NULL, file_status = 'ok', file_size = ?, file_mtime_ms = ?
-           WHERE id = ?`,
-        )
-        .run(
-          diskFile.filePath,
-          diskFile.locationKey,
-          diskFile.volumePath,
-          diskFile.watchedFolderId,
-          diskFile.fileSize,
-          diskFile.fileMtimeMs,
-          movedRow.id,
-        );
+      store.tracks.moveLocation({
+        id: movedRow.id,
+        location: diskFile.filePath,
+        locationKey: diskFile.locationKey,
+        volumePath: diskFile.volumePath,
+        watchedFolderId: diskFile.watchedFolderId,
+        fileSize: diskFile.fileSize,
+        fileMtimeMs: diskFile.fileMtimeMs,
+      });
       result.movedCount += 1;
       if (movedRow.excluded === 0) {
         options.onTrackCommitted?.(movedRow.id);
@@ -456,56 +428,35 @@ export async function reconcileScope(
     const canonicalGenre = canonicalizeGenre(meta.genre);
     const persistentId = crypto.randomBytes(8).toString("hex");
 
-    const inserted = store.db
-      .prepare(
-        `INSERT INTO tracks (
-          persistent_id, location, location_key, volume_path, watched_folder_id,
-          file_status, file_size, file_mtime_ms, file_ino, format,
-          codec, bitrate, sample_rate, bit_depth, duration_ms,
-          title, artist, album, album_artist, genre, grouping, comments,
-          year, track_number, bpm, rating,
-          date_added, date_modified,
-          norm_title, norm_artist, norm_album, norm_album_artist,
-          norm_genre, norm_grouping, norm_comments
-        ) VALUES (?, ?, ?, ?, ?, 'ok', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        persistentId,
-        diskFile.filePath,
-        diskFile.locationKey,
-        diskFile.volumePath,
-        diskFile.watchedFolderId,
-        diskFile.fileSize,
-        diskFile.fileMtimeMs,
-        diskFile.fileIno,
-        diskFile.format,
-        meta.codec,
-        meta.bitrate,
-        meta.sampleRate,
-        meta.bitDepth,
-        meta.durationMs,
-        meta.title,
-        meta.artist,
-        meta.album,
-        meta.albumArtist,
-        canonicalGenre.display,
-        meta.grouping,
-        meta.comments,
-        meta.year,
-        meta.trackNumber,
-        meta.bpm,
-        meta.rating,
-        now,
-        now,
-        normalizeSearchText(meta.title),
-        normalizeSearchText(meta.artist),
-        normalizeSearchText(meta.album),
-        normalizeSearchText(meta.albumArtist),
-        canonicalGenre.normalized,
-        normalizeSearchText(meta.grouping),
-        normalizeSearchText(meta.comments),
-      );
-    const newTrackId = Number(inserted.lastInsertRowid);
+    const newTrackId = store.tracks.insertDiscoveredTrack({
+      persistentId,
+      location: diskFile.filePath,
+      locationKey: diskFile.locationKey,
+      volumePath: diskFile.volumePath,
+      watchedFolderId: diskFile.watchedFolderId,
+      fileSize: diskFile.fileSize,
+      fileMtimeMs: diskFile.fileMtimeMs,
+      fileIno: diskFile.fileIno,
+      format: diskFile.format,
+      codec: meta.codec,
+      bitrate: meta.bitrate,
+      sampleRate: meta.sampleRate,
+      bitDepth: meta.bitDepth,
+      durationMs: meta.durationMs,
+      title: meta.title,
+      artist: meta.artist,
+      album: meta.album,
+      albumArtist: meta.albumArtist,
+      genre: canonicalGenre.display,
+      grouping: meta.grouping,
+      comments: meta.comments,
+      year: meta.year,
+      trackNumber: meta.trackNumber,
+      bpm: meta.bpm,
+      rating: meta.rating,
+      dateAdded: now,
+      dateModified: now,
+    });
     result.ingestedCount += 1;
     options.onTrackCommitted?.(newTrackId);
   }
@@ -549,9 +500,8 @@ export async function reconcileScope(
         result.circuitBreakerTrippedFolderIds.push(folder.id);
       } else {
         store.db.transaction(() => {
-          const stmt = store.db.prepare("UPDATE tracks SET file_status = 'missing' WHERE id = ?");
           for (const row of vanishedUnmatched) {
-            stmt.run(row.id);
+            store.tracks.markMissing(row.id);
           }
         });
         for (const row of vanishedUnmatched) {
@@ -615,9 +565,15 @@ export function addWatchedFolder(
   const res = store.db
     .prepare(
       `INSERT INTO watched_folders (path, location_key, volume_path, label, enabled, created_at)
-       VALUES (?, ?, ?, ?, 1, ?)`,
+       VALUES ($path, $locationKey, $volumePath, $label, 1, $createdAt)`,
     )
-    .run(normalizedPath, locationKey, volumePath, label, now);
+    .run({
+      $path: normalizedPath,
+      $locationKey: locationKey,
+      $volumePath: volumePath,
+      $label: label,
+      $createdAt: now,
+    });
 
   const folderId = Number(res.lastInsertRowid);
   const folder = store.getWatchedFolders().find((f) => f.id === folderId)!;
@@ -644,15 +600,9 @@ export function removeWatchedFolder(
           "DELETE FROM playlist_tracks WHERE track_id IN (SELECT id FROM tracks WHERE watched_folder_id = ?)",
         )
         .run(input.folderId);
-      store.db
-        .prepare(
-          "UPDATE tracks SET excluded = 1, watched_folder_id = NULL WHERE watched_folder_id = ?",
-        )
-        .run(input.folderId);
+      store.tracks.tombstoneByWatchedFolder(input.folderId);
     } else {
-      store.db
-        .prepare("UPDATE tracks SET watched_folder_id = NULL WHERE watched_folder_id = ?")
-        .run(input.folderId);
+      store.tracks.clearWatchedFolder(input.folderId);
     }
     store.db.prepare("DELETE FROM watched_folders WHERE id = ?").run(input.folderId);
   });

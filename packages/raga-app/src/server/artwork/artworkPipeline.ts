@@ -235,11 +235,8 @@ export async function attachSidecarArtworkIfEligible(
 
   const updatedTrackIds: number[] = [];
   store.db.transaction(() => {
-    const stmt = store.db.prepare(
-      "UPDATE tracks SET artwork_hash = ?, artwork_source = 'sidecar' WHERE id = ?",
-    );
     for (const row of eligibleTracks) {
-      stmt.run(hash, row.id);
+      store.tracks.setArtwork({ id: row.id, artworkHash: hash, artworkSource: "sidecar" });
       updatedTrackIds.push(row.id);
     }
   });
@@ -311,13 +308,13 @@ export async function replaceTrackArtwork(
   }
 
   const now = new Date().toISOString();
-  store.db
-    .prepare(
-      `UPDATE tracks
-       SET artwork_hash = ?, artwork_source = 'embedded', file_mtime_ms = ?, file_size = ?, date_modified = ?
-       WHERE id = ?`,
-    )
-    .run(artworkHash, nextMtimeMs, nextFileSize, now, options.trackId);
+  store.tracks.updateEmbeddedArtwork({
+    id: options.trackId,
+    artworkHash,
+    fileMtimeMs: nextMtimeMs,
+    fileSize: nextFileSize,
+    dateModified: now,
+  });
 
   return { artworkHash };
 }
@@ -430,9 +427,7 @@ export async function resolveOrExtractTrackArtwork(
       imageBytes: extracted.imageBytes,
       resizeToWebp: options.resizeToWebp,
     });
-    store.db
-      .prepare("UPDATE tracks SET artwork_hash = ?, artwork_source = ? WHERE id = ?")
-      .run(hash, source, row.id);
+    store.tracks.setArtwork({ id: row.id, artworkHash: hash, artworkSource: source });
     const cachedPath = path.join(options.artworkDir, options.size, `${hash}.webp`);
     if (existsSync(cachedPath)) {
       return {
