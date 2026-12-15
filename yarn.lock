@@ -8224,10 +8224,10 @@ __metadata:
 
 "fd-slicer@patch:fd-slicer@npm%3A1.1.0#~/.yarn/patches/fd-slicer-npm-1.1.0-3cade0050a.patch":
   version: 1.1.0
-  resolution: "fd-slicer@patch:fd-slicer@npm%3A1.1.0#~/.yarn/patches/fd-slicer-npm-1.1.0-3cade0050a.patch::version=1.1.0&hash=dd1c5f"
+  resolution: "fd-slicer@patch:fd-slicer@npm%3A1.1.0#~/.yarn/patches/fd-slicer-npm-1.1.0-3cade0050a.patch::version=1.1.0&hash=f6d88b"
   dependencies:
     pend: "npm:~1.2.0"
-  checksum: 10/eabaaf44b95ff73d908620a8c0b8a8270ad737ea8d9df9307f6634a35bc0097d33560456f0346cb508919a9688fa0ff72631af2e0b66be30b7d752f872207972
+  checksum: 10/a1ba4102f94683cc9c25b660f77d7015a9bd552811a1ff400b11e40ca6624c4048e67bc12aaff040252490506222b7302782a811a4a7c0546559adcbe8a06d72
   languageName: node
   linkType: hard
 
