@@ -1,5 +1,5 @@
 diff --git a/index.js b/index.js
-index 65d32a3ecb7d22329f5465cb2ef127f70e54be43..aa1b4b424186f403bfff77358004e9a7d42e3781 100644
+index 65d32a3ecb7d22329f5465cb2ef127f70e54be43..44010174f5f1f19eea66394d4a8f1d5e75415fd9 100644
 --- a/index.js
 +++ b/index.js
 @@ -88,30 +88,31 @@ function ReadStream(context, options) {
@@ -38,12 +38,21 @@ index 65d32a3ecb7d22329f5465cb2ef127f70e54be43..aa1b4b424186f403bfff77358004e9a7
          self.push(null);
          self.context.unref();
        } else {
-@@ -124,7 +125,7 @@ ReadStream.prototype._read = function(n) {
+@@ -123,12 +124,13 @@ ReadStream.prototype._read = function(n) {
+   });
  };
  
- ReadStream.prototype.destroy = function(err) {
+-ReadStream.prototype.destroy = function(err) {
 -  if (this.destroyed) return;
-+  if (this.destroyed || this._eof) return;
++ReadStream.prototype.destroy = function(err, cb) {
++  if (this.destroyed || this._eof) {
++    return Readable.prototype.destroy.call(this, err, cb);
++  }
    err = err || new Error("stream destroyed");
-   this.destroyed = true;
-   this.emit('error', err);
+-  this.destroyed = true;
+-  this.emit('error', err);
+   this.context.unref();
++  return Readable.prototype.destroy.call(this, err, cb);
+ };
+ 
+ util.inherits(WriteStream, Writable);
