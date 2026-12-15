@@ -38,8 +38,7 @@ export function useNativeLibrarySync() {
     void store.loadWantlistSnapshot();
 
     const api = (typeof window !== "undefined" ? window.api : undefined) as
-      | EventBridgeApi
-      | undefined;
+      EventBridgeApi | undefined;
     if (api?.handle === undefined || api.removeHandler === undefined) {
       return;
     }

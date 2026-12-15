@@ -14,7 +14,6 @@ import {
   type ClientMessageEvent,
   type LoadedSwinsianLibraryEventPayload,
   type LoadSwinsianLibraryOptions,
-  type MusicAppLibraryPlist,
   type RpcRequestEnvelope,
   ServerEventChannel,
   type ServerEventPayloadMap,
@@ -279,7 +278,7 @@ function handleWriteModifiedLibrary(options: WriteModifiedLibraryOptions) {
   const convertedLibrary = convertSwinsianToItunesXmlLibrary(
     options.library,
     options.selectedPlaylistIds,
-  ) as MusicAppLibraryPlist;
+  );
   const serializedMusicAppLibrary = serializeLibraryPlist(convertedLibrary);
 
   const swinsianLibraryOutputPath = options.inputFilepath;

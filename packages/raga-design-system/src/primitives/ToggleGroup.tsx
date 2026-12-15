@@ -117,8 +117,7 @@ ToggleGroupItem.displayName = "ToggleGroupItem";
  * `SegmentedControl` API (data accepts strings or `{value, label, disabled}`).
  */
 export type SegmentedControlData<T extends string = string> = readonly (
-  | T
-  | { value: T; label: React.ReactNode; disabled?: boolean }
+  T | { value: T; label: React.ReactNode; disabled?: boolean }
 )[];
 
 export interface SegmentedControlProps<T extends string = string> extends Omit<

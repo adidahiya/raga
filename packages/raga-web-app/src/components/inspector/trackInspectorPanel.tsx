@@ -1,6 +1,7 @@
 import { Button, Input, Separator, toast } from "@adahiya/raga-design-system";
 import { type NativeTrack, type TrackTagPatch, UtilityRpcChannel } from "@adahiya/raga-types";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   IoClose,
   IoCloudOffline,

@@ -931,8 +931,6 @@ class MockLibraryBackend {
         return Promise.resolve({ played: true } as unknown as UtilityRpcResponseMap[C]);
 
       default:
-        // Touch nextRev helper so TS keeps it ready for Phase 2–4 mock handlers
-        void this.nextRev;
         return Promise.reject(new Error(`[WebApi] Unhandled RPC channel: ${channel}`));
     }
   }

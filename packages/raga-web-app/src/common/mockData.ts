@@ -4,7 +4,8 @@ import type {
   SwinsianTrackDefinition,
 } from "@adahiya/raga-types";
 import { faker } from "@faker-js/faker";
-import { v4 as uuid } from "uuid";
+
+const uuid = () => faker.string.uuid();
 
 // Generate a random date within the last year
 const generateRandomDate = () => {

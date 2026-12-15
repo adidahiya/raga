@@ -53,11 +53,7 @@ function getCachedParsedTitle(
     parsedTitleCacheByStore.set(store, storeCache);
   }
   const cached = storeCache.get(row.id);
-  if (
-    cached !== undefined &&
-    cached.dateModified === row.date_modified &&
-    cached.title === row.title
-  ) {
+  if (cached?.dateModified === row.date_modified && cached.title === row.title) {
     return cached;
   }
   const parsed = parseTitleClauses(row.title);

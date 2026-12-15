@@ -686,8 +686,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
           const fileTypeColor = isFlagged
             ? "orange"
             : ((BADGE_COLORS[fileType.toLowerCase() as keyof typeof BADGE_COLORS] as
-                | string
-                | undefined) ?? "gray");
+                string | undefined) ?? "gray");
           return {
             kind: GridCellKind.Custom,
             data: {
@@ -704,8 +703,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
           const source = getTrackFileSource(track);
           const sourceColor =
             (BADGE_COLORS[source.toLowerCase() as keyof typeof BADGE_COLORS] as
-              | string
-              | undefined) ?? "gray";
+              string | undefined) ?? "gray";
           return {
             kind: GridCellKind.Custom,
             data: { kind: "badge", value: source, colorKey: sourceColor },
@@ -1371,8 +1369,7 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
       const lastClick = lastClickRef.current;
       const isDoubleClick =
         !hasModifier &&
-        lastClick !== null &&
-        lastClick.row === row &&
+        lastClick?.row === row &&
         now - lastClick.timestamp < DOUBLE_CLICK_THRESHOLD_MS;
 
       if (isDoubleClick) {

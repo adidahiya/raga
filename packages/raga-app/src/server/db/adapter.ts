@@ -110,8 +110,7 @@ export function verifyNodeSqliteBoot(): string {
   const db = new DatabaseSync(":memory:");
   try {
     const row = db.prepare("SELECT sqlite_version() AS version").get() as
-      | { version?: string }
-      | undefined;
+      { version?: string } | undefined;
     if (typeof row?.version !== "string" || row.version.length === 0) {
       throw new Error("node:sqlite boot smoke failed: sqlite_version() returned empty result");
     }

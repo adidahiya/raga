@@ -28,7 +28,7 @@ import {
 
 import EmptyState from "../../components/common/emptyState";
 import { appStore } from "../../store/appStore";
-import type { WantlistCloudFilter, WantlistTab } from "../../store/slices/wantlistSlice";
+import type { WantlistCloudFilter } from "../../store/slices/wantlistSlice";
 import { AddManualWantlistModal } from "./addManualWantlistModal";
 import { ReadyToConfirmStrip } from "./readyToConfirmStrip";
 import { WantlistItemRow } from "./wantlistItemRow";
@@ -468,7 +468,7 @@ export default function WantlistView() {
           size="sm"
           value={activeTab}
           onChange={(val) => {
-            setActiveTab(val as WantlistTab);
+            setActiveTab(val);
           }}
           data={[
             { value: "to_acquire", label: `To Acquire (${String(tabCounts.toAcquire)})` },

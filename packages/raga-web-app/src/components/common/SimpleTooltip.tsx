@@ -1,5 +1,5 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@adahiya/raga-design-system";
-import * as React from "react";
+import type * as React from "react";
 
 interface SimpleTooltipProps {
   label: React.ReactNode;
