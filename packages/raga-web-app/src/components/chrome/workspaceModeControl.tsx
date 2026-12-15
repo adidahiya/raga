@@ -1,6 +1,8 @@
 import { Badge, SegmentedControl } from "@adahiya/raga-design-system";
+import { useMemo } from "react";
 
 import { appStore } from "../../store/appStore";
+import { useWorkspaceNavHotkeys, WORKSPACE_NAV_TABS } from "./workspaceNavigation";
 
 /**
  * Segmented control for app mode, to switch between:
@@ -13,6 +15,34 @@ export default function WorkspaceModeControl() {
   const setWorkspaceMode = appStore.use.setWorkspaceMode();
   const matchCounts = appStore.use.wantlistMatchCandidateCounts();
 
+  useWorkspaceNavHotkeys(WORKSPACE_NAV_TABS, setWorkspaceMode);
+
+  const data = useMemo(
+    () =>
+      WORKSPACE_NAV_TABS.map((tab) => {
+        const Icon = tab.icon;
+        return {
+          value: tab.value,
+          label: (
+            <span className="inline-flex items-center gap-control-gap">
+              <Icon className="size-icon-md shrink-0" aria-hidden="true" />
+              <span>{tab.label}</span>
+              {tab.value === "wantlist" && matchCounts.totalCount > 0 && (
+                <Badge
+                  variant="accent"
+                  aria-label={`${String(matchCounts.totalCount)} ready matches`}
+                  className="h-4 min-w-4 px-1 text-[10px] leading-none"
+                >
+                  {matchCounts.totalCount}
+                </Badge>
+              )}
+            </span>
+          ),
+        };
+      }),
+    [matchCounts.totalCount],
+  );
+
   return (
     <div className="flex items-center gap-2">
       <SegmentedControl
@@ -21,27 +51,7 @@ export default function WorkspaceModeControl() {
         onChange={(value) => {
           setWorkspaceMode(value);
         }}
-        data={[
-          { value: "tracks", label: "Tracks" },
-          {
-            value: "wantlist",
-            label: (
-              <span className="inline-flex items-center gap-1.5">
-                <span>Discovery</span>
-                {matchCounts.totalCount > 0 && (
-                  <Badge
-                    variant="accent"
-                    aria-label={`${String(matchCounts.totalCount)} ready matches`}
-                    className="h-4 min-w-4 px-1 text-[10px] leading-none"
-                  >
-                    {matchCounts.totalCount}
-                  </Badge>
-                )}
-              </span>
-            ),
-          },
-          { value: "export", label: "Export" },
-        ]}
+        data={data}
       />
     </div>
   );
