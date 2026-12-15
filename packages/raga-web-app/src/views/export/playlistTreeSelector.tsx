@@ -1,4 +1,4 @@
-import { Badge, Checkbox, IconButton, Input } from "@adahiya/raga-design-system";
+import { Checkbox, IconButton, Input } from "@adahiya/raga-design-system";
 import classNames from "classnames";
 import type React from "react";
 import { useCallback, useMemo, useState } from "react";
@@ -13,6 +13,7 @@ import {
   IoSparklesOutline,
 } from "react-icons/io5";
 
+import { formatStatNumber } from "../../common/format";
 import styles from "./exportView.module.scss";
 import type { ExportPlaylistNode } from "./useExportData";
 
@@ -77,6 +78,7 @@ export function PlaylistTreeSelector({
     const checkedCount = node.leafIds.filter((id) => selectedIdSet.has(id)).length;
     const isChecked = node.leafIds.length > 0 && checkedCount === node.leafIds.length;
     const isIndeterminate = checkedCount > 0 && checkedCount < node.leafIds.length;
+    const isExcluded = !isChecked && !isIndeterminate;
 
     const handleRowKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
       if (event.target !== event.currentTarget) {
@@ -100,10 +102,9 @@ export function PlaylistTreeSelector({
           onKeyDown={handleRowKeyDown}
           className={classNames(styles.treeRow, {
             [styles.treeRowNested]: depth > 0,
-            [styles.treeRowChecked]: isChecked,
           })}
         >
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             <Checkbox
               checked={isIndeterminate ? "indeterminate" : isChecked}
               aria-label={`Include ${node.name} in export`}
@@ -132,7 +133,11 @@ export function PlaylistTreeSelector({
               <span className={styles.treeIconSpacer} />
             )}
 
-            <span className="inline-flex shrink-0 items-center text-text-muted">
+            <span
+              className={classNames("inline-flex shrink-0 items-center text-text-muted", {
+                [styles.treeRowExcluded]: isExcluded,
+              })}
+            >
               {node.isFolder ? (
                 isCollapsed ? (
                   <IoFolder size={13} />
@@ -147,25 +152,22 @@ export function PlaylistTreeSelector({
             </span>
 
             <span
-              className={classNames(
-                "truncate text-body-sm text-text-primary",
-                node.isFolder && "font-semibold",
-              )}
+              className={classNames("truncate text-body-sm text-text-primary", {
+                "font-semibold": node.isFolder,
+                [styles.treeRowExcluded]: isExcluded,
+              })}
             >
               {node.name}
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            {node.minBpm !== undefined && node.maxBpm !== undefined && (
-              <span className="text-mono-sm tabular-nums text-text-muted">
-                {node.minBpm}–{node.maxBpm}
-              </span>
-            )}
-            <Badge variant={isChecked ? "accent" : "neutral"}>
-              {node.isSmart && node.trackCount === 0 ? "Smart" : node.trackCount}
-            </Badge>
-          </div>
+          <span
+            className={classNames("shrink-0 text-mono-sm tabular-nums text-text-muted", {
+              [styles.treeRowExcluded]: isExcluded,
+            })}
+          >
+            {node.isSmart && node.trackCount === 0 ? "Smart" : formatStatNumber(node.trackCount)}
+          </span>
         </div>
 
         {node.isFolder && !isCollapsed && (
