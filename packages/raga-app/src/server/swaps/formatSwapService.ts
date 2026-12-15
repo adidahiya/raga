@@ -7,9 +7,9 @@ import { normalizeSearchText, toLocationKey } from "@adahiya/raga-lib";
 import type { FormatSwapCandidate } from "@adahiya/raga-types";
 
 import type { NativeLibraryStore, TrackRow } from "../db/libraryStore.js";
-import { repointDiscoveryTrackReferences } from "../discovery/discoveryStore.js";
 import { type FileTagWriter, flushDirtyTagsForVolumes } from "../tags/tagService.js";
 import type { VolumeStatusMonitor } from "../volumeStatus.js";
+import { repointWantlistTrackReferences } from "../wantlist/wantlistStore.js";
 
 const PREFERRED_SWAP_TARGET_FORMATS = new Set(["aiff", "mp3"]);
 
@@ -212,8 +212,8 @@ export async function applyFormatSwaps(
         copyPlaylistStmt.run(pl.playlist_id, oldRow.id, pl.position, pl.added_at);
       }
 
-      // Preserve any Discovery acquired links & rejected match pairs pointing at newRow
-      repointDiscoveryTrackReferences(
+      // Preserve any Wantlist acquired links & rejected match pairs pointing at newRow
+      repointWantlistTrackReferences(
         store.db,
         newRow.id,
         newRow.persistent_id,

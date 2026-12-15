@@ -17,11 +17,6 @@ import { serializeError } from "serialize-error";
 
 import { replaceTrackArtwork } from "./artwork/artworkPipeline.js";
 import type { NativeLibraryStore } from "./db/libraryStore.js";
-import {
-  getDiscoveryMatchCandidates,
-  summarizeDiscoveryMatchCandidates,
-} from "./discovery/discoveryMatcher.js";
-import { emitPostLibraryChangeCandidates } from "./discovery/postReconcileHook.js";
 import { mergeDuplicates, scanDuplicates } from "./duplicates/duplicateFinder.js";
 import { exportRekordboxXml } from "./export/exportRekordboxXml.js";
 import { importSwinsianXml } from "./import/importSwinsianXml.js";
@@ -47,6 +42,11 @@ import {
   updateTrackTags,
 } from "./tags/tagService.js";
 import type { VolumeStatusMonitor } from "./volumeStatus.js";
+import { emitPostLibraryChangeCandidates } from "./wantlist/postReconcileHook.js";
+import {
+  getWantlistMatchCandidates,
+  summarizeWantlistMatchCandidates,
+} from "./wantlist/wantlistMatcher.js";
 import { addWatchedFolder, reconcileScope, removeWatchedFolder } from "./watcher/reconcileScope.js";
 import type { WatcherManager } from "./watcher/watcherManager.js";
 
@@ -291,10 +291,10 @@ export class UtilityRpcRouter {
             this.emitPush(ServerEventChannel.TRACKS_TAG_WRITE_PROGRESS, progress);
           },
         }).then((res) => {
-          const discoveryCandidates = getDiscoveryMatchCandidates(this.store);
+          const wantlistCandidates = getWantlistMatchCandidates(this.store);
           this.emitPush(
-            ServerEventChannel.DISCOVERY_MATCH_CANDIDATES_UPDATED,
-            summarizeDiscoveryMatchCandidates(discoveryCandidates),
+            ServerEventChannel.WANTLIST_MATCH_CANDIDATES_UPDATED,
+            summarizeWantlistMatchCandidates(wantlistCandidates),
           );
           return res;
         });

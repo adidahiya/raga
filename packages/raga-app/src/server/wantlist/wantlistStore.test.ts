@@ -8,7 +8,7 @@ import { NativeLibraryStore } from "../db/libraryStore.js";
 import { importSwinsianXml } from "../import/importSwinsianXml.js";
 import { applyFormatSwaps } from "../swaps/formatSwapService.js";
 import { VolumeStatusMonitor } from "../volumeStatus.js";
-import { DiscoveryStore } from "./discoveryStore.js";
+import { WantlistStore } from "./wantlistStore.js";
 
 const FIXTURE_XML = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -58,7 +58,7 @@ function insertTrack(
   return Number(res.lastInsertRowid);
 }
 
-describe("DiscoveryStore (v2 migration, CRUD, Format Swap & Replace preservation)", () => {
+describe("WantlistStore (v2 migration, CRUD, Format Swap & Replace preservation)", () => {
   const stores: NativeLibraryStore[] = [];
 
   function openStore(): NativeLibraryStore {
@@ -77,7 +77,7 @@ describe("DiscoveryStore (v2 migration, CRUD, Format Swap & Replace preservation
     const store = openStore();
     expect(store.schemaVersion).toBe(2);
 
-    const ds = new DiscoveryStore(store);
+    const ds = new WantlistStore(store);
     const src = ds.upsertSource({
       kind: "apple_music_playlist",
       name: "Favorite Songs",
@@ -100,7 +100,7 @@ describe("DiscoveryStore (v2 migration, CRUD, Format Swap & Replace preservation
     const nowIso = "2026-12-13T00:00:00.000Z";
     store.db
       .prepare(
-        `INSERT INTO discovery_items (
+        `INSERT INTO wantlist_items (
            source_kind, source_id, source_playlist_name, external_id, status,
            title, artist, source_date_added, norm_title, norm_artist, core_title, remix_signature,
            created_at, updated_at
@@ -149,7 +149,7 @@ describe("DiscoveryStore (v2 migration, CRUD, Format Swap & Replace preservation
 
   it("repoints matched_track_id and rejected matches across Format Swaps without nulling links", async () => {
     const store = openStore();
-    const ds = new DiscoveryStore(store);
+    const ds = new WantlistStore(store);
 
     const oldWavId = insertTrack(store, {
       persistentId: "0000000000000001",
@@ -191,14 +191,14 @@ describe("DiscoveryStore (v2 migration, CRUD, Format Swap & Replace preservation
     const rejected = store.db
       .prepare<{
         track_persistent_id: string;
-      }>("SELECT track_persistent_id FROM discovery_rejected_matches WHERE discovery_item_id = ?")
+      }>("SELECT track_persistent_id FROM wantlist_rejected_matches WHERE wantlist_item_id = ?")
       .all(rejectedItem.id);
     expect(rejected.map((r) => r.track_persistent_id)).toEqual(["0000000000000001"]);
   });
 
   it("re-links acquired items and preserves persistent-ID rejections across Swinsian Replace re-imports", () => {
     const store = openStore();
-    const ds = new DiscoveryStore(store);
+    const ds = new WantlistStore(store);
 
     importSwinsianXml(store, {
       filepath: FIXTURE_XML,
@@ -240,7 +240,7 @@ describe("DiscoveryStore (v2 migration, CRUD, Format Swap & Replace preservation
     const rejectedRows = store.db
       .prepare<{
         track_persistent_id: string;
-      }>("SELECT track_persistent_id FROM discovery_rejected_matches WHERE discovery_item_id = ?")
+      }>("SELECT track_persistent_id FROM wantlist_rejected_matches WHERE wantlist_item_id = ?")
       .all(otherItem.id);
     expect(rejectedRows.map((r) => r.track_persistent_id)).toEqual([rejectedTrack.persistentId]);
   });

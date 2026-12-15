@@ -1,9 +1,9 @@
 import { normalizeSearchText, parseTitleClauses } from "@adahiya/raga-lib";
 import type {
   AudioFormat,
-  DiscoveryMatchCandidate,
-  DiscoveryMatchConfidence,
-  DiscoveryMatchReason,
+  WantlistMatchCandidate,
+  WantlistMatchConfidence,
+  WantlistMatchReason,
 } from "@adahiya/raga-types";
 
 import type { NativeLibraryStore } from "../db/libraryStore.js";
@@ -11,7 +11,7 @@ import {
   DUPLICATE_DURATION_TOLERANCE_MS,
   FORMAT_QUALITY_RANK,
 } from "../duplicates/duplicateFinder.js";
-import type { DiscoveryItemRow } from "./discoveryStore.js";
+import type { WantlistItemRow } from "./wantlistStore.js";
 
 const ARTIST_SPLIT_RE = /\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bx\b)\s*/i;
 const TOKEN_SPLIT_RE = /[^\p{L}\p{N}]+/u;
@@ -141,8 +141,8 @@ interface IndexedTrack {
 }
 
 function compareCandidateTrackPriority(
-  a: { confidence: DiscoveryMatchConfidence; track: MatcherTrackRow },
-  b: { confidence: DiscoveryMatchConfidence; track: MatcherTrackRow },
+  a: { confidence: WantlistMatchConfidence; track: MatcherTrackRow },
+  b: { confidence: WantlistMatchConfidence; track: MatcherTrackRow },
 ): number {
   if (a.confidence !== b.confidence) {
     return a.confidence === "high" ? -1 : 1;
@@ -160,15 +160,15 @@ function compareCandidateTrackPriority(
 }
 
 /**
- * Pure, re-derivable Discovery match engine (mirroring `getFormatSwapCandidates`).
+ * Pure, re-derivable Wantlist match engine (mirroring `getFormatSwapCandidates`).
  *
  * Indexes active local `tracks` into O(1) lookup Maps by `coreTitle` and `normTitle` once
  * per run so total complexity is O(items + tracks), never O(items × tracks).
  */
-export function getDiscoveryMatchCandidates(store: NativeLibraryStore): DiscoveryMatchCandidate[] {
+export function getWantlistMatchCandidates(store: NativeLibraryStore): WantlistMatchCandidate[] {
   const openItems = store.db
-    .prepare<DiscoveryItemRow>(
-      `SELECT * FROM discovery_items
+    .prepare<WantlistItemRow>(
+      `SELECT * FROM wantlist_items
        WHERE status = 'to_acquire'
        ORDER BY COALESCE(source_date_added, created_at) DESC, id DESC`,
     )
@@ -192,12 +192,12 @@ export function getDiscoveryMatchCandidates(store: NativeLibraryStore): Discover
 
   const rejectedRows = store.db
     .prepare<{
-      discovery_item_id: number;
+      wantlist_item_id: number;
       track_persistent_id: string;
-    }>("SELECT discovery_item_id, track_persistent_id FROM discovery_rejected_matches")
+    }>("SELECT wantlist_item_id, track_persistent_id FROM wantlist_rejected_matches")
     .all();
   const rejectedKeys = new Set<string>(
-    rejectedRows.map((r) => `${String(r.discovery_item_id)}::${r.track_persistent_id}`),
+    rejectedRows.map((r) => `${String(r.wantlist_item_id)}::${r.track_persistent_id}`),
   );
 
   // Build O(tracks) lookup maps once per run
@@ -228,7 +228,7 @@ export function getDiscoveryMatchCandidates(store: NativeLibraryStore): Discover
     }
   }
 
-  const candidates: DiscoveryMatchCandidate[] = [];
+  const candidates: WantlistMatchCandidate[] = [];
 
   for (const item of openItems) {
     const itemNormArtist = item.norm_artist || normalizeSearchText(item.artist);
@@ -250,8 +250,8 @@ export function getDiscoveryMatchCandidates(store: NativeLibraryStore): Discover
     }
 
     const scored: {
-      confidence: DiscoveryMatchConfidence;
-      reason: DiscoveryMatchReason;
+      confidence: WantlistMatchConfidence;
+      reason: WantlistMatchReason;
       track: MatcherTrackRow;
     }[] = [];
 
@@ -300,7 +300,7 @@ export function getDiscoveryMatchCandidates(store: NativeLibraryStore): Discover
     scored.sort(compareCandidateTrackPriority);
     const best = scored[0];
     candidates.push({
-      discoveryItemId: item.id,
+      wantlistItemId: item.id,
       trackId: best.track.id,
       trackPersistentId: best.track.persistent_id,
       trackTitle: best.track.title,
@@ -317,7 +317,7 @@ export function getDiscoveryMatchCandidates(store: NativeLibraryStore): Discover
   return candidates;
 }
 
-export function summarizeDiscoveryMatchCandidates(candidates: readonly DiscoveryMatchCandidate[]): {
+export function summarizeWantlistMatchCandidates(candidates: readonly WantlistMatchCandidate[]): {
   highCount: number;
   possibleCount: number;
   totalCount: number;

@@ -1,14 +1,14 @@
 import type { AudioFormat } from "./nativeLibrary.js";
 
-export type DiscoverySourceKind = "apple_music_playlist";
-export type DiscoveryItemSourceKind = "apple_music" | "manual";
-export type DiscoveryItemStatus = "to_acquire" | "acquired" | "dismissed" | "baseline_skipped";
-export type DiscoveryMatchConfidence = "high" | "possible";
-export type DiscoveryMatchReason = "exact" | "duration_diff" | "version_diff";
+export type WantlistSourceKind = "apple_music_playlist";
+export type WantlistItemSourceKind = "apple_music" | "manual";
+export type WantlistItemStatus = "to_acquire" | "acquired" | "dismissed" | "baseline_skipped";
+export type WantlistMatchConfidence = "high" | "possible";
+export type WantlistMatchReason = "exact" | "duration_diff" | "version_diff";
 
-export interface DiscoverySource {
+export interface WantlistSource {
   id: number;
-  kind: DiscoverySourceKind;
+  kind: WantlistSourceKind;
   name: string;
   externalId: string | null;
   enabled: boolean;
@@ -21,13 +21,13 @@ export interface DiscoverySource {
   updatedAt: string;
 }
 
-export interface DiscoveryItem {
+export interface WantlistItem {
   id: number;
-  sourceKind: DiscoveryItemSourceKind;
+  sourceKind: WantlistItemSourceKind;
   sourceId: number | null;
   sourcePlaylistName: string | null;
   externalId: string | null;
-  status: DiscoveryItemStatus;
+  status: WantlistItemStatus;
   title: string;
   artist: string;
   album: string;
@@ -47,8 +47,8 @@ export interface DiscoveryItem {
   updatedAt: string;
 }
 
-export interface DiscoveryMatchCandidate {
-  discoveryItemId: number;
+export interface WantlistMatchCandidate {
+  wantlistItemId: number;
   trackId: number;
   trackPersistentId: string;
   trackTitle: string;
@@ -56,19 +56,19 @@ export interface DiscoveryMatchCandidate {
   trackDurationMs: number | null;
   trackFormat: AudioFormat;
   trackLocation: string;
-  confidence: DiscoveryMatchConfidence;
-  reason: DiscoveryMatchReason;
+  confidence: WantlistMatchConfidence;
+  reason: WantlistMatchReason;
   alreadyInLibrary: boolean;
 }
 
-export interface DiscoverySettings {
+export interface WantlistSettings {
   autoSyncEnabled: boolean;
   autoSyncIntervalMs: number;
   defaultCutoffDays: number | null;
   lastAutoSyncAt: string | null;
 }
 
-export interface DiscoverySyncStatus {
+export interface WantlistSyncStatus {
   isSyncing: boolean;
   lastSyncAt: string | null;
   errorCode?: string;
@@ -84,7 +84,7 @@ export interface AppleMusicPlaylistInfo {
   visible: boolean;
 }
 
-export interface DiscoverySyncSummary {
+export interface WantlistSyncSummary {
   outcome: "synced" | "music_not_running" | "skipped_cooldown" | "skipped_no_initialized_source";
   addedToAcquireCount: number;
   baselineSkippedCount: number;
@@ -99,11 +99,11 @@ export interface DiscoverySyncSummary {
   };
 }
 
-export interface DiscoverySnapshot {
-  items: DiscoveryItem[];
+export interface WantlistSnapshot {
+  items: WantlistItem[];
   baselineSkippedCount: number;
-  sources: DiscoverySource[];
-  matchCandidates: DiscoveryMatchCandidate[];
-  settings: DiscoverySettings;
-  syncStatus: DiscoverySyncStatus;
+  sources: WantlistSource[];
+  matchCandidates: WantlistMatchCandidate[];
+  settings: WantlistSettings;
+  syncStatus: WantlistSyncStatus;
 }

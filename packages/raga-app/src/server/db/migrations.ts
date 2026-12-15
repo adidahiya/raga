@@ -120,8 +120,8 @@ CREATE INDEX IF NOT EXISTS idx_playlist_tracks_playlist_pos ON playlist_tracks(p
 CREATE INDEX IF NOT EXISTS idx_playlist_tracks_track ON playlist_tracks(track_id);
 `;
 
-const SCHEMA_V2_DISCOVERY_SQL = `
-CREATE TABLE IF NOT EXISTS discovery_sources (
+const SCHEMA_V2_WANTLIST_SQL = `
+CREATE TABLE IF NOT EXISTS wantlist_sources (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   kind TEXT NOT NULL CHECK (kind IN ('apple_music_playlist')),
   name TEXT NOT NULL,
@@ -136,19 +136,19 @@ CREATE TABLE IF NOT EXISTS discovery_sources (
   updated_at TEXT NOT NULL
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_discovery_sources_external_id
-  ON discovery_sources(kind, external_id)
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wantlist_sources_external_id
+  ON wantlist_sources(kind, external_id)
   WHERE external_id IS NOT NULL;
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_discovery_sources_name_fallback
-  ON discovery_sources(kind, name)
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wantlist_sources_name_fallback
+  ON wantlist_sources(kind, name)
   WHERE external_id IS NULL;
 
-CREATE TABLE IF NOT EXISTS discovery_items (
+CREATE TABLE IF NOT EXISTS wantlist_items (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
 
   source_kind TEXT NOT NULL CHECK (source_kind IN ('apple_music', 'manual')),
-  source_id INTEGER REFERENCES discovery_sources(id) ON DELETE SET NULL,
+  source_id INTEGER REFERENCES wantlist_sources(id) ON DELETE SET NULL,
   source_playlist_name TEXT,
   external_id TEXT,
 
@@ -181,22 +181,22 @@ CREATE TABLE IF NOT EXISTS discovery_items (
   updated_at TEXT NOT NULL
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_discovery_items_external
-  ON discovery_items(source_kind, external_id)
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wantlist_items_external
+  ON wantlist_items(source_kind, external_id)
   WHERE external_id IS NOT NULL;
 
-CREATE INDEX IF NOT EXISTS idx_discovery_items_status
-  ON discovery_items(status, source_date_added DESC);
+CREATE INDEX IF NOT EXISTS idx_wantlist_items_status
+  ON wantlist_items(status, source_date_added DESC);
 
-CREATE INDEX IF NOT EXISTS idx_discovery_items_matching
-  ON discovery_items(norm_artist, core_title)
+CREATE INDEX IF NOT EXISTS idx_wantlist_items_matching
+  ON wantlist_items(norm_artist, core_title)
   WHERE status = 'to_acquire';
 
-CREATE TABLE IF NOT EXISTS discovery_rejected_matches (
-  discovery_item_id INTEGER NOT NULL REFERENCES discovery_items(id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS wantlist_rejected_matches (
+  wantlist_item_id INTEGER NOT NULL REFERENCES wantlist_items(id) ON DELETE CASCADE,
   track_persistent_id TEXT NOT NULL,
   rejected_at TEXT NOT NULL,
-  PRIMARY KEY (discovery_item_id, track_persistent_id)
+  PRIMARY KEY (wantlist_item_id, track_persistent_id)
 );
 `;
 
@@ -208,8 +208,8 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     version: 2,
-    name: "discovery_inbox_schema",
-    sql: SCHEMA_V2_DISCOVERY_SQL,
+    name: "wantlist_inbox_schema",
+    sql: SCHEMA_V2_WANTLIST_SQL,
   },
 ];
 

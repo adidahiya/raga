@@ -17,7 +17,7 @@ export const ServerEventChannel = {
   AUDIO_FILES_SERVER_ERROR: "audioFilesServerError" as const,
   AUDIO_FILES_SERVER_STARTED: "audioFilesServerStarted" as const,
   AUDIO_FILES_SERVER_READY_FOR_RESTART: "audioFilesServerReadyForRestart" as const,
-  DISCOVERY_MATCH_CANDIDATES_UPDATED: "discoveryMatchCandidatesUpdated" as const,
+  WANTLIST_MATCH_CANDIDATES_UPDATED: "wantlistMatchCandidatesUpdated" as const,
   FORMAT_SWAP_CANDIDATES_UPDATED: "formatSwapCandidatesUpdated" as const,
   LIBRARY_PLAYLIST_UPDATED: "libraryPlaylistUpdated" as const,
   LIBRARY_PLAYLISTS_DELETED: "libraryPlaylistsDeleted" as const,
@@ -45,7 +45,7 @@ export interface ServerEventPayloadMap {
   [ServerEventChannel.AUDIO_FILES_SERVER_ERROR]: Error;
   [ServerEventChannel.AUDIO_FILES_SERVER_STARTED]: AudioFilesServerStartedEventPayload;
   [ServerEventChannel.AUDIO_FILES_SERVER_READY_FOR_RESTART]: never;
-  [ServerEventChannel.DISCOVERY_MATCH_CANDIDATES_UPDATED]: DiscoveryMatchCandidatesUpdatedPayload;
+  [ServerEventChannel.WANTLIST_MATCH_CANDIDATES_UPDATED]: WantlistMatchCandidatesUpdatedPayload;
   [ServerEventChannel.FORMAT_SWAP_CANDIDATES_UPDATED]: FormatSwapCandidatesUpdatedPayload;
   [ServerEventChannel.LIBRARY_PLAYLIST_UPDATED]: LibraryPlaylistUpdatedPayload;
   [ServerEventChannel.LIBRARY_PLAYLISTS_DELETED]: LibraryPlaylistsDeletedPayload;
@@ -61,7 +61,7 @@ export interface ServerEventPayloadMap {
   [ServerEventChannel.WRITE_MODIFIED_LIBRARY_COMPLETE]: never;
 }
 
-export interface DiscoveryMatchCandidatesUpdatedPayload {
+export interface WantlistMatchCandidatesUpdatedPayload {
   highCount: number;
   possibleCount: number;
   totalCount: number;

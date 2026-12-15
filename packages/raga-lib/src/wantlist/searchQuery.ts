@@ -1,6 +1,6 @@
 import { parseTitleClauses } from "./titleClauses.js";
 
-export type DiscoverySearchTarget = "bandcamp" | "nicotine";
+export type WantlistSearchTarget = "bandcamp" | "nicotine";
 
 function cleanSearchTokens(input: string, replaceCommas: boolean): string {
   let out = input.replace(/["″“”]/g, " ");
@@ -14,10 +14,10 @@ function cleanSearchTokens(input: string, replaceCommas: boolean): string {
  * Builds a smart-cleaned search query for Bandcamp or Nicotine+ (Soulseek)
  * using the shared `parseTitleClauses` precedence rules.
  */
-export function buildDiscoverySearchQuery(
+export function buildWantlistSearchQuery(
   artist: string,
   title: string,
-  target: DiscoverySearchTarget = "nicotine",
+  target: WantlistSearchTarget = "nicotine",
 ): string {
   const parsed = parseTitleClauses(title);
   const titleParts = [parsed.baseTitle, ...parsed.preservedClauses, ...parsed.versionClauses]
@@ -30,9 +30,9 @@ export function buildDiscoverySearchQuery(
 }
 
 /**
- * Builds a Bandcamp search URL for a Discovery item.
+ * Builds a Bandcamp search URL for a Wantlist item.
  */
 export function buildBandcampSearchUrl(artist: string, title: string): string {
-  const query = buildDiscoverySearchQuery(artist, title, "bandcamp");
+  const query = buildWantlistSearchQuery(artist, title, "bandcamp");
   return `https://bandcamp.com/search?q=${encodeURIComponent(query)}`;
 }

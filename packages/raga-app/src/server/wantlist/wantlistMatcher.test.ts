@@ -4,10 +4,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { NativeLibraryStore } from "../db/libraryStore.js";
 import {
   artistsMatchByTokens,
-  getDiscoveryMatchCandidates,
-  summarizeDiscoveryMatchCandidates,
-} from "./discoveryMatcher.js";
-import { DiscoveryStore } from "./discoveryStore.js";
+  getWantlistMatchCandidates,
+  summarizeWantlistMatchCandidates,
+} from "./wantlistMatcher.js";
+import { WantlistStore } from "./wantlistStore.js";
 
 function insertTrack(
   store: NativeLibraryStore,
@@ -54,7 +54,7 @@ function insertTrack(
   return Number(res.lastInsertRowid);
 }
 
-describe("discoveryMatcher", () => {
+describe("wantlistMatcher", () => {
   const stores: NativeLibraryStore[] = [];
 
   function openStore(): NativeLibraryStore {
@@ -91,7 +91,7 @@ describe("discoveryMatcher", () => {
 
   it("does not produce a high-confidence match between an original mix and a remastered remix", () => {
     const store = openStore();
-    const ds = new DiscoveryStore(store);
+    const ds = new WantlistStore(store);
 
     insertTrack(store, {
       persistentId: "0000000000000099",
@@ -106,10 +106,10 @@ describe("discoveryMatcher", () => {
       title: "Track (DJ Sprinkles Remix - 2024 Remaster)",
     });
 
-    const candidates = getDiscoveryMatchCandidates(store);
+    const candidates = getWantlistMatchCandidates(store);
     expect(candidates).toHaveLength(1);
     expect(candidates[0]).toMatchObject({
-      discoveryItemId: item.id,
+      wantlistItemId: item.id,
       confidence: "possible",
       reason: "version_diff",
     });
@@ -117,7 +117,7 @@ describe("discoveryMatcher", () => {
 
   it("scores high-confidence matches, prefers AIFF over MP3, and sets alreadyInLibrary", () => {
     const store = openStore();
-    const ds = new DiscoveryStore(store);
+    const ds = new WantlistStore(store);
 
     const mp3Id = insertTrack(store, {
       persistentId: "0000000000000010",
@@ -145,20 +145,20 @@ describe("discoveryMatcher", () => {
       now: new Date("2026-12-13T00:00:00.000Z"),
     });
     store.db
-      .prepare("UPDATE discovery_items SET duration_ms = ? WHERE id = ?")
+      .prepare("UPDATE wantlist_items SET duration_ms = ? WHERE id = ?")
       .run(354_000, item.id);
 
-    const candidates = getDiscoveryMatchCandidates(store);
+    const candidates = getWantlistMatchCandidates(store);
     expect(candidates).toHaveLength(1);
     expect(candidates[0]).toMatchObject({
-      discoveryItemId: item.id,
+      wantlistItemId: item.id,
       trackId: aiffId,
       trackFormat: "aiff",
       confidence: "high",
       reason: "exact",
       alreadyInLibrary: true,
     });
-    expect(summarizeDiscoveryMatchCandidates(candidates)).toEqual({
+    expect(summarizeWantlistMatchCandidates(candidates)).toEqual({
       highCount: 1,
       possibleCount: 0,
       totalCount: 1,
@@ -167,7 +167,7 @@ describe("discoveryMatcher", () => {
 
   it("matches remix titles across bracket styles and flags version/duration mismatches as possible", () => {
     const store = openStore();
-    const ds = new DiscoveryStore(store);
+    const ds = new WantlistStore(store);
 
     const remixTrackId = insertTrack(store, {
       persistentId: "0000000000000020",
@@ -194,7 +194,7 @@ describe("discoveryMatcher", () => {
       now: new Date("2026-12-13T00:00:00.000Z"),
     });
     store.db
-      .prepare("UPDATE discovery_items SET duration_ms = ? WHERE id = ?")
+      .prepare("UPDATE wantlist_items SET duration_ms = ? WHERE id = ?")
       .run(492_000, remixItem.id);
 
     const durationMismatchItem = ds.addManualItem({
@@ -203,11 +203,11 @@ describe("discoveryMatcher", () => {
       now: new Date("2026-12-13T00:00:00.000Z"),
     });
     store.db
-      .prepare("UPDATE discovery_items SET duration_ms = ? WHERE id = ?")
+      .prepare("UPDATE wantlist_items SET duration_ms = ? WHERE id = ?")
       .run(220_000, durationMismatchItem.id);
 
-    const candidates = getDiscoveryMatchCandidates(store);
-    const byItem = new Map(candidates.map((c) => [c.discoveryItemId, c]));
+    const candidates = getWantlistMatchCandidates(store);
+    const byItem = new Map(candidates.map((c) => [c.wantlistItemId, c]));
 
     expect(byItem.get(remixItem.id)).toMatchObject({
       trackId: remixTrackId,
@@ -223,7 +223,7 @@ describe("discoveryMatcher", () => {
 
     // Rejecting the match suppresses it on subsequent scans
     expect(ds.rejectMatch(remixItem.id, remixTrackId)).toBe(true);
-    const afterReject = getDiscoveryMatchCandidates(store);
-    expect(afterReject.find((c) => c.discoveryItemId === remixItem.id)).toBeUndefined();
+    const afterReject = getWantlistMatchCandidates(store);
+    expect(afterReject.find((c) => c.wantlistItemId === remixItem.id)).toBeUndefined();
   });
 });

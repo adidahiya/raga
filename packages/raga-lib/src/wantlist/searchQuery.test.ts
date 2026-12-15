@@ -1,60 +1,60 @@
 import assert from "node:assert";
 import { describe, test } from "node:test";
 
-import { buildBandcampSearchUrl, buildDiscoverySearchQuery } from "./searchQuery.js";
+import { buildBandcampSearchUrl, buildWantlistSearchQuery } from "./searchQuery.js";
 import { parseTitleClauses } from "./titleClauses.js";
 
-void describe("parseTitleClauses & buildDiscoverySearchQuery", () => {
+void describe("parseTitleClauses & buildWantlistSearchQuery", () => {
   void test("matches every verified spec example and precedence test case", () => {
     assert.strictEqual(
-      buildDiscoverySearchQuery("Maurizio", 'M04A (Full 12" Length)'),
+      buildWantlistSearchQuery("Maurizio", 'M04A (Full 12" Length)'),
       "Maurizio M04A",
     );
     assert.strictEqual(
-      buildDiscoverySearchQuery(
+      buildWantlistSearchQuery(
         "Francis Harris",
         "You Can Always Leave (Curtains) [feat. Gry Bagøien] [DJ Sprinkles Remix]",
       ),
       "Francis Harris You Can Always Leave Curtains DJ Sprinkles Remix",
     );
     assert.strictEqual(
-      buildDiscoverySearchQuery("Dizzy Gillespie", "Tin Tin Deo"),
+      buildWantlistSearchQuery("Dizzy Gillespie", "Tin Tin Deo"),
       "Dizzy Gillespie Tin Tin Deo",
     );
     assert.strictEqual(
-      buildDiscoverySearchQuery("Wilfy D,Pariah", "Victory"),
+      buildWantlistSearchQuery("Wilfy D,Pariah", "Victory"),
       "Wilfy D Pariah Victory",
     );
-    assert.strictEqual(buildDiscoverySearchQuery("Artist", "Track (Radio Edit)"), "Artist Track");
-    assert.strictEqual(buildDiscoverySearchQuery("Artist", 'Track (12" Version)'), "Artist Track");
+    assert.strictEqual(buildWantlistSearchQuery("Artist", "Track (Radio Edit)"), "Artist Track");
+    assert.strictEqual(buildWantlistSearchQuery("Artist", 'Track (12" Version)'), "Artist Track");
     assert.strictEqual(
-      buildDiscoverySearchQuery("Artist", "Track (Dub Version)"),
+      buildWantlistSearchQuery("Artist", "Track (Dub Version)"),
       "Artist Track Dub Version",
     );
     assert.strictEqual(
-      buildDiscoverySearchQuery("Artist", "Track (Deep Clean Dub)"),
+      buildWantlistSearchQuery("Artist", "Track (Deep Clean Dub)"),
       "Artist Track Deep Clean Dub",
     );
-    assert.strictEqual(buildDiscoverySearchQuery("Artist", "Track - Single"), "Artist Track");
-    assert.strictEqual(buildDiscoverySearchQuery("Artist", "Track - EP"), "Artist Track");
+    assert.strictEqual(buildWantlistSearchQuery("Artist", "Track - Single"), "Artist Track");
+    assert.strictEqual(buildWantlistSearchQuery("Artist", "Track - EP"), "Artist Track");
   });
 
   void test("does not mangle whole words like 'with' inside non-leading clauses or 'clean' inside version clauses", () => {
     assert.strictEqual(
-      buildDiscoverySearchQuery("Artist", "Track (Interlude with Strings)"),
+      buildWantlistSearchQuery("Artist", "Track (Interlude with Strings)"),
       "Artist Track Interlude with Strings",
     );
     assert.strictEqual(
-      buildDiscoverySearchQuery("Artist", "Track (with Guest Vocalist)"),
+      buildWantlistSearchQuery("Artist", "Track (with Guest Vocalist)"),
       "Artist Track",
     );
     assert.strictEqual(
-      buildDiscoverySearchQuery("Artist", "Track (2023 Remastered)"),
+      buildWantlistSearchQuery("Artist", "Track (2023 Remastered)"),
       "Artist Track",
     );
-    assert.strictEqual(buildDiscoverySearchQuery("Artist", "Track (Original Mix)"), "Artist Track");
+    assert.strictEqual(buildWantlistSearchQuery("Artist", "Track (Original Mix)"), "Artist Track");
     assert.strictEqual(
-      buildDiscoverySearchQuery("Artist", "Track (Extended Club Mix)"),
+      buildWantlistSearchQuery("Artist", "Track (Extended Club Mix)"),
       "Artist Track Extended Club Mix",
     );
   });
@@ -78,7 +78,7 @@ void describe("parseTitleClauses & buildDiscoverySearchQuery", () => {
     assert.deepStrictEqual(parsedRemix.strippedNoiseClauses, ["2024 Remaster"]);
     assert.strictEqual(parsedRemix.remixSignature, "dj sprinkles remix");
     assert.strictEqual(
-      buildDiscoverySearchQuery("Artist", "Track (DJ Sprinkles Remix - 2024 Remaster)"),
+      buildWantlistSearchQuery("Artist", "Track (DJ Sprinkles Remix - 2024 Remaster)"),
       "Artist Track DJ Sprinkles Remix",
     );
 

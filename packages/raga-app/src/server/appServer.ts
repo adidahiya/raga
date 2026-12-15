@@ -29,11 +29,11 @@ import { type AudioFilesServer, startAudioFilesServer } from "./audioFilesServer
 import { log } from "./common/serverLogger";
 import { verifyNodeSqliteBoot } from "./db/adapter";
 import { NativeLibraryStore } from "./db/libraryStore";
-import { emitPostLibraryChangeCandidates } from "./discovery/postReconcileHook";
 import { computeLibraryMetadata } from "./libraryMeta/computeLibraryMetadata";
 import { UtilityRpcRouter } from "./rpcRouter";
 import { flushDirtyTagsForVolumes } from "./tags/tagService";
 import { VolumeStatusMonitor } from "./volumeStatus";
+import { emitPostLibraryChangeCandidates } from "./wantlist/postReconcileHook";
 import { WatcherManager } from "./watcher/watcherManager";
 import { writeAudioFileTag } from "./writeAudioFileTag";
 

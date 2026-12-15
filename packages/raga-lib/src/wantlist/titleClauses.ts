@@ -84,7 +84,7 @@ function stripRemasterSubParts(inner: string): { kept: string; stripped: string[
 
 /**
  * Shared title clause parser used by both Bandcamp/Nicotine+ search query cleaning
- * and Discovery-to-Library track matching so core titles and version signatures never diverge.
+ * and Wantlist-to-Library track matching so core titles and version signatures never diverge.
  *
  * Strictly ordered precedence:
  *   1. Whole-phrase / leading-keyword noise (STRIP)
