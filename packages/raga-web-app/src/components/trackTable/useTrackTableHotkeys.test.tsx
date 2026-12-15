@@ -37,6 +37,7 @@ import useTrackTableHotkeys from "./useTrackTableHotkeys";
 interface HarnessProps {
   sortedTrackIds: number[];
   selectedTrackIds: number[];
+  getTrackScrollOffsetY?: (trackIndex: number) => number;
   onSelectAll: () => void;
   onArrowNavigate?: (direction: ArrowNavigationDirection, shiftKey: boolean) => void;
   onAnalyzeSelected: () => void;
@@ -46,6 +47,7 @@ interface HarnessProps {
 function HotkeyHarness({
   sortedTrackIds,
   selectedTrackIds,
+  getTrackScrollOffsetY,
   onSelectAll,
   onArrowNavigate,
   onAnalyzeSelected,
@@ -56,6 +58,7 @@ function HotkeyHarness({
     containerElement,
     sortedTrackIds,
     selectedTrackIds,
+    getTrackScrollOffsetY,
     onSelectAll,
     onArrowNavigate,
     onAnalyzeSelected,
@@ -326,6 +329,46 @@ describe("useTrackTableHotkeys", () => {
       behavior: "smooth",
     });
     expect(useAppStore.getState().pendingScrollToSelectedTrack).toBe(false);
+  });
+
+  it("uses getTrackScrollOffsetY when provided for variable-height album art layouts", () => {
+    const onSelectAll = vi.fn();
+    const onAnalyzeSelected = vi.fn();
+    const trackIds = [101, 102, 103, 104];
+    const offsets = [0, 96, 192, 480];
+
+    useAppStore.setState({
+      selectedTrackId: 104,
+      pendingScrollToSelectedTrack: false,
+    });
+
+    act(() => {
+      root.render(
+        <HotkeyHarness
+          sortedTrackIds={trackIds}
+          selectedTrackIds={[]}
+          getTrackScrollOffsetY={(idx) => offsets[idx]}
+          onSelectAll={onSelectAll}
+          onAnalyzeSelected={onAnalyzeSelected}
+        />,
+      );
+    });
+
+    const scroller = mountEl.querySelector<HTMLElement>('[data-testid="table-scroller"]')!;
+    Object.defineProperty(scroller, "clientHeight", { value: 300, configurable: true });
+    Object.defineProperty(scroller, "scrollTop", { value: 0, writable: true, configurable: true });
+    const scrollToSpy = vi.fn();
+    scroller.scrollTo = scrollToSpy;
+
+    act(() => {
+      useAppStore.setState({ pendingScrollToSelectedTrack: true });
+    });
+
+    expect(scrollToSpy).toHaveBeenCalledTimes(1);
+    expect(scrollToSpy).toHaveBeenCalledWith({
+      top: 480 - 40,
+      behavior: "smooth",
+    });
   });
 
   it("triggers onFetchGenresSelected on Shift+G when tracks are selected, and ignores editable inputs", () => {

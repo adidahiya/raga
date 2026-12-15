@@ -41,6 +41,12 @@ import EmptyState from "../common/emptyState";
 import { resolveArtworkUrl } from "../inspector/trackInspectorPanel";
 import styles from "./trackTable.module.scss";
 import { TrackTableActionsDrawer } from "./trackTableActionsDrawer";
+import {
+  ALBUM_ART_CELL_PADDING,
+  ALBUM_ART_COLUMN_WIDTH,
+  ALBUM_ART_SQUARE_SIZE,
+  buildTrackTableLayout,
+} from "./trackTableAlbumGroups";
 import { TrackTableFilterBar } from "./trackTableFilterBar";
 import {
   type ArrowNavigationDirection,
@@ -86,6 +92,27 @@ interface BadgeCellData {
 
 type BadgeCell = CustomCell<BadgeCellData>;
 
+interface AlbumArtCellData {
+  kind: "albumArt";
+  artworkUrl: string | null;
+  rowOffsetY: number;
+  showPlaceholder: boolean;
+}
+
+type AlbumArtCell = CustomCell<AlbumArtCellData>;
+
+type TrackTableColumnId =
+  | "index"
+  | "artwork"
+  | "bpm"
+  | "name"
+  | "artist"
+  | "genre"
+  | "rating"
+  | "fileType"
+  | "source"
+  | "dateAdded";
+
 // CONFIGURATION
 // -------------------------------------------------------------------------------------------------
 
@@ -107,17 +134,16 @@ const sortFns: Record<
     (a["Date Added"]?.getTime() ?? 0) - (b["Date Added"]?.getTime() ?? 0),
 };
 
-// Column configuration mapping
-const columnSortKeyMap: Record<number, TrackPropertySortKey> = {
-  0: TrackPropertySortKey.INDEX,
-  1: TrackPropertySortKey.BPM,
-  2: TrackPropertySortKey.NAME,
-  3: TrackPropertySortKey.ARTIST,
-  4: TrackPropertySortKey.GENRE,
-  5: TrackPropertySortKey.RATING,
-  6: TrackPropertySortKey.FILETYPE,
-  7: TrackPropertySortKey.FILESOURCE,
-  8: TrackPropertySortKey.DATE_ADDED,
+const columnSortKeyById: Partial<Record<TrackTableColumnId, TrackPropertySortKey>> = {
+  index: TrackPropertySortKey.INDEX,
+  bpm: TrackPropertySortKey.BPM,
+  name: TrackPropertySortKey.NAME,
+  artist: TrackPropertySortKey.ARTIST,
+  genre: TrackPropertySortKey.GENRE,
+  rating: TrackPropertySortKey.RATING,
+  fileType: TrackPropertySortKey.FILETYPE,
+  source: TrackPropertySortKey.FILESOURCE,
+  dateAdded: TrackPropertySortKey.DATE_ADDED,
 };
 
 const DATA_EDITOR_KEYBINDINGS = {
@@ -446,6 +472,102 @@ const getBadgeCellRenderer = (tokens: CanvasTokens): CustomRenderer<BadgeCell> =
   needsHover: true,
 });
 
+const ALBUM_ART_CELL_KIND = "albumArt" as const;
+const ALBUM_ART_CORNER_RADIUS = 4;
+
+function isAlbumArtCell(cell: CustomCell): cell is AlbumArtCell {
+  const data = cell.data as unknown;
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    "kind" in data &&
+    (data as { kind: string }).kind === ALBUM_ART_CELL_KIND
+  );
+}
+
+const getAlbumArtCellRenderer = (tokens: CanvasTokens): CustomRenderer<AlbumArtCell> => ({
+  kind: GridCellKind.Custom,
+  isMatch: isAlbumArtCell,
+  draw: (args, cell) => {
+    const { ctx, rect, col, row, imageLoader } = args;
+    const { artworkUrl, rowOffsetY, showPlaceholder } = cell.data;
+
+    // Paint a clean gutter background so row striping, hover, and selection highlights
+    // do not cut across the spanning album art column.
+    ctx.save();
+    ctx.fillStyle = tokens.surface0;
+    ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+
+    const artSize = Math.min(ALBUM_ART_SQUARE_SIZE, rect.width - ALBUM_ART_CELL_PADDING * 2);
+    const artTopY = rect.y - rowOffsetY + ALBUM_ART_CELL_PADDING;
+    const artBottomY = artTopY + artSize;
+
+    // Rows below the square cover in long albums only need the clean gutter fill.
+    if (artSize <= 0 || artBottomY <= rect.y || artTopY >= rect.y + rect.height) {
+      ctx.restore();
+      return;
+    }
+
+    // Clip to this row's cell rect so drawing the full cover at artTopY renders
+    // the exact vertical slice seamlessly across consecutive rows.
+    ctx.beginPath();
+    ctx.rect(rect.x, rect.y, rect.width, rect.height);
+    ctx.clip();
+
+    const artX = rect.x + Math.floor((rect.width - artSize) / 2);
+    const img = artworkUrl !== null ? imageLoader.loadOrGetImage(artworkUrl, col, row) : undefined;
+
+    if (img !== undefined && img.width > 0 && img.height > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(artX, artTopY, artSize, artSize, ALBUM_ART_CORNER_RADIUS);
+      ctx.clip();
+
+      // Cover-fit so non-square artwork fills the square without distortion
+      const scale = Math.max(artSize / img.width, artSize / img.height);
+      const drawW = img.width * scale;
+      const drawH = img.height * scale;
+      const drawX = artX + (artSize - drawW) / 2;
+      const drawY = artTopY + (artSize - drawH) / 2;
+      ctx.drawImage(img, drawX, drawY, drawW, drawH);
+      ctx.restore();
+
+      ctx.strokeStyle = tokens.borderDefault;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(artX + 0.5, artTopY + 0.5, artSize - 1, artSize - 1, ALBUM_ART_CORNER_RADIUS);
+      ctx.stroke();
+    } else if (showPlaceholder) {
+      ctx.fillStyle = tokens.surface1;
+      ctx.beginPath();
+      ctx.roundRect(artX, artTopY, artSize, artSize, ALBUM_ART_CORNER_RADIUS);
+      ctx.fill();
+
+      ctx.strokeStyle = tokens.borderDefault;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(artX + 0.5, artTopY + 0.5, artSize - 1, artSize - 1, ALBUM_ART_CORNER_RADIUS);
+      ctx.stroke();
+
+      // Subtle centered vinyl disc mark for missing/loading album artwork
+      const centerX = artX + artSize / 2;
+      const centerY = artTopY + artSize / 2;
+      ctx.strokeStyle = tokens.borderStrong;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, Math.round(artSize * 0.24), 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = tokens.textDisabled;
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, Math.round(artSize * 0.08), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  },
+});
+
 // COMPONENTS
 // -------------------------------------------------------------------------------------------------
 
@@ -485,9 +607,17 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
     };
   }, [filterQuery, allTrackDefNodes]);
 
+  // Column definitions & native collection state
+  const showTrackTableThumbnails = appStore.use.showTrackTableThumbnails();
+  const setShowTrackTableThumbnails = appStore.use.setShowTrackTableThumbnails();
+  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
+  const selectedCollectionId = appStore.use.selectedCollectionId();
+  const playlistsById = appStore.use.playlistsById();
+  const columns = useColumns(numTracksInPlaylist, showTrackTableThumbnails);
+
   // Table interactions
   const {
-    sortedTrackDefs,
+    layout,
     sortedTrackIds,
     selectedTrackIds,
     selection,
@@ -496,7 +626,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
     clearSelection,
     selectAll,
     navigateByArrow,
-  } = useTableInteractions(playlistId, filteredTrackDefNodes);
+  } = useTableInteractions(playlistId, filteredTrackDefNodes, columns, showTrackTableThumbnails);
 
   const setInspectedTrackIds = appStore.use.setInspectedTrackIds();
   useEffect(() => {
@@ -522,30 +652,32 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
 
   const handleArrowNavigate = useCallback(
     (direction: ArrowNavigationDirection, shiftKey: boolean) => {
-      const nextActiveRow = navigateByArrow(direction, shiftKey);
-      if (nextActiveRow !== undefined) {
-        gridRef.current?.scrollTo(0, nextActiveRow, "vertical");
+      const nextActiveTrackIndex = navigateByArrow(direction, shiftKey);
+      if (nextActiveTrackIndex !== undefined) {
+        const displayRowIndex =
+          layout.trackIndexToDisplayRow[nextActiveTrackIndex] ?? nextActiveTrackIndex;
+        gridRef.current?.scrollTo(0, displayRowIndex, "vertical");
       }
     },
-    [navigateByArrow],
+    [navigateByArrow, layout.trackIndexToDisplayRow],
+  );
+
+  const getTrackScrollOffsetY = useCallback(
+    (trackIndex: number) =>
+      layout.trackScrollOffsetY[trackIndex] ?? trackIndex * TRACK_TABLE_ROW_HEIGHT,
+    [layout.trackScrollOffsetY],
   );
 
   useTrackTableHotkeys({
     containerElement,
     sortedTrackIds,
     selectedTrackIds,
+    getTrackScrollOffsetY,
     onSelectAll: selectAll,
     onArrowNavigate: handleArrowNavigate,
     onAnalyzeSelected: handleAnalyzeSelected,
     onFetchGenresSelected: handleFetchGenresSelected,
   });
-
-  // Column definitions & native collection state
-  const showTrackTableThumbnails = appStore.use.showTrackTableThumbnails();
-  const setShowTrackTableThumbnails = appStore.use.setShowTrackTableThumbnails();
-  const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
-  const selectedCollectionId = appStore.use.selectedCollectionId();
-  const playlistsById = appStore.use.playlistsById();
 
   // ⌥↑ / ⌥↓ keyboard reorder for manual playlists
   useEffect(() => {
@@ -594,12 +726,20 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
       el.removeEventListener("keydown", onKeyDown);
     };
   }, [nativeLibraryStatus, selectedCollectionId, playlistsById, selectedTrackIds]);
+
+  const getTrackAtDisplayRow = useCallback(
+    (rowIndex: number) => {
+      const displayRow = layout.displayRows[rowIndex];
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      return displayRow?.kind === "track" ? displayRow.track : undefined;
+    },
+    [layout.displayRows],
+  );
+
   const { handleContextMenu, isContextMenuOpen, contextMenuElement } = useTrackTableContextMenu({
     containerElement,
-    sortedTrackDefs,
+    getTrackAtDisplayRow,
   });
-
-  const columns = useColumns(numTracksInPlaylist, showTrackTableThumbnails);
 
   const activeCollectionLabel = useMemo(() => {
     switch (selectedCollectionId) {
@@ -635,47 +775,81 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
   // Get cell content
   const getCellContent = useCallback(
     ([col, row]: Item): GridCell => {
-      const track = sortedTrackDefs[row];
+      const displayRow = layout.displayRows[row];
+      const colId = columns[col]?.id as TrackTableColumnId | undefined;
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-      if (!track) {
+      if (!displayRow) {
         return {
           kind: GridCellKind.Text,
           data: "",
           displayData: "",
           allowOverlay: false,
+          readonly: true,
         };
       }
 
-      switch (col) {
-        case 0: // Index
+      if (colId === "artwork") {
+        const group = layout.groups[displayRow.groupIndex];
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        const artworkUrl = group?.hasArtworkOrAlbum
+          ? resolveArtworkUrl(group.artworkHash, "thumb", group.representativeTrackId)
+          : null;
+        return {
+          kind: GridCellKind.Custom,
+          data: {
+            kind: "albumArt",
+            artworkUrl,
+            rowOffsetY: displayRow.rowOffsetY,
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+            showPlaceholder: group?.hasArtworkOrAlbum ?? false,
+          },
+          allowOverlay: false,
+          copyData: "",
+        } satisfies AlbumArtCell;
+      }
+
+      if (displayRow.kind === "spacer") {
+        return {
+          kind: GridCellKind.Text,
+          data: "",
+          displayData: "",
+          allowOverlay: false,
+          readonly: true,
+        };
+      }
+
+      const { track } = displayRow;
+
+      switch (colId) {
+        case "index":
           return {
             kind: GridCellKind.Number,
             data: track.indexInPlaylist + 1,
             displayData: (track.indexInPlaylist + 1).toString(),
             allowOverlay: false,
           };
-        case 1: // BPM
+        case "bpm":
           return {
             kind: GridCellKind.Text,
             data: track.BPM?.toString() ?? "",
             displayData: track.BPM?.toString() ?? "",
             allowOverlay: true,
           };
-        case 2: // Name
+        case "name":
           return {
             kind: GridCellKind.Text,
             data: track.Name ?? "",
             displayData: track.Name ?? "",
             allowOverlay: true,
           };
-        case 3: // Artist
+        case "artist":
           return {
             kind: GridCellKind.Text,
             data: track.Artist ?? "",
             displayData: track.Artist ?? "",
             allowOverlay: true,
           };
-        case 4: {
+        case "genre": {
           // Genre
           const genre = track.Genre?.trim();
           const hasNoGenres = trackIdsWithoutDiscogsGenresSet.has(track["Track ID"]);
@@ -688,7 +862,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
             readonly: hasNoGenres && !genre,
           };
         }
-        case 5: {
+        case "rating": {
           // Rating (interactive custom cell) - convert from 0-100 to 0-5 scale
           const ratingOutOf100 = track.Rating ?? 0;
           const ratingOutOf5 = Math.round(ratingOutOf100 / 20);
@@ -699,7 +873,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
             copyData: String(ratingOutOf5),
           } satisfies RatingCell;
         }
-        case 6: {
+        case "fileType": {
           // File Type (badge cell, highlighted when format is in flaggedFormats)
           const fileType = getTrackFileType(track) ?? "--";
           const isFlagged = track.isFlaggedFormat === true;
@@ -718,7 +892,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
             copyData: fileType,
           } satisfies BadgeCell;
         }
-        case 7: {
+        case "source": {
           // Source (badge cell)
           const source = getTrackFileSource(track);
           const sourceColor =
@@ -731,7 +905,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
             copyData: source,
           } satisfies BadgeCell;
         }
-        case 8: {
+        case "dateAdded": {
           // Date Added
           const date = track["Date Added"];
           const dateStr = date ? date.toLocaleDateString() : "--";
@@ -743,16 +917,6 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
             readonly: true,
           };
         }
-        case 9: {
-          // Optional 24x24px Album Art thumbnail column (when showTrackTableThumbnails is enabled)
-          const thumbUrl = resolveArtworkUrl(track.artworkHash ?? null, "thumb", track.id);
-          return {
-            kind: GridCellKind.Image,
-            data: thumbUrl !== null ? [thumbUrl] : [],
-            allowOverlay: false,
-            rounding: 4,
-          };
-        }
         default:
           return {
             kind: GridCellKind.Text,
@@ -762,7 +926,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
           };
       }
     },
-    [sortedTrackDefs, trackIdsWithoutDiscogsGenresSet],
+    [layout, columns, trackIdsWithoutDiscogsGenresSet],
   );
 
   // Provide React component editors for custom cells
@@ -781,11 +945,16 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
   const tokens = useCanvasTokens();
   const theme = useGridTheme(tokens);
 
-  // Handle row highlighting for active track and hover
+  // Handle row highlighting for active track, album group dividers, and hover
   const activeTrackId = appStore.use.activeTrackId();
   const getRowThemeOverride = useCallback(
     (row: number) => {
-      const track = sortedTrackDefs[row];
+      const displayRow = layout.displayRows[row];
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (!displayRow) {
+        return undefined;
+      }
+
       const isSelected = selection.rows.hasIndex(row);
       const isPrevSelected = row > 0 && selection.rows.hasIndex(row - 1);
       const themeOverride: Partial<GridTheme> = {};
@@ -794,16 +963,23 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
       const isSelectionEdge = (isSelected && !isPrevSelected) || (!isSelected && isPrevSelected);
       if (isSelectionEdge) {
         themeOverride.horizontalBorderColor = tokens.accent500;
+      } else if (showTrackTableThumbnails && row > 0 && displayRow.rowOffsetY === 0) {
+        // Subtle horizontal divider between consecutive album groups
+        themeOverride.horizontalBorderColor = tokens.borderDefault;
+      }
+
+      if (displayRow.kind === "spacer") {
+        themeOverride.bgCell = tokens.surface0;
+        return themeOverride;
       }
 
       // Apply alternating row background
-      if (row % 2 === 1) {
+      if (displayRow.trackIndex % 2 === 1) {
         themeOverride.bgCell = tokens.surface1;
       }
 
       // Apply active track background
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-      if (track && activeTrackId === track.id) {
+      if (activeTrackId === displayRow.track.id) {
         themeOverride.bgCell = theme.bgCellMedium;
       }
       // Apply hover styling
@@ -814,27 +990,34 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
       return Object.keys(themeOverride).length > 0 ? themeOverride : undefined;
     },
     [
-      sortedTrackDefs,
+      layout.displayRows,
+      showTrackTableThumbnails,
       activeTrackId,
       theme.bgCellMedium,
       theme.bgHeaderHovered,
       hoveredRow,
       selection,
       tokens.accent500,
+      tokens.borderDefault,
+      tokens.surface0,
       tokens.surface1,
     ],
   );
 
-  // Handle item hover to track which row is being hovered
-  const handleItemHovered = useCallback((args: GridMouseEventArgs) => {
-    // Only set hover when actually hovering over a cell, not header or empty space
-    if (args.kind === "cell") {
-      const [, row] = args.location;
-      setHoveredRow(row);
-    } else {
-      setHoveredRow(undefined);
-    }
-  }, []);
+  // Handle item hover to track which track row is being hovered (ignore spacer rows)
+  const handleItemHovered = useCallback(
+    (args: GridMouseEventArgs) => {
+      if (args.kind === "cell") {
+        const [, row] = args.location;
+        const displayRow = layout.displayRows[row];
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        setHoveredRow(displayRow?.kind === "track" ? row : undefined);
+      } else {
+        setHoveredRow(undefined);
+      }
+    },
+    [layout.displayRows],
+  );
 
   const ratingCellRenderer = useMemo(() => {
     return getRatingCellRenderer(tokens);
@@ -843,6 +1026,15 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
   const badgeCellRenderer = useMemo(() => {
     return getBadgeCellRenderer(tokens);
   }, [tokens]);
+
+  const albumArtCellRenderer = useMemo(() => {
+    return getAlbumArtCellRenderer(tokens);
+  }, [tokens]);
+
+  const getRowHeight = useCallback(
+    (row: number) => layout.displayRows[row]?.rowHeight ?? TRACK_TABLE_ROW_HEIGHT,
+    [layout.displayRows],
+  );
 
   const table = (
     <div
@@ -860,7 +1052,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
         ref={gridRef}
         width={containerWidth}
         columns={columns}
-        rows={sortedTrackDefs.length}
+        rows={layout.displayRows.length}
         getCellContent={getCellContent}
         provideEditor={provideEditor}
         getRowThemeOverride={getRowThemeOverride}
@@ -869,13 +1061,13 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
         onSelectionCleared={clearSelection}
         onHeaderClicked={handleHeaderClick}
         onCellClicked={handleCellClicked}
-        rowHeight={TRACK_TABLE_ROW_HEIGHT}
+        rowHeight={showTrackTableThumbnails ? getRowHeight : TRACK_TABLE_ROW_HEIGHT}
         headerHeight={TRACK_TABLE_HEADER_HEIGHT}
         headerIcons={headerIcons}
         smoothScrollX={true}
         smoothScrollY={true}
         theme={theme}
-        customRenderers={[ratingCellRenderer, badgeCellRenderer]}
+        customRenderers={[ratingCellRenderer, badgeCellRenderer, albumArtCellRenderer]}
         onCellContextMenu={(_cell, args) => {
           args.preventDefault();
           handleContextMenu(args);
@@ -1198,59 +1390,71 @@ function useColumns(numTracksInPlaylist: number, showThumbnails: boolean): GridC
   return useMemo(() => {
     const baseColumns: GridColumn[] = [
       {
+        id: "index",
         title: "#",
         width: indexColumnWidth,
         icon: getSortIcon(TrackPropertySortKey.INDEX),
       },
+    ];
+    if (showThumbnails) {
+      baseColumns.push({
+        id: "artwork",
+        title: "Album Art",
+        width: ALBUM_ART_COLUMN_WIDTH,
+      });
+    }
+    baseColumns.push(
       {
+        id: "bpm",
         title: "BPM",
         width: bpmColumnWidth,
         icon: getSortIcon(TrackPropertySortKey.BPM),
       },
       {
+        id: "name",
         title: "Name",
         width: 200,
         grow: 1,
         icon: getSortIcon(TrackPropertySortKey.NAME),
       },
       {
+        id: "artist",
         title: "Artist",
         width: 200,
         grow: 1,
         icon: getSortIcon(TrackPropertySortKey.ARTIST),
       },
       {
+        id: "genre",
         title: "Genres",
         width: genresColumnWidth,
         icon: getSortIcon(TrackPropertySortKey.GENRE),
       },
       {
+        id: "rating",
         title: "Rating",
         width: ratingColumnWidth,
         icon: getSortIcon(TrackPropertySortKey.RATING),
       },
       {
+        id: "fileType",
         title: "File Type",
         width: fileTypeColumnWidth,
         icon: getSortIcon(TrackPropertySortKey.FILETYPE),
       },
       {
+        id: "source",
         title: "Source",
         width: fileSourceColumnWidth,
         icon: getSortIcon(TrackPropertySortKey.FILESOURCE),
       },
       {
+        id: "dateAdded",
         title: "Date",
         width: dateAddedColumnWidth,
         icon: getSortIcon(TrackPropertySortKey.DATE_ADDED),
       },
-    ];
-    if (showThumbnails) {
-      baseColumns.push({
-        title: "Art",
-        width: 38,
-      });
-    }
+    );
     return baseColumns;
   }, [indexColumnWidth, getSortIcon, showThumbnails]);
 }
@@ -1291,13 +1495,18 @@ const EMPTY_SELECTION_STATE: SelectionState = {
   activeRow: undefined,
 };
 
-function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackDefinitionNode[] }) {
+function useTableInteractions(
+  playlistId: string,
+  trackDefNodes: { nodes: TrackDefinitionNode[] },
+  columns: readonly GridColumn[],
+  showAlbumArt: boolean,
+) {
   const setSelectedTrackId = appStore.use.setSelectedTrackId();
   const setActiveTrackId = appStore.use.setActiveTrackId();
   const trackTableSort = appStore.use.trackTableSort();
   const setTrackTableSort = appStore.use.setTrackTableSort();
 
-  // Multi-row selection state scoped to the active playlist
+  // Multi-row selection state scoped to the active playlist (stores track indices, never spacer rows)
   const [scopedSelection, setScopedSelection] = useState<{
     playlistId: string;
     state: SelectionState;
@@ -1317,7 +1526,7 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
   );
 
   // Track last click for double-click detection (since onCellActivated doesn't fire reliably)
-  const lastClickRef = useRef<{ row: number; timestamp: number } | null>(null);
+  const lastClickRef = useRef<{ trackIndex: number; timestamp: number } | null>(null);
   const DOUBLE_CLICK_THRESHOLD_MS = 400;
 
   const sortedTrackDefs = useMemo(() => {
@@ -1326,6 +1535,11 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
     const sorted = trackDefNodes.nodes.slice().sort(sortFn);
     return reverse ? sorted.reverse() : sorted;
   }, [trackDefNodes.nodes, trackTableSort]);
+
+  const layout = useMemo(
+    () => buildTrackTableLayout(sortedTrackDefs, { showAlbumArt }),
+    [sortedTrackDefs, showAlbumArt],
+  );
 
   const sortedTrackIds = useMemo(() => sortedTrackDefs.map((d) => d.id), [sortedTrackDefs]);
 
@@ -1341,9 +1555,9 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
 
   const handleHeaderClick = useCallback(
     (colIndex: number, _args: HeaderClickedEventArgs) => {
-      const sortKey = columnSortKeyMap[colIndex];
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-      if (sortKey) {
+      const colId = columns[colIndex]?.id as TrackTableColumnId | undefined;
+      const sortKey = colId !== undefined ? columnSortKeyById[colId] : undefined;
+      if (sortKey !== undefined) {
         const isCurrentSort = trackTableSort.sortKey === sortKey;
         const reverse = isCurrentSort ? !trackTableSort.reverse : false;
         log.debug(
@@ -1352,7 +1566,7 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
         setTrackTableSort({ sortKey, reverse });
       }
     },
-    [trackTableSort, setTrackTableSort],
+    [columns, trackTableSort, setTrackTableSort],
   );
 
   // Clear table row selection
@@ -1360,7 +1574,7 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
     setSelectionState(EMPTY_SELECTION_STATE);
   }, [setSelectionState]);
 
-  // Select all currently visible rows (respects active filter and sort)
+  // Select all currently visible track rows (respects active filter and sort, skips spacers)
   const selectAll = useCallback(() => {
     setSelectionState(selectAllRows(sortedTrackDefs.length));
   }, [setSelectionState, sortedTrackDefs.length]);
@@ -1383,18 +1597,28 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
   // Handle cell click with modifier key support for multi-selection and double-click detection
   const handleCellClicked = useCallback(
     (cell: Item, event: CellClickedEventArgs) => {
-      const [, row] = cell;
+      const [, displayRowIndex] = cell;
       const now = Date.now();
       const hasModifier = event.shiftKey || event.metaKey || event.ctrlKey;
+      const displayRow = layout.displayRows[displayRowIndex];
 
       // If clicking on empty space (row out of bounds), clear selection
-      if (row >= sortedTrackDefs.length) {
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (!displayRow) {
         clearSelection();
         lastClickRef.current = null;
         return;
       }
 
-      // Detect double-click: same row, within threshold, no modifier keys
+      // Spacer rows beneath short albums are non-selectable whitespace
+      if (displayRow.kind === "spacer") {
+        lastClickRef.current = null;
+        return;
+      }
+
+      const { trackIndex, track } = displayRow;
+
+      // Detect double-click: same track row, within threshold, no modifier keys
       //
       // NOTE: We implement manual double-click detection here instead of using glide-data-grid's
       // `onCellActivated` event because that event does not fire reliably in our configuration.
@@ -1405,27 +1629,23 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
       const lastClick = lastClickRef.current;
       const isDoubleClick =
         !hasModifier &&
-        lastClick?.row === row &&
+        lastClick?.trackIndex === trackIndex &&
         now - lastClick.timestamp < DOUBLE_CLICK_THRESHOLD_MS;
 
       if (isDoubleClick) {
         // Double-click detected: load track in player
-        const track = sortedTrackDefs[row];
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-        if (track) {
-          setActiveTrackId(track.id);
-          setSelectedTrackId(track.id);
-        }
+        setActiveTrackId(track.id);
+        setSelectedTrackId(track.id);
         lastClickRef.current = null; // Reset to prevent triple-click triggering again
         return;
       }
 
       // Update last click for future double-click detection
-      lastClickRef.current = { row, timestamp: now };
+      lastClickRef.current = { trackIndex, timestamp: now };
 
-      // Handle selection
+      // Handle selection in track-index space
       const nextState = computeNextSelection(effectiveSelectionState, {
-        row,
+        row: trackIndex,
         shiftKey: event.shiftKey,
         metaKey: event.metaKey,
         ctrlKey: event.ctrlKey,
@@ -1434,7 +1654,7 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
     },
     [
       effectiveSelectionState,
-      sortedTrackDefs,
+      layout.displayRows,
       clearSelection,
       setSelectionState,
       setActiveTrackId,
@@ -1442,7 +1662,7 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
     ],
   );
 
-  // Create selection based on effectiveSelectionState for multi-row selection
+  // Map selected track indices to display row indices so spacer rows are never highlighted
   const selection = useMemo((): GridSelection => {
     const { selectedRows, lastClickedRow, activeRow } = effectiveSelectionState;
     if (selectedRows.size === 0) {
@@ -1453,27 +1673,41 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
       };
     }
 
-    const slices = getContiguousRowSlices(selectedRows);
+    const selectedDisplayRows = new Set<number>();
+    for (const trackIndex of selectedRows) {
+      const displayRowIndex = layout.trackIndexToDisplayRow[trackIndex];
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+      if (displayRowIndex !== undefined) {
+        selectedDisplayRows.add(displayRowIndex);
+      }
+    }
+
+    const slices = getContiguousRowSlices(selectedDisplayRows);
     let rowSelection = CompactSelection.empty();
     for (const slice of slices) {
       rowSelection = rowSelection.add(slice);
     }
 
     const lastSlice = slices[slices.length - 1];
-    const currentRow = activeRow ?? lastClickedRow ?? lastSlice[1] - 1;
+    const currentTrackIndex = activeRow ?? lastClickedRow;
+    const currentDisplayRow =
+      currentTrackIndex !== undefined
+        ? (layout.trackIndexToDisplayRow[currentTrackIndex] ?? lastSlice[1] - 1)
+        : lastSlice[1] - 1;
     return {
       columns: CompactSelection.empty(),
       rows: rowSelection,
       current: {
-        cell: [0, currentRow] as [number, number],
-        range: { x: 0, y: currentRow, width: 1, height: 1 },
+        cell: [0, currentDisplayRow] as [number, number],
+        range: { x: 0, y: currentDisplayRow, width: 1, height: 1 },
         rangeStack: [],
       },
     };
-  }, [effectiveSelectionState]);
+  }, [effectiveSelectionState, layout.trackIndexToDisplayRow]);
 
   return useMemo(
     () => ({
+      layout,
       sortedTrackDefs,
       sortedTrackIds,
       selectedTrackIds,
@@ -1485,6 +1719,7 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
       navigateByArrow,
     }),
     [
+      layout,
       sortedTrackDefs,
       sortedTrackIds,
       selectedTrackIds,
