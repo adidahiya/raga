@@ -19,8 +19,13 @@ export function* loadAudioBuffer(options: LoadAudioBufferOptions): Operation<Aud
     throw new Error(`Failed to fetch audio (${response.status.toString()}): ${fileUrl}`);
   }
   const arrayBuffer = yield* call(() => response.arrayBuffer());
-  const audioBuffer = yield* call(() => new AudioContext().decodeAudioData(arrayBuffer));
-  return audioBuffer;
+  const audioContext = new AudioContext();
+  try {
+    const audioBuffer = yield* call(() => audioContext.decodeAudioData(arrayBuffer));
+    return audioBuffer;
+  } finally {
+    yield* call(() => audioContext.close());
+  }
 }
 
 export function getAudioFileURL({

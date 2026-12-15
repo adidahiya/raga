@@ -1,6 +1,22 @@
+import { existsSync } from "node:fs";
+
+import ffmpegStaticPath from "ffmpeg-static";
+
+// ffmpeg-static downloads a GPL binary for the *build host* platform/arch at install time.
+// Run `yarn dist` on the target platform/arch, or set FFMPEG_BIN to a target-arch ffmpeg binary.
+const resolvedFfmpegPath = process.env.FFMPEG_BIN || ffmpegStaticPath;
+if (!resolvedFfmpegPath || !existsSync(resolvedFfmpegPath)) {
+  throw new Error(
+    `Missing ffmpeg binary for Electron packaging (resolved: ${String(resolvedFfmpegPath)}). ` +
+      `Reinstall ffmpeg-static or set FFMPEG_BIN.`,
+  );
+}
+
 export default {
   packagerConfig: {
     executableName: "raga-app",
+    // Ship the platform-specific ffmpeg binary outside any ASAR archive so the utility process can execute it
+    extraResource: [resolvedFfmpegPath],
   },
   rebuildConfig: {},
   makers: [

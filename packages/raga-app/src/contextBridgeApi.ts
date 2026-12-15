@@ -50,7 +50,7 @@ export interface ContextBridgeApi {
   /** Handle a server event once, and remove the handler after it's called once */
   handleOnce: <T extends object = object>(
     channel: ServerEventChannel,
-    callback: (event: IpcRendererEvent, data?: T) => void,
+    callback: (data: T) => void,
   ) => void;
 
   /** Remove a server event handler */

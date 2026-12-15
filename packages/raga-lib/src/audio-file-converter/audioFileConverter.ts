@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,6 +39,11 @@ export interface MP3ConversionOptions {
   sampleRate?: number;
 }
 
+export interface AudioFileConverterOptions {
+  ffmpeg?: typeof ffmpeg;
+  temporaryOutputDir?: string;
+}
+
 export default class AudioFileConverter {
   public temporaryOutputDir: string;
 
@@ -46,10 +51,10 @@ export default class AudioFileConverter {
     return this.options.ffmpeg ?? ffmpeg;
   }
 
-  constructor(private options: { ffmpeg?: typeof ffmpeg }) {
+  constructor(private options: AudioFileConverterOptions = {}) {
     // N.B. the `tempy` package is not compatible with Vite for some strange reason, so we
     // create temp directories ourself with built-in Node.js APIs
-    const tempDir = join(tmpdir(), LIB_PACKAGE_NAME, "converted");
+    const tempDir = options.temporaryOutputDir ?? join(tmpdir(), LIB_PACKAGE_NAME, "converted");
 
     log.debug(`Creating temporary folder for audio conversion output ${tempDir}`);
     mkdirSync(tempDir, { recursive: true });
@@ -155,7 +160,9 @@ export default class AudioFileConverter {
   }
 
   public cleanup() {
-    throw new Error(LibErrors.UNIMPLEMENTED);
+    if (existsSync(this.temporaryOutputDir)) {
+      rmSync(this.temporaryOutputDir, { recursive: true, force: true });
+    }
   }
 
   /** @throws if unable to create output dir */
