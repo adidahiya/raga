@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@adahiya/raga-design-system": "workspace:*",
+    "@adahiya/raga-lib": "workspace:*",
     "@adahiya/raga-types": "workspace:*",
     "@faker-js/faker": "^9.8.0",
     "@glideapps/glide-data-grid": "^6.0.3",

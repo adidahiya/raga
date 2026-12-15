@@ -5,9 +5,10 @@
  */
 
 import {
+  type AppleMusicPlaylistInfo,
   ClientEventChannel,
   type LibrarySnapshot,
-  type MainInvokeChannel,
+  MainInvokeChannel,
   type NativePlaylist,
   type NativeTrack,
   ServerEventChannel,
@@ -15,10 +16,16 @@ import {
   UtilityRpcChannel,
   type UtilityRpcRequestMap,
   type UtilityRpcResponseMap,
+  type WantlistItem,
+  type WantlistMatchCandidate,
+  type WantlistSettings,
+  type WantlistSource,
+  type WantlistSyncStatus,
 } from "@adahiya/raga-types";
 import { Roarr } from "roarr";
 
 import { generateMockNativeLibrary } from "./common/mockNativeLibrary";
+import { generateMockWantlistSeed } from "./common/mockWantlist";
 
 const log = Roarr.child({ module: "webApi" });
 
@@ -65,6 +72,15 @@ class MockLibraryBackend {
   private watchedFolders: LibrarySnapshot["watchedFolders"];
   private volumeStatusByPath: Record<string, "online" | "offline">;
   private flaggedFormats: LibrarySnapshot["flaggedFormats"];
+  private wantlistSources: WantlistSource[];
+  private wantlistAvailablePlaylists: AppleMusicPlaylistInfo[];
+  private wantlistItems: WantlistItem[];
+  private wantlistBaselineSkippedCount: number;
+  private wantlistSettings: WantlistSettings;
+  private wantlistSyncStatus: WantlistSyncStatus;
+  private wantlistCandidates: WantlistMatchCandidate[];
+  private wantlistRejectedKeys = new Set<string>();
+  private nextWantlistId = 200;
   private readonly emitPush: <C extends ServerEventChannel>(
     channel: C,
     payload: ServerEventPayloadMap[C],
@@ -80,6 +96,42 @@ class MockLibraryBackend {
     this.watchedFolders = seed.watchedFolders;
     this.volumeStatusByPath = { ...seed.volumeStatusByPath };
     this.flaggedFormats = [...seed.flaggedFormats];
+
+    const wantlistSeed = generateMockWantlistSeed(this.tracks);
+    this.wantlistSources = wantlistSeed.sources;
+    this.wantlistAvailablePlaylists = wantlistSeed.availablePlaylists;
+    this.wantlistItems = wantlistSeed.items;
+    this.wantlistBaselineSkippedCount = wantlistSeed.baselineSkippedCount;
+    this.wantlistSettings = wantlistSeed.settings;
+    this.wantlistSyncStatus = wantlistSeed.syncStatus;
+    this.wantlistCandidates = wantlistSeed.initialCandidates;
+  }
+
+  private getActiveWantlistCandidates(): WantlistMatchCandidate[] {
+    const openIds = new Set(
+      this.wantlistItems.filter((i) => i.status === "to_acquire").map((i) => i.id),
+    );
+    return this.wantlistCandidates.filter(
+      (c) =>
+        openIds.has(c.wantlistItemId) &&
+        !this.wantlistRejectedKeys.has(`${String(c.wantlistItemId)}::${c.trackPersistentId}`),
+    );
+  }
+
+  private emitWantlistState(): void {
+    const matchCandidates = this.getActiveWantlistCandidates();
+    this.emitPush(ServerEventChannel.WANTLIST_STATE_UPDATED, {
+      items: this.wantlistItems.map((i) => ({ ...i })),
+      baselineSkippedCount: this.wantlistBaselineSkippedCount,
+      sources: this.wantlistSources.map((s) => ({ ...s })),
+      matchCandidates: matchCandidates.map((c) => ({ ...c })),
+    });
+    const highCount = matchCandidates.filter((c) => c.confidence === "high").length;
+    this.emitPush(ServerEventChannel.WANTLIST_MATCH_CANDIDATES_UPDATED, {
+      highCount,
+      possibleCount: matchCandidates.length - highCount,
+      totalCount: matchCandidates.length,
+    });
   }
 
   private nextRev() {
@@ -626,6 +678,258 @@ class MockLibraryBackend {
         } as unknown as UtilityRpcResponseMap[C]);
       }
 
+      case UtilityRpcChannel.WANTLIST_LOAD_SNAPSHOT:
+        return Promise.resolve({
+          items: this.wantlistItems.map((i) => ({ ...i })),
+          baselineSkippedCount: this.wantlistBaselineSkippedCount,
+          sources: this.wantlistSources.map((s) => ({ ...s })),
+          matchCandidates: this.getActiveWantlistCandidates().map((c) => ({ ...c })),
+          settings: { ...this.wantlistSettings },
+          syncStatus: { ...this.wantlistSyncStatus },
+        } as unknown as UtilityRpcResponseMap[C]);
+
+      case UtilityRpcChannel.WANTLIST_LIST_APPLE_MUSIC_PLAYLISTS:
+        return Promise.resolve({
+          playlists: this.wantlistAvailablePlaylists.map((p) => ({ ...p })),
+          musicRunning: true,
+        } as unknown as UtilityRpcResponseMap[C]);
+
+      case UtilityRpcChannel.WANTLIST_UPDATE_SOURCES: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_UPDATE_SOURCES];
+        const now = new Date().toISOString();
+        for (const incoming of req.sources) {
+          const existing = this.wantlistSources.find(
+            (s) =>
+              (incoming.externalId !== undefined &&
+                incoming.externalId !== null &&
+                s.externalId === incoming.externalId) ||
+              s.name === incoming.name,
+          );
+          if (existing !== undefined) {
+            existing.enabled = incoming.enabled;
+            existing.initialCutoffDays = incoming.initialCutoffDays;
+            existing.updatedAt = now;
+          } else {
+            this.wantlistSources.push({
+              id: this.wantlistSources.length + 1,
+              kind: incoming.kind,
+              name: incoming.name,
+              externalId: incoming.externalId ?? null,
+              enabled: incoming.enabled,
+              initialCutoffDays: incoming.initialCutoffDays,
+              baselineInitializedAt: null,
+              lastSyncAt: null,
+              lastSyncTrackCount: null,
+              lastSyncError: null,
+              createdAt: now,
+              updatedAt: now,
+            });
+          }
+        }
+        this.emitWantlistState();
+        return Promise.resolve({
+          sources: this.wantlistSources.map((s) => ({ ...s })),
+        } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.WANTLIST_UPDATE_SETTINGS: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_UPDATE_SETTINGS];
+        this.wantlistSettings = {
+          ...this.wantlistSettings,
+          ...req,
+        };
+        return Promise.resolve({
+          settings: { ...this.wantlistSettings },
+        } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.WANTLIST_SYNC_NOW:
+      case UtilityRpcChannel.WANTLIST_MAYBE_AUTO_SYNC: {
+        const now = new Date().toISOString();
+        this.wantlistSyncStatus = { isSyncing: false, lastSyncAt: now };
+        this.emitPush(ServerEventChannel.WANTLIST_SYNC_STATUS_CHANGED, {
+          ...this.wantlistSyncStatus,
+        });
+        this.emitWantlistState();
+        const candidates = this.getActiveWantlistCandidates();
+        const highCount = candidates.filter((c) => c.confidence === "high").length;
+        return Promise.resolve({
+          outcome: "synced",
+          addedToAcquireCount: 0,
+          baselineSkippedCount: 0,
+          updatedMetadataCount: this.wantlistItems.length,
+          markedUnfavoritedCount: 0,
+          floodGuardTriggered: false,
+          floodGuardSkippedCount: 0,
+          matchCandidateCounts: {
+            highCount,
+            possibleCount: candidates.length - highCount,
+            totalCount: candidates.length,
+          },
+        } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.WANTLIST_PROMOTE_BASELINE: {
+        const promotedCount = Math.min(this.wantlistBaselineSkippedCount, 3);
+        this.wantlistBaselineSkippedCount = Math.max(
+          0,
+          this.wantlistBaselineSkippedCount - promotedCount,
+        );
+        const now = new Date().toISOString();
+        for (let i = 0; i < promotedCount; i += 1) {
+          const id = this.nextWantlistId;
+          this.nextWantlistId += 1;
+          this.wantlistItems.unshift({
+            id,
+            sourceKind: "apple_music",
+            sourceId: 1,
+            sourcePlaylistName: "Favorite Songs",
+            externalId: `AM_PROMOTED_${String(id)}`,
+            status: "to_acquire",
+            title: `Archived Favorite #${String(i + 1)}`,
+            artist: "Theo Parrish",
+            album: "Sound Signature",
+            albumArtist: "Theo Parrish",
+            genre: "Deep House",
+            year: 2005,
+            durationMs: 420_000,
+            cloudStatus: "subscription",
+            sourceDateAdded: now,
+            notes: "",
+            matchedTrackId: null,
+            matchedTrackPersistentId: null,
+            acquiredAt: null,
+            dismissedAt: null,
+            removedFromSourceAt: null,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+        this.emitWantlistState();
+        return Promise.resolve({ promotedCount } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.WANTLIST_ADD_MANUAL_ITEM: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_ADD_MANUAL_ITEM];
+        const now = new Date().toISOString();
+        const id = this.nextWantlistId;
+        this.nextWantlistId += 1;
+        const item: WantlistItem = {
+          id,
+          sourceKind: "manual",
+          sourceId: null,
+          sourcePlaylistName: null,
+          externalId: null,
+          status: "to_acquire",
+          title: req.title.trim(),
+          artist: req.artist.trim(),
+          album: (req.album ?? "").trim(),
+          albumArtist: "",
+          genre: "",
+          year: null,
+          durationMs: null,
+          cloudStatus: null,
+          sourceDateAdded: now,
+          notes: (req.notes ?? "").trim(),
+          matchedTrackId: null,
+          matchedTrackPersistentId: null,
+          acquiredAt: null,
+          dismissedAt: null,
+          removedFromSourceAt: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        this.wantlistItems.unshift(item);
+        this.emitWantlistState();
+        return Promise.resolve({ item } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.WANTLIST_UPDATE_ITEM: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_UPDATE_ITEM];
+        const existing = this.wantlistItems.find((i) => i.id === req.itemId);
+        if (existing === undefined) {
+          return Promise.reject(new Error(`Wantlist item ${String(req.itemId)} not found`));
+        }
+        Object.assign(existing, req.patch, { updatedAt: new Date().toISOString() });
+        this.emitWantlistState();
+        return Promise.resolve({ item: { ...existing } } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.WANTLIST_DISMISS_ITEMS: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_DISMISS_ITEMS];
+        const now = new Date().toISOString();
+        let dismissedCount = 0;
+        for (const item of this.wantlistItems) {
+          if (req.itemIds.includes(item.id) && item.status !== "dismissed") {
+            item.status = "dismissed";
+            item.dismissedAt = now;
+            item.updatedAt = now;
+            dismissedCount += 1;
+          }
+        }
+        this.emitWantlistState();
+        return Promise.resolve({ dismissedCount } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.WANTLIST_RESTORE_ITEMS: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_RESTORE_ITEMS];
+        const now = new Date().toISOString();
+        let restoredCount = 0;
+        for (const item of this.wantlistItems) {
+          if (req.itemIds.includes(item.id) && item.status !== "to_acquire") {
+            item.status = "to_acquire";
+            item.matchedTrackId = null;
+            item.matchedTrackPersistentId = null;
+            item.acquiredAt = null;
+            item.dismissedAt = null;
+            item.updatedAt = now;
+            restoredCount += 1;
+          }
+        }
+        this.emitWantlistState();
+        return Promise.resolve({ restoredCount } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.WANTLIST_CONFIRM_MATCHES: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_CONFIRM_MATCHES];
+        const now = new Date().toISOString();
+        let confirmedCount = 0;
+        for (const pair of req.pairs) {
+          const item = this.wantlistItems.find((i) => i.id === pair.itemId);
+          const track = this.tracks.find((t) => t.id === pair.trackId);
+          if (item !== undefined && track !== undefined && item.status === "to_acquire") {
+            item.status = "acquired";
+            item.matchedTrackId = track.id;
+            item.matchedTrackPersistentId = track.persistentId;
+            item.acquiredAt = now;
+            item.updatedAt = now;
+            confirmedCount += 1;
+          }
+        }
+        this.emitWantlistState();
+        return Promise.resolve({ confirmedCount } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.WANTLIST_REJECT_MATCH: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_REJECT_MATCH];
+        const track = this.tracks.find((t) => t.id === req.trackId);
+        if (track !== undefined) {
+          this.wantlistRejectedKeys.add(`${String(req.itemId)}::${track.persistentId}`);
+          this.emitWantlistState();
+          return Promise.resolve({ rejected: true } as unknown as UtilityRpcResponseMap[C]);
+        }
+        return Promise.resolve({ rejected: false } as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.WANTLIST_PLAY_IN_APPLE_MUSIC:
+        return Promise.resolve({ played: true } as unknown as UtilityRpcResponseMap[C]);
+
       default:
         // Touch nextRev helper so TS keeps it ready for Phase 2–4 mock handlers
         void this.nextRev;
@@ -670,7 +974,18 @@ class WebApi implements WebContextBridgeApi {
     return this.backend.handleRequest(channel, payload);
   }
 
-  invokeMain<TRes = unknown>(channel: MainInvokeChannel): Promise<TRes> {
+  invokeMain<TRes = unknown>(channel: MainInvokeChannel, payload?: unknown): Promise<TRes> {
+    if (channel === MainInvokeChannel.SHELL_OPEN_EXTERNAL) {
+      const url = (payload as { url?: string } | undefined)?.url;
+      if (typeof url === "string" && url.startsWith("https://") && typeof window !== "undefined") {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+      return Promise.resolve({ opened: true } as TRes);
+    }
+    if (channel === MainInvokeChannel.SHELL_REVEAL_FILES) {
+      const filepaths = (payload as { filepaths?: string[] } | undefined)?.filepaths ?? [];
+      return Promise.resolve({ revealed: filepaths.length } as TRes);
+    }
     log.warn({ channel }, `[WebApi] invokeMain called with channel: ${channel}`);
     return Promise.resolve(null as TRes);
   }

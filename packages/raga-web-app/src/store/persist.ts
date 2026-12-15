@@ -40,6 +40,16 @@ const OMIT_FROM_PERSISTENCE: (keyof AppState)[] = [
   "volumeStatusByPath",
   "scanProgressByFolderId",
   "formatSwapCandidateCount",
+  "wantlistStatus",
+  "wantlistItemsById",
+  "baselineSkippedCount",
+  "wantlistSources",
+  "wantlistMatchCandidates",
+  "wantlistMatchCandidateCounts",
+  "wantlistSettings",
+  "wantlistSyncStatus",
+  "selectedWantlistItemIds",
+  "wantlistMusicNotRunningNotice",
 ];
 
 // Removed persisted keys stripped on rehydration so old localStorage entries do not linger

@@ -3,6 +3,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import type { AudioFormat } from "@adahiya/raga-types";
 
+import { normalizeSearchText } from "../wantlist/normalizeText.js";
+
+export { normalizeSearchText };
+
 /**
  * Computes the HFS+-safe canonical lookup key for a POSIX path:
  * normalized separators + Unicode NFC + lowercase.
@@ -37,19 +41,6 @@ export function fromMusicAppFileUrl(fileUrl: string): string {
     return fileUrl;
   }
   return fileURLToPath(fileUrl);
-}
-
-/**
- * Accent-insensitive, case-insensitive, whitespace-collapsed normalization
- * used for SQLite `norm_*` columns and Smart Playlist text rules.
- */
-export function normalizeSearchText(input: string): string {
-  return input
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 /**

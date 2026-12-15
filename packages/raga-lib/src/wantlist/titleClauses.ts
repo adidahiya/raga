@@ -1,4 +1,4 @@
-import { normalizeSearchText } from "../native-library/pathUtils.js";
+import { normalizeSearchText } from "./normalizeText.js";
 
 export interface ParsedTitleClauses {
   /** Title text outside all (...) and [...] clauses, minus trailing "- Single" / "- EP". */
