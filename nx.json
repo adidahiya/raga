@@ -1,34 +1,63 @@
 {
+  "$schema": "./node_modules/nx/schemas/nx-schema.json",
   "defaultBase": "main",
+  "namedInputs": {
+    "default": ["{projectRoot}/**/*", "sharedGlobals"],
+    "production": [
+      "default",
+      "!{projectRoot}/**/*.test.ts",
+      "!{projectRoot}/**/*.test.tsx",
+      "!{projectRoot}/e2e/**/*",
+      "!{projectRoot}/playwright.config.*",
+      "!{projectRoot}/vitest.config.*",
+      "!{projectRoot}/README.md"
+    ],
+    "sharedGlobals": [
+      "{workspaceRoot}/config/tsconfig.base.json",
+      "{workspaceRoot}/eslint.config.mjs",
+      "{workspaceRoot}/.nvmrc"
+    ],
+    "testFixtures": ["{workspaceRoot}/test-fixtures/**/*"]
+  },
   "targetDefaults": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["{projectRoot}/lib"],
+      "inputs": ["default", "^production"],
+      "outputs": [
+        "{projectRoot}/lib",
+        "{projectRoot}/dist",
+        "{projectRoot}/.vite",
+        "{projectRoot}/out"
+      ],
       "cache": true
     },
     "check-lint": {
-      "dependsOn": ["^compile"],
+      "dependsOn": ["^build"],
+      "inputs": ["default", "^production"],
       "cache": true
     },
     "check-types": {
-      "dependsOn": ["^compile"],
+      "dependsOn": ["^build"],
+      "inputs": ["default", "^production"],
       "cache": true
     },
     "dev": {
-      "dependsOn": ["^compile"]
+      "dependsOn": ["^build"]
     },
     "dist": {
-      "outputs": ["{projectRoot}/dist"],
+      "dependsOn": ["^build"],
+      "inputs": ["production", "^production"],
+      "outputs": ["{projectRoot}/dist", "{projectRoot}/out"],
       "cache": true
     },
     "test": {
-      "dependsOn": ["^compile"]
+      "dependsOn": ["^build"],
+      "inputs": ["default", "^production", "testFixtures"],
+      "cache": true
+    },
+    "test:e2e": {
+      "dependsOn": ["^build"],
+      "inputs": ["default", "^production", "testFixtures"]
     }
-  },
-  "$schema": "./node_modules/nx/schemas/nx-schema.json",
-  "namedInputs": {
-    "default": ["{projectRoot}/src/**/*", "sharedGlobals"],
-    "sharedGlobals": [],
-    "production": ["default"]
   }
 }

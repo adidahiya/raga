@@ -24,6 +24,16 @@
     "publish-npm": "npm publish --access public",
     "test": "node --test lib/**/*.test.js"
   },
+  "nx": {
+    "targets": {
+      "test": {
+        "dependsOn": [
+          "build",
+          "^build"
+        ]
+      }
+    }
+  },
   "dependencies": {
     "@adahiya/raga-types": "workspace:*",
     "ansis": "^4.5.1",
