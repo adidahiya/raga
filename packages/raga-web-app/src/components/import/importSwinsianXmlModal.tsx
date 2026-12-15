@@ -7,7 +7,8 @@ import {
   type SwinsianImportSummary,
   UtilityRpcChannel,
 } from "@adahiya/raga-types";
-import React, { useCallback, useEffect, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { appStore } from "../../store/appStore";
 

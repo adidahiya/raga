@@ -12,7 +12,7 @@ import {
   File as TaglibFile,
   Id3v2FrameClassType,
   Id3v2PopularimeterFrame,
-  type Id3v2Tag,
+  Id3v2Tag,
   TagTypes,
 } from "node-taglib-sharp";
 
@@ -88,16 +88,18 @@ export function writeTrackTagsToDisk(
       file.tag.beatsPerMinute = patch.bpm === null ? 0 : Math.round(patch.bpm);
     }
     if (patch.rating !== undefined && POPM_RATING_FORMATS.has(formatFromExtension(filePath))) {
-      const id3v2Tag = file.getTag(TagTypes.Id3v2, true) as Id3v2Tag;
-      const popmFrames = id3v2Tag.getFramesByClassType<Id3v2PopularimeterFrame>(
-        Id3v2FrameClassType.PopularimeterFrame,
-      );
-      let popm = popmFrames.find((frame) => frame.user === userEmail);
-      if (popm === undefined) {
-        popm = Id3v2PopularimeterFrame.fromUser(userEmail);
-        id3v2Tag.addFrame(popm);
+      const id3v2Tag = file.getTag(TagTypes.Id3v2, true);
+      if (id3v2Tag instanceof Id3v2Tag) {
+        const popmFrames = id3v2Tag.getFramesByClassType<Id3v2PopularimeterFrame>(
+          Id3v2FrameClassType.PopularimeterFrame,
+        );
+        let popm = popmFrames.find((frame) => frame.user === userEmail);
+        if (popm === undefined) {
+          popm = Id3v2PopularimeterFrame.fromUser(userEmail);
+          id3v2Tag.addFrame(popm);
+        }
+        popm.rating = Math.min(255, Math.max(0, Math.ceil((patch.rating / 100) * 255)));
       }
-      popm.rating = Math.min(255, Math.max(0, Math.ceil((patch.rating / 100) * 255)));
     }
     file.save();
   } finally {

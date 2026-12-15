@@ -6,7 +6,7 @@ import {
   File as TaglibFile,
   Id3v2FrameClassType,
   Id3v2PopularimeterFrame,
-  type Id3v2Tag,
+  Id3v2Tag,
   TagTypes,
 } from "node-taglib-sharp";
 import { isString } from "radash";
@@ -77,7 +77,10 @@ function writeRatingTag(
   ratingOutOf100: number,
   userEmail = DEFAULT_ID3_TAG_USER_EMAIL,
 ) {
-  const id3v2Tag = file.getTag(TagTypes.Id3v2, true) as Id3v2Tag;
+  const id3v2Tag = file.getTag(TagTypes.Id3v2, true);
+  if (!(id3v2Tag instanceof Id3v2Tag)) {
+    return;
+  }
 
   let popularimeterFrame = id3v2Tag
     .getFramesByClassType<Id3v2PopularimeterFrame>(Id3v2FrameClassType.PopularimeterFrame)

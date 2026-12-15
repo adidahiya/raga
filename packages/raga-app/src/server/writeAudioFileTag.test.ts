@@ -7,7 +7,7 @@ import {
   File as TaglibFile,
   Id3v2FrameClassType,
   type Id3v2PopularimeterFrame,
-  type Id3v2Tag,
+  Id3v2Tag,
   TagTypes,
 } from "node-taglib-sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -111,7 +111,11 @@ describe("writeAudioFileTag (integration)", () => {
       expect(file.tag.album).toBe("Test Suite");
       expect(file.tag.genres).toEqual(["Deep House", "Tech House"]);
 
-      const id3v2Tag = file.getTag(TagTypes.Id3v2, false) as Id3v2Tag;
+      const id3v2Tag = file.getTag(TagTypes.Id3v2, false);
+      expect(id3v2Tag).toBeInstanceOf(Id3v2Tag);
+      if (!(id3v2Tag instanceof Id3v2Tag)) {
+        throw new Error("Expected Id3v2Tag");
+      }
       const popmFrames = id3v2Tag.getFramesByClassType<Id3v2PopularimeterFrame>(
         Id3v2FrameClassType.PopularimeterFrame,
       );

@@ -386,9 +386,7 @@ export function computeExportStats(
   selectedPlaylistIds: string[],
 ): ExportStats {
   const firstValue = Object.values(tracks)[0] as
-    | SwinsianTrackDefinition
-    | ExportTrackMeta
-    | undefined;
+    SwinsianTrackDefinition | ExportTrackMeta | undefined;
   const trackMeta: Record<number, ExportTrackMeta> =
     firstValue !== undefined && "Track ID" in firstValue
       ? swinsianTracksToExportMeta(tracks as Record<number, SwinsianTrackDefinition>)

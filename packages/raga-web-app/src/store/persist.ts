@@ -130,7 +130,7 @@ export const storage: PersistStorage<AppStore> = {
       state: {
         ...(sanitizedState as unknown as AppStore),
         ...parsedMapAndSetEntries,
-      } as AppStore,
+      },
     };
   },
 

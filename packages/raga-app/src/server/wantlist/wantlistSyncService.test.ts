@@ -66,20 +66,19 @@ describe("WantlistSyncService, WantlistSyncScheduler & Wantlist RPCs", () => {
     const mockBridge = {
       isMusicAppRunning: vi.fn(() => Promise.resolve(true)),
       listPlaylists: listPlaylistsMock,
-      fetchPlaylistTracks: vi.fn(
-        (): Promise<FetchPlaylistTracksResult> =>
-          Promise.resolve({
-            resolvedBy: "persistent_id",
-            resolvedExternalId: "PL_FAV",
-            resolvedName: "Favorite Songs",
-            expectedCount: 2,
-            rawCount: 2,
-            completeRead: true,
-            tracks: [
-              makeTrack("OLD_1", "2026-01-01T00:00:00.000Z"),
-              makeTrack("NEW_1", "2026-12-10T00:00:00.000Z"),
-            ],
-          }),
+      fetchPlaylistTracks: vi.fn((): Promise<FetchPlaylistTracksResult> =>
+        Promise.resolve({
+          resolvedBy: "persistent_id",
+          resolvedExternalId: "PL_FAV",
+          resolvedName: "Favorite Songs",
+          expectedCount: 2,
+          rawCount: 2,
+          completeRead: true,
+          tracks: [
+            makeTrack("OLD_1", "2026-01-01T00:00:00.000Z"),
+            makeTrack("NEW_1", "2026-12-10T00:00:00.000Z"),
+          ],
+        }),
       ),
       playTrack: vi.fn(() => Promise.resolve(true)),
       revealTrack: vi.fn(() => Promise.resolve(true)),

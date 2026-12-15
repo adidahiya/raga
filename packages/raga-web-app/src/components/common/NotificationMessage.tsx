@@ -1,5 +1,5 @@
 import { Button, type ButtonProps } from "@adahiya/raga-design-system";
-import * as React from "react";
+import type * as React from "react";
 
 interface NotificationMessageProps {
   message: string;

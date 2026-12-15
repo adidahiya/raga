@@ -20,7 +20,8 @@ import {
   UtilityRpcChannel,
   type VirtualViewId,
 } from "@adahiya/raga-types";
-import React, { useCallback, useMemo, useState } from "react";
+import type React from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   IoAdd,
   IoCheckmark,

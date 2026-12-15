@@ -21,9 +21,7 @@ export default function (
   const musicAppLibrary = { ...swinsianLibrary } as MusicAppLibraryPlist;
 
   forEachTrackInLibrary(swinsianLibrary, (track) => {
-    const newTrackDefinition = convertSwinsianTrackToMusicAppTrack(
-      track as SwinsianTrackDefinition,
-    );
+    const newTrackDefinition = convertSwinsianTrackToMusicAppTrack(track);
     musicAppLibrary.Tracks[track["Track ID"]] = newTrackDefinition;
   });
 

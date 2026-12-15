@@ -22,23 +22,23 @@
     "fix-lint": "nx run-many -t lint-fix"
   },
   "devDependencies": {
-    "@eslint/compat": "^2.0.0",
-    "@eslint/js": "^9.39.2",
-    "@lerna-lite/cli": "^4.10.2",
-    "@lerna-lite/version": "^4.10.2",
+    "@eslint/compat": "^2.1.1",
+    "@eslint/js": "^9.39.5",
+    "@lerna-lite/cli": "^4.11.5",
+    "@lerna-lite/version": "^4.11.5",
     "@types/minimist": "^1.2.5",
     "@yarnpkg/types": "^4.0.1",
-    "eslint": "^9.39.2",
+    "eslint": "^9.39.5",
     "eslint-plugin-eslint-comments": "^3.2.0",
     "eslint-plugin-react": "^7.37.5",
-    "eslint-plugin-react-hooks": "^7.0.1",
+    "eslint-plugin-react-hooks": "~7.0.1",
     "eslint-plugin-simple-import-sort": "^12.1.1",
     "ffmpeg-static": "^5.3.0",
     "globals": "^16.5.0",
-    "nx": "^22.3.3",
-    "prettier": "^3.7.4",
+    "nx": "^22.7.12",
+    "prettier": "^3.10.3",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.50.1"
+    "typescript-eslint": "^8.76.0"
   },
   "engines": {
     "node": ">=26"

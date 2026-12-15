@@ -1,4 +1,4 @@
-import * as React from "react";
+import type * as React from "react";
 import { toast as sonnerToast, Toaster as SonnerToaster } from "sonner";
 
 import { cn } from "../lib/cn";
