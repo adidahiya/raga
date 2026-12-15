@@ -222,13 +222,138 @@ const generateMockPlaylists = (numTracks: number): PlaylistDefinition[] => {
   return playlists;
 };
 
+// Deterministic playable fixture tracks served by Vite's `/__fixtures__/*` middleware
+const generateFixtureTracks = (): SwinsianTrackDefinition[] => {
+  const fixedDate = new Date("2026-01-01T00:00:00Z") as Date & number;
+  return [
+    {
+      "Track ID": 1,
+      "Persistent ID": "FIXTURE000000001",
+      Name: "Click Track 120 BPM",
+      Artist: "Raga Synth",
+      Album: "Synthetic Fixtures",
+      Genre: "House",
+      BPM: 120,
+      Rating: 80,
+      "Date Added": fixedDate,
+      Location: "/__fixtures__/click-120.mp3",
+      "Track Type": "File",
+      Size: 65536,
+      "Total Time": 8000,
+      "Bit Rate": 64,
+      "Sample Rate": 44100,
+      "Play Count": 1,
+      "Date Modified": fixedDate,
+      "Track Number": 1,
+      Year: 2026,
+      "Volume Adjustment": 0,
+      "Album Artist": "Raga Synth",
+    },
+    {
+      "Track ID": 2,
+      "Persistent ID": "FIXTURE000000002",
+      Name: "Click Track 128 BPM (Untagged)",
+      Artist: "Raga Synth",
+      Album: "Synthetic Fixtures",
+      Genre: "Techno",
+      Rating: 60,
+      "Date Added": fixedDate,
+      Location: "/__fixtures__/click-128-untagged.mp3",
+      "Track Type": "File",
+      Size: 65536,
+      "Total Time": 8000,
+      "Bit Rate": 64,
+      "Sample Rate": 44100,
+      "Play Count": 0,
+      "Date Modified": fixedDate,
+      "Track Number": 2,
+      Year: 2026,
+      "Volume Adjustment": 0,
+      "Album Artist": "Raga Synth",
+    },
+    {
+      "Track ID": 3,
+      "Persistent ID": "FIXTURE000000003",
+      Name: "Synth Pop With 4 on the Floor",
+      Artist: "Mesostic",
+      Album: "Raga CC0 Fixtures",
+      Genre: "Synth Pop",
+      BPM: 120,
+      Rating: 100,
+      "Date Added": fixedDate,
+      Location: "/__fixtures__/synth-pop-4otf.mp3",
+      "Track Type": "File",
+      Size: 161000,
+      "Total Time": 10000,
+      "Bit Rate": 128,
+      "Sample Rate": 44100,
+      "Play Count": 5,
+      "Date Modified": fixedDate,
+      "Track Number": 3,
+      Year: 2024,
+      "Volume Adjustment": 0,
+      "Album Artist": "Mesostic",
+    },
+    {
+      "Track ID": 4,
+      "Persistent ID": "FIXTURE000000004",
+      Name: "Ambient Music Test (Yamaha CK61)",
+      Artist: "Wilfredo Rodriguez",
+      Album: "Raga CC0 Fixtures",
+      Genre: "Ambient",
+      Rating: 80,
+      "Date Added": fixedDate,
+      Location: "/__fixtures__/ambient-ck61.flac",
+      "Track Type": "File",
+      Size: 263000,
+      "Total Time": 8000,
+      "Bit Rate": 256,
+      "Sample Rate": 44100,
+      "Play Count": 2,
+      "Date Modified": fixedDate,
+      "Track Number": 4,
+      Year: 2024,
+      "Volume Adjustment": 0,
+      "Album Artist": "Wilfredo Rodriguez",
+    },
+    {
+      "Track ID": 5,
+      "Persistent ID": "FIXTURE000000005",
+      Name: "Synth Pop WAV Excerpt",
+      Artist: "Mesostic",
+      Album: "Raga CC0 Fixtures",
+      Genre: "Synth Pop",
+      BPM: 120,
+      Rating: 80,
+      "Date Added": fixedDate,
+      Location: "/__fixtures__/synth-pop-4otf.wav",
+      "Track Type": "File",
+      Size: 441200,
+      "Total Time": 5000,
+      "Bit Rate": 705,
+      "Sample Rate": 44100,
+      "Play Count": 1,
+      "Date Modified": fixedDate,
+      "Track Number": 5,
+      Year: 2024,
+      "Volume Adjustment": 0,
+      "Album Artist": "Mesostic",
+    },
+  ];
+};
+
 // Generate a complete mock library
 export const generateMockLibrary = (): SwinsianLibraryPlist => {
   const numTracks = faker.number.int({ min: 120, max: 180 });
   const tracks: Record<number, SwinsianTrackDefinition> = {};
 
-  // Generate tracks
-  for (let i = 1; i <= numTracks; i++) {
+  const fixtureTracks = import.meta.env.DEV ? generateFixtureTracks() : [];
+  for (const fixtureTrack of fixtureTracks) {
+    tracks[fixtureTrack["Track ID"]] = fixtureTrack;
+  }
+
+  // Generate remaining mock tracks
+  for (let i = fixtureTracks.length + 1; i <= numTracks; i++) {
     tracks[i] = generateMockTrack(i);
   }
 

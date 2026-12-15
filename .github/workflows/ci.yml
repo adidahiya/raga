@@ -100,6 +100,28 @@ jobs:
       - name: Run tests
         run: yarn test
 
+  test-e2e:
+    name: Test E2E (Web Audio)
+    needs: [build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-node-yarn
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: build-artifacts
+          path: packages
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('packages/raga-web-app/package.json') }}
+      - name: Install Playwright Chromium
+        run: yarn workspace @adahiya/raga-web-app exec playwright install --with-deps chromium
+      - name: Run Web Audio E2E tests
+        run: yarn test:e2e
+
   dist:
     name: Dist
     needs: [build]

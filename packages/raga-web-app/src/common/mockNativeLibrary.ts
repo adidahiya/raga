@@ -70,16 +70,73 @@ export function getMockArtworkDataUrl(hash: string): string {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
+const FIXTURE_TRACK_OVERRIDES: Partial<
+  Record<
+    number,
+    {
+      title: string;
+      artist: string;
+      format: AudioFormat;
+      bpm: number | null;
+      location: string;
+      durationMs: number;
+    }
+  >
+> = {
+  1: {
+    title: "Click Track 120 BPM",
+    artist: "Raga Synth",
+    format: "mp3",
+    bpm: 120,
+    location: "/__fixtures__/click-120.mp3",
+    durationMs: 8_000,
+  },
+  2: {
+    title: "Click Track 128 BPM (Untagged)",
+    artist: "Raga Synth",
+    format: "mp3",
+    bpm: null,
+    location: "/__fixtures__/click-128-untagged.mp3",
+    durationMs: 16_000,
+  },
+  3: {
+    title: "Synth Pop With 4 on the Floor",
+    artist: "Mesostic",
+    format: "mp3",
+    bpm: 120,
+    location: "/__fixtures__/synth-pop-4otf.mp3",
+    durationMs: 10_000,
+  },
+  4: {
+    title: "Ambient Music Test",
+    artist: "Wilfredo Rodriguez",
+    format: "flac",
+    bpm: 110,
+    location: "/__fixtures__/ambient-ck61.flac",
+    durationMs: 8_000,
+  },
+  5: {
+    title: "Synth Pop With 4 on the Floor (WAV)",
+    artist: "Mesostic",
+    format: "wav",
+    bpm: 120,
+    location: "/__fixtures__/synth-pop-4otf.wav",
+    durationMs: 10_000,
+  },
+};
+
 export function generateMockNativeLibrary(): Omit<LibrarySnapshot, "epoch" | "revision"> {
   const now = new Date("2026-12-12T12:00:00.000Z");
   const tracks: NativeTrack[] = [];
 
   for (let i = 1; i <= 40; i++) {
-    const format = MOCK_FORMATS[(i - 1) % MOCK_FORMATS.length];
-    const artist = MOCK_ARTISTS[(i - 1) % MOCK_ARTISTS.length];
-    const title = `${MOCK_TITLES[(i - 1) % MOCK_TITLES.length]}${i > 20 ? " (Dub Mix)" : ""}`;
+    const fixture = import.meta.env.DEV ? FIXTURE_TRACK_OVERRIDES[i] : undefined;
+    const format = fixture?.format ?? MOCK_FORMATS[(i - 1) % MOCK_FORMATS.length];
+    const artist = fixture?.artist ?? MOCK_ARTISTS[(i - 1) % MOCK_ARTISTS.length];
+    const title =
+      fixture?.title ?? `${MOCK_TITLES[(i - 1) % MOCK_TITLES.length]}${i > 20 ? " (Dub Mix)" : ""}`;
     const genre = MOCK_GENRES[(i - 1) % MOCK_GENRES.length];
-    const onExternalSsd = i % 3 === 0;
+    const onExternalSsd = fixture === undefined && i % 3 === 0;
     const volumePath = onExternalSsd ? "/Volumes/DJ_SSD" : "/";
     const baseDir = onExternalSsd ? "/Volumes/DJ_SSD/Music" : "/Users/dj/Music";
     const ext = format;
@@ -89,7 +146,9 @@ export function generateMockNativeLibrary(): Omit<LibrarySnapshot, "epoch" | "re
     tracks.push({
       id: i,
       persistentId: i.toString(16).padStart(16, "0"),
-      location: `${baseDir}/${artist.replace(/\s+/g, "_")}/${title.replace(/\s+/g, "_")}.${ext}`,
+      location:
+        fixture?.location ??
+        `${baseDir}/${artist.replace(/\s+/g, "_")}/${title.replace(/\s+/g, "_")}.${ext}`,
       volumePath,
       watchedFolderId: onExternalSsd ? 2 : 1,
       fileStatus: i === 39 ? "missing" : "ok",
@@ -101,7 +160,7 @@ export function generateMockNativeLibrary(): Omit<LibrarySnapshot, "epoch" | "re
       bitrate: format === "mp3" ? 320 : 1411,
       sampleRate: 44100,
       bitDepth: format === "mp3" ? null : 16,
-      durationMs: 240_000 + (i % 7) * 30_000,
+      durationMs: fixture?.durationMs ?? 240_000 + (i % 7) * 30_000,
       title,
       artist,
       album: `${genre} Selections Vol. ${String((i % 4) + 1)}`,
@@ -111,7 +170,7 @@ export function generateMockNativeLibrary(): Omit<LibrarySnapshot, "epoch" | "re
       comments: i % 4 === 0 ? "Vinyl rip / check bass" : "",
       year: 2018 + (i % 9),
       trackNumber: (i % 12) + 1,
-      bpm: 118 + (i % 18),
+      bpm: fixture !== undefined ? fixture.bpm : 118 + (i % 18),
       rating: ((i % 5) + 1) * 20,
       playCount: i * 3,
       volumeAdjustment: 0,

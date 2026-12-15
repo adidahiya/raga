@@ -32,6 +32,10 @@ export default function useSelectedTrackFileURL() {
   useTaskEffect(
     function* () {
       if (nativeTrack !== undefined) {
+        if (import.meta.env.DEV && nativeTrack.location.startsWith("/__fixtures__/")) {
+          setSelectedFileURL(nativeTrack.location);
+          return;
+        }
         const needsMp3Transcode = !isSupportedWebAudioFileFormat(nativeTrack.location);
         const query = needsMp3Transcode ? "?as=mp3" : "";
         setSelectedFileURL(

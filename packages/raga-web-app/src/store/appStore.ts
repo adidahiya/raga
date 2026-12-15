@@ -125,3 +125,7 @@ export const useAppStore = create<AppStore>()(
 );
 
 export const appStore = createSelectors(useAppStore);
+
+if (typeof window !== "undefined" && import.meta.env.DEV) {
+  (window as Window & { __ragaAppStore?: typeof useAppStore }).__ragaAppStore = useAppStore;
+}
