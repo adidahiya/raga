@@ -43,6 +43,8 @@ import styles from "./trackTable.module.scss";
 import { TrackTableActionsDrawer } from "./trackTableActionsDrawer";
 import { TrackTableFilterBar } from "./trackTableFilterBar";
 import {
+  type ArrowNavigationDirection,
+  computeArrowNavigationSelection,
   computeNextSelection,
   getContiguousRowSlices,
   getSelectedTrackIds,
@@ -118,7 +120,13 @@ const columnSortKeyMap: Record<number, TrackPropertySortKey> = {
   8: TrackPropertySortKey.DATE_ADDED,
 };
 
-const DATA_EDITOR_KEYBINDINGS = { selectAll: false } as const;
+const DATA_EDITOR_KEYBINDINGS = {
+  selectAll: false,
+  goUpCell: false,
+  goDownCell: false,
+  selectGrowUp: false,
+  selectGrowDown: false,
+} as const;
 
 // Custom header icons for sort indicators (IoCaretUp/IoCaretDown from react-icons/io5)
 const headerIcons: Record<string, (props: { fgColor: string; bgColor: string }) => string> = {
@@ -487,6 +495,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
     handleCellClicked,
     clearSelection,
     selectAll,
+    navigateByArrow,
   } = useTableInteractions(playlistId, filteredTrackDefNodes);
 
   const setInspectedTrackIds = appStore.use.setInspectedTrackIds();
@@ -511,11 +520,22 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
     enqueueTracksForGenreFetch(selectedTrackIds);
   }, [audioFilesServerStatus, enqueueTracksForGenreFetch, selectedTrackIds]);
 
+  const handleArrowNavigate = useCallback(
+    (direction: ArrowNavigationDirection, shiftKey: boolean) => {
+      const nextActiveRow = navigateByArrow(direction, shiftKey);
+      if (nextActiveRow !== undefined) {
+        gridRef.current?.scrollTo(0, nextActiveRow, "vertical");
+      }
+    },
+    [navigateByArrow],
+  );
+
   useTrackTableHotkeys({
     containerElement,
     sortedTrackIds,
     selectedTrackIds,
     onSelectAll: selectAll,
+    onArrowNavigate: handleArrowNavigate,
     onAnalyzeSelected: handleAnalyzeSelected,
     onFetchGenresSelected: handleFetchGenresSelected,
   });
@@ -1268,6 +1288,7 @@ function useGridTheme(tokens: CanvasTokens): Partial<GridTheme> {
 const EMPTY_SELECTION_STATE: SelectionState = {
   selectedRows: new Set(),
   lastClickedRow: undefined,
+  activeRow: undefined,
 };
 
 function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackDefinitionNode[] }) {
@@ -1344,6 +1365,21 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
     setSelectionState(selectAllRows(sortedTrackDefs.length));
   }, [setSelectionState, sortedTrackDefs.length]);
 
+  const navigateByArrow = useCallback(
+    (direction: ArrowNavigationDirection, shiftKey: boolean): number | undefined => {
+      const nextState = computeArrowNavigationSelection(effectiveSelectionState, {
+        direction,
+        shiftKey,
+        rowCount: sortedTrackDefs.length,
+      });
+      if (nextState !== effectiveSelectionState) {
+        setSelectionState(nextState);
+      }
+      return nextState.activeRow;
+    },
+    [effectiveSelectionState, sortedTrackDefs.length, setSelectionState],
+  );
+
   // Handle cell click with modifier key support for multi-selection and double-click detection
   const handleCellClicked = useCallback(
     (cell: Item, event: CellClickedEventArgs) => {
@@ -1408,7 +1444,7 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
 
   // Create selection based on effectiveSelectionState for multi-row selection
   const selection = useMemo((): GridSelection => {
-    const { selectedRows, lastClickedRow } = effectiveSelectionState;
+    const { selectedRows, lastClickedRow, activeRow } = effectiveSelectionState;
     if (selectedRows.size === 0) {
       return {
         columns: CompactSelection.empty(),
@@ -1423,9 +1459,8 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
       rowSelection = rowSelection.add(slice);
     }
 
-    // Use last clicked row for current cell position
     const lastSlice = slices[slices.length - 1];
-    const currentRow = lastClickedRow ?? lastSlice[1] - 1;
+    const currentRow = activeRow ?? lastClickedRow ?? lastSlice[1] - 1;
     return {
       columns: CompactSelection.empty(),
       rows: rowSelection,
@@ -1447,6 +1482,7 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
       handleCellClicked,
       clearSelection,
       selectAll,
+      navigateByArrow,
     }),
     [
       sortedTrackDefs,
@@ -1457,6 +1493,7 @@ function useTableInteractions(playlistId: string, trackDefNodes: { nodes: TrackD
       handleCellClicked,
       clearSelection,
       selectAll,
+      navigateByArrow,
     ],
   );
 }

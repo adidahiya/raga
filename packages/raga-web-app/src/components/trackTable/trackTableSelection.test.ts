@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  computeArrowNavigationSelection,
   computeNextSelection,
   createRowRange,
   getContiguousRowSlices,
@@ -166,6 +167,294 @@ describe("trackTableSelection", () => {
 
     it("returns empty array for empty selection", () => {
       expect(getContiguousRowSlices(new Set())).toEqual([]);
+    });
+  });
+
+  describe("computeArrowNavigationSelection", () => {
+    const emptyState: SelectionState = {
+      selectedRows: new Set(),
+      lastClickedRow: undefined,
+      activeRow: undefined,
+    };
+
+    it("returns empty state when rowCount is 0", () => {
+      const result = computeArrowNavigationSelection(emptyState, {
+        direction: "down",
+        shiftKey: false,
+        rowCount: 0,
+      });
+      expect(result).toBe(emptyState);
+    });
+
+    it("selects first row on ArrowDown from empty selection", () => {
+      const result = computeArrowNavigationSelection(emptyState, {
+        direction: "down",
+        shiftKey: false,
+        rowCount: 5,
+      });
+      expect(result).toEqual({
+        selectedRows: new Set([0]),
+        lastClickedRow: 0,
+        activeRow: 0,
+      });
+    });
+
+    it("selects last row on ArrowUp from empty selection", () => {
+      const result = computeArrowNavigationSelection(emptyState, {
+        direction: "up",
+        shiftKey: false,
+        rowCount: 5,
+      });
+      expect(result).toEqual({
+        selectedRows: new Set([4]),
+        lastClickedRow: 4,
+        activeRow: 4,
+      });
+    });
+
+    it("selects first/last row on Shift+Arrow from empty selection", () => {
+      expect(
+        computeArrowNavigationSelection(emptyState, {
+          direction: "down",
+          shiftKey: true,
+          rowCount: 5,
+        }),
+      ).toEqual({
+        selectedRows: new Set([0]),
+        lastClickedRow: 0,
+        activeRow: 0,
+      });
+
+      expect(
+        computeArrowNavigationSelection(emptyState, {
+          direction: "up",
+          shiftKey: true,
+          rowCount: 5,
+        }),
+      ).toEqual({
+        selectedRows: new Set([4]),
+        lastClickedRow: 4,
+        activeRow: 4,
+      });
+    });
+
+    it("moves single-row selection down and up and clamps to bounds", () => {
+      let state: SelectionState = {
+        selectedRows: new Set([1]),
+        lastClickedRow: 1,
+        activeRow: 1,
+      };
+
+      state = computeArrowNavigationSelection(state, {
+        direction: "down",
+        shiftKey: false,
+        rowCount: 3,
+      });
+      expect(state).toEqual({
+        selectedRows: new Set([2]),
+        lastClickedRow: 2,
+        activeRow: 2,
+      });
+
+      // Clamped at bottom boundary
+      const clampedDown = computeArrowNavigationSelection(state, {
+        direction: "down",
+        shiftKey: false,
+        rowCount: 3,
+      });
+      expect(clampedDown).toBe(state);
+
+      // Move back up to 0
+      state = computeArrowNavigationSelection(state, {
+        direction: "up",
+        shiftKey: false,
+        rowCount: 3,
+      });
+      state = computeArrowNavigationSelection(state, {
+        direction: "up",
+        shiftKey: false,
+        rowCount: 3,
+      });
+      expect(state).toEqual({
+        selectedRows: new Set([0]),
+        lastClickedRow: 0,
+        activeRow: 0,
+      });
+
+      // Clamped at top boundary
+      const clampedUp = computeArrowNavigationSelection(state, {
+        direction: "up",
+        shiftKey: false,
+        rowCount: 3,
+      });
+      expect(clampedUp).toBe(state);
+    });
+
+    it("expands downward, contracts back to anchor, and crosses anchor upward with Shift+Arrow", () => {
+      let state: SelectionState = {
+        selectedRows: new Set([2]),
+        lastClickedRow: 2,
+        activeRow: 2,
+      };
+
+      // Expand down: 2..3, then 2..4
+      state = computeArrowNavigationSelection(state, {
+        direction: "down",
+        shiftKey: true,
+        rowCount: 6,
+      });
+      expect(state).toEqual({
+        selectedRows: new Set([2, 3]),
+        lastClickedRow: 2,
+        activeRow: 3,
+      });
+
+      state = computeArrowNavigationSelection(state, {
+        direction: "down",
+        shiftKey: true,
+        rowCount: 6,
+      });
+      expect(state).toEqual({
+        selectedRows: new Set([2, 3, 4]),
+        lastClickedRow: 2,
+        activeRow: 4,
+      });
+
+      // Contract back toward anchor: 2..3, then {2}
+      state = computeArrowNavigationSelection(state, {
+        direction: "up",
+        shiftKey: true,
+        rowCount: 6,
+      });
+      expect(state).toEqual({
+        selectedRows: new Set([2, 3]),
+        lastClickedRow: 2,
+        activeRow: 3,
+      });
+
+      state = computeArrowNavigationSelection(state, {
+        direction: "up",
+        shiftKey: true,
+        rowCount: 6,
+      });
+      expect(state).toEqual({
+        selectedRows: new Set([2]),
+        lastClickedRow: 2,
+        activeRow: 2,
+      });
+
+      // Cross anchor and expand upward: 1..2, then 0..2
+      state = computeArrowNavigationSelection(state, {
+        direction: "up",
+        shiftKey: true,
+        rowCount: 6,
+      });
+      expect(state).toEqual({
+        selectedRows: new Set([1, 2]),
+        lastClickedRow: 2,
+        activeRow: 1,
+      });
+
+      state = computeArrowNavigationSelection(state, {
+        direction: "up",
+        shiftKey: true,
+        rowCount: 6,
+      });
+      expect(state).toEqual({
+        selectedRows: new Set([0, 1, 2]),
+        lastClickedRow: 2,
+        activeRow: 0,
+      });
+
+      // Clamped at top boundary
+      state = computeArrowNavigationSelection(state, {
+        direction: "up",
+        shiftKey: true,
+        rowCount: 6,
+      });
+      expect(state).toEqual({
+        selectedRows: new Set([0, 1, 2]),
+        lastClickedRow: 2,
+        activeRow: 0,
+      });
+
+      // Contract back downward from above anchor: 1..2
+      state = computeArrowNavigationSelection(state, {
+        direction: "down",
+        shiftKey: true,
+        rowCount: 6,
+      });
+      expect(state).toEqual({
+        selectedRows: new Set([1, 2]),
+        lastClickedRow: 2,
+        activeRow: 1,
+      });
+    });
+
+    it("collapses multi-row selection and resets anchor on plain ArrowDown/ArrowUp", () => {
+      const rangeState: SelectionState = {
+        selectedRows: new Set([2, 3, 4]),
+        lastClickedRow: 2,
+        activeRow: 4,
+      };
+
+      const afterDown = computeArrowNavigationSelection(rangeState, {
+        direction: "down",
+        shiftKey: false,
+        rowCount: 6,
+      });
+      expect(afterDown).toEqual({
+        selectedRows: new Set([5]),
+        lastClickedRow: 5,
+        activeRow: 5,
+      });
+
+      const afterUp = computeArrowNavigationSelection(rangeState, {
+        direction: "up",
+        shiftKey: false,
+        rowCount: 6,
+      });
+      expect(afterUp).toEqual({
+        selectedRows: new Set([3]),
+        lastClickedRow: 3,
+        activeRow: 3,
+      });
+    });
+
+    it("continues Shift+Arrow from the clicked end of a Shift+click range", () => {
+      const base: SelectionState = { selectedRows: new Set([1]), lastClickedRow: 1, activeRow: 1 };
+      const afterShiftClick = computeNextSelection(base, {
+        row: 3,
+        shiftKey: true,
+        metaKey: false,
+        ctrlKey: false,
+      });
+      expect(afterShiftClick.activeRow).toBe(3);
+
+      const afterShiftDown = computeArrowNavigationSelection(afterShiftClick, {
+        direction: "down",
+        shiftKey: true,
+        rowCount: 6,
+      });
+      expect(afterShiftDown).toEqual({
+        selectedRows: new Set([1, 2, 3, 4]),
+        lastClickedRow: 1,
+        activeRow: 4,
+      });
+    });
+
+    it("prunes out-of-bounds activeRow in pruneSelectionForRowCount", () => {
+      const state: SelectionState = {
+        selectedRows: new Set([1, 4]),
+        lastClickedRow: 1,
+        activeRow: 4,
+      };
+      const pruned = pruneSelectionForRowCount(state, 3);
+      expect(pruned).toEqual({
+        selectedRows: new Set([1]),
+        lastClickedRow: 1,
+        activeRow: undefined,
+      });
     });
   });
 });
