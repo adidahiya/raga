@@ -8,7 +8,7 @@ import TrackRowContextMenu from "./trackRowContextMenu";
 
 export interface UseTrackTableContextMenuOptions {
   containerElement: React.RefObject<HTMLElement | null>;
-  sortedTrackDefs: TrackDefinition[];
+  getTrackAtDisplayRow: (rowIndex: number) => TrackDefinition | undefined;
 }
 
 export interface UseTrackTableContextMenuReturnValue {
@@ -32,7 +32,7 @@ interface VirtualAnchor {
  * avoiding a separate createRoot() or synthetic DOM events for canvas-rendered rows.
  */
 export default function useTrackTableContextMenu({
-  sortedTrackDefs,
+  getTrackAtDisplayRow,
 }: UseTrackTableContextMenuOptions): UseTrackTableContextMenuReturnValue {
   const setActiveTrackId = appStore.use.setActiveTrackId();
   const [menuState, setMenuState] = useState<ContextMenuState | undefined>(undefined);
@@ -55,17 +55,18 @@ export default function useTrackTableContextMenu({
   const handleContextMenu = useCallback(
     (args: CellClickedEventArgs) => {
       const [_, rowIndex] = args.location;
-      const newActiveTrackDef = sortedTrackDefs[rowIndex] as TrackDefinition | undefined;
-      setActiveTrackId(newActiveTrackDef?.["Track ID"]);
-
-      if (newActiveTrackDef !== undefined) {
-        const clientX = args.bounds.x + args.localEventX;
-        const clientY = args.bounds.y + args.localEventY;
-        coordsRef.current = { x: clientX, y: clientY };
-        setMenuState({ track: newActiveTrackDef, clientX, clientY });
+      const newActiveTrackDef = getTrackAtDisplayRow(rowIndex);
+      if (newActiveTrackDef === undefined) {
+        return;
       }
+
+      setActiveTrackId(newActiveTrackDef["Track ID"]);
+      const clientX = args.bounds.x + args.localEventX;
+      const clientY = args.bounds.y + args.localEventY;
+      coordsRef.current = { x: clientX, y: clientY };
+      setMenuState({ track: newActiveTrackDef, clientX, clientY });
     },
-    [setActiveTrackId, sortedTrackDefs],
+    [setActiveTrackId, getTrackAtDisplayRow],
   );
 
   const isContextMenuOpen = menuState !== undefined;

@@ -11,6 +11,7 @@ export interface UseTrackTableHotkeysOptions {
   containerElement: React.RefObject<HTMLElement | null>;
   sortedTrackIds: number[];
   selectedTrackIds: number[];
+  getTrackScrollOffsetY?: (trackIndex: number) => number;
   onSelectAll: () => void;
   onArrowNavigate?: (direction: ArrowNavigationDirection, shiftKey: boolean) => void;
   onAnalyzeSelected: () => void;
@@ -65,6 +66,7 @@ export default function useTrackTableHotkeys({
   containerElement,
   sortedTrackIds,
   selectedTrackIds,
+  getTrackScrollOffsetY,
   onSelectAll,
   onArrowNavigate,
   onAnalyzeSelected,
@@ -89,7 +91,10 @@ export default function useTrackTableHotkeys({
       return;
     }
 
-    const minHeightToViewSelectedTrack = indexOfTrackInPlaylist * TRACK_TABLE_ROW_HEIGHT;
+    const minHeightToViewSelectedTrack =
+      getTrackScrollOffsetY !== undefined
+        ? getTrackScrollOffsetY(indexOfTrackInPlaylist)
+        : indexOfTrackInPlaylist * TRACK_TABLE_ROW_HEIGHT;
     const isTrackAboveViewableWindow =
       scrollingContainer.scrollTop > minHeightToViewSelectedTrack - VERTICAL_SCROLL_BUFFER;
     const isTrackBelowViewableWindow =
@@ -102,7 +107,7 @@ export default function useTrackTableHotkeys({
         behavior: "smooth",
       });
     }
-  }, [containerElement, sortedTrackIds, selectedTrackId]);
+  }, [containerElement, sortedTrackIds, selectedTrackId, getTrackScrollOffsetY]);
 
   useEffect(() => {
     if (!pendingScrollToSelectedTrack) {

@@ -64,9 +64,13 @@ const ARTWORK_PALETTES = [
 ];
 
 export function getMockArtworkDataUrl(hash: string): string {
-  const idx = Number.parseInt(hash.slice(0, 2), 16) % ARTWORK_PALETTES.length;
+  let acc = 0;
+  for (let i = 0; i < hash.length; i++) {
+    acc = (acc * 31 + hash.charCodeAt(i)) >>> 0;
+  }
+  const idx = acc % ARTWORK_PALETTES.length;
   const [c1, c2] = ARTWORK_PALETTES[idx];
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient></defs><rect width="160" height="160" rx="12" fill="url(#g)"/><circle cx="80" cy="80" r="36" fill="rgba(255,255,255,0.18)"/><circle cx="80" cy="80" r="10" fill="rgba(0,0,0,0.45)"/></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient></defs><rect width="160" height="160" fill="url(#g)"/><circle cx="80" cy="80" r="44" fill="rgba(255,255,255,0.16)"/><circle cx="80" cy="80" r="14" fill="rgba(0,0,0,0.45)"/></svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
@@ -125,6 +129,82 @@ const FIXTURE_TRACK_OVERRIDES: Partial<
   },
 };
 
+interface MockAlbumRun {
+  name: string;
+  albumArtist: string;
+  artworkHash: string | null;
+  trackCount: number;
+}
+
+const MOCK_ALBUM_RUNS: MockAlbumRun[] = [
+  {
+    name: "Parallel Worlds LP",
+    albumArtist: "Four Tet",
+    artworkHash: "a1000000000000000000000000000001",
+    trackCount: 6,
+  },
+  {
+    name: "Midnight Single",
+    albumArtist: "Bicep",
+    artworkHash: "b2000000000000000000000000000002",
+    trackCount: 1,
+  },
+  {
+    name: "Warehouse Dubs EP",
+    albumArtist: "Dixon",
+    artworkHash: "c3000000000000000000000000000003",
+    trackCount: 2,
+  },
+  {
+    name: "Terrace Cuts EP",
+    albumArtist: "Floating Points",
+    artworkHash: "d4000000000000000000000000000004",
+    trackCount: 3,
+  },
+  {
+    name: "Afterhours Sessions",
+    albumArtist: "Kerri Chandler",
+    artworkHash: "e5000000000000000000000000000005",
+    trackCount: 5,
+  },
+  { name: "White Label Promo", albumArtist: "Ben UFO", artworkHash: null, trackCount: 2 },
+  {
+    name: "Peak Hour Anthology",
+    albumArtist: "Peggy Gou",
+    artworkHash: "f6000000000000000000000000000006",
+    trackCount: 7,
+  },
+  {
+    name: 'Sunset 12" Single',
+    albumArtist: "Caribou",
+    artworkHash: "a7000000000000000000000000000007",
+    trackCount: 1,
+  },
+  {
+    name: "Analog Dreams LP",
+    albumArtist: "Palms Trax",
+    artworkHash: "b8000000000000000000000000000008",
+    trackCount: 5,
+  },
+  {
+    name: "Closing Tools",
+    albumArtist: "Ame",
+    artworkHash: "c9000000000000000000000000000009",
+    trackCount: 8,
+  },
+];
+
+function getMockAlbumForIndex(zeroBasedIndex: number): MockAlbumRun {
+  let cursor = 0;
+  for (const run of MOCK_ALBUM_RUNS) {
+    if (zeroBasedIndex < cursor + run.trackCount) {
+      return run;
+    }
+    cursor += run.trackCount;
+  }
+  return MOCK_ALBUM_RUNS[MOCK_ALBUM_RUNS.length - 1];
+}
+
 export function generateMockNativeLibrary(): Omit<LibrarySnapshot, "epoch" | "revision"> {
   const now = new Date("2026-12-12T12:00:00.000Z");
   const tracks: NativeTrack[] = [];
@@ -141,7 +221,8 @@ export function generateMockNativeLibrary(): Omit<LibrarySnapshot, "epoch" | "re
     const baseDir = onExternalSsd ? "/Volumes/DJ_SSD/Music" : "/Users/dj/Music";
     const ext = format;
     const added = new Date(now.getTime() - i * 86_400_000).toISOString();
-    const artworkHash = i % 5 === 0 ? null : i.toString(16).padStart(32, "0");
+    const albumRun = getMockAlbumForIndex(i - 1);
+    const artworkHash = albumRun.artworkHash;
 
     tracks.push({
       id: i,
@@ -163,8 +244,8 @@ export function generateMockNativeLibrary(): Omit<LibrarySnapshot, "epoch" | "re
       durationMs: fixture?.durationMs ?? 240_000 + (i % 7) * 30_000,
       title,
       artist,
-      album: `${genre} Selections Vol. ${String((i % 4) + 1)}`,
-      albumArtist: artist,
+      album: albumRun.name,
+      albumArtist: albumRun.albumArtist,
       genre,
       grouping: i % 2 === 0 ? "Peak" : "Warmup",
       comments: i % 4 === 0 ? "Vinyl rip / check bass" : "",
