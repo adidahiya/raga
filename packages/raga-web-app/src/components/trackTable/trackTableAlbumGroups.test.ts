@@ -7,6 +7,7 @@ import {
   buildTrackTableLayout,
   getAlbumGroupKey,
 } from "./trackTableAlbumGroups";
+import { computeArrowNavigationSelection, type SelectionState } from "./trackTableSelection";
 
 function makeTrack(
   id: number,
@@ -198,5 +199,72 @@ describe("buildTrackTableLayout", () => {
 
     expect(layout.displayRows.map((r) => r.kind)).toEqual(["track", "track", "track", "spacer"]);
     expect(layout.trackScrollOffsetY).toEqual([0, 24, 48]);
+  });
+
+  it("maps ArrowDown/ArrowUp and Shift+Arrow navigation across short albums while skipping spacer rows", () => {
+    // 1-track single (displayRow 0, spacer at 1), 2-track EP (displayRows 2..3, spacer at 4), 1-track single (displayRow 5, spacer at 6)
+    const tracks = [
+      makeTrack(1, { artworkHash: "h1", Album: "Single 1" }),
+      makeTrack(2, { artworkHash: "h2", Album: "EP 2" }),
+      makeTrack(3, { artworkHash: "h2", Album: "EP 2" }),
+      makeTrack(4, { artworkHash: "h3", Album: "Single 3" }),
+    ];
+
+    const layout = buildTrackTableLayout(tracks, { showAlbumArt: true });
+    expect(layout.displayRows.map((r) => r.kind)).toEqual([
+      "track",
+      "spacer",
+      "track",
+      "track",
+      "spacer",
+      "track",
+      "spacer",
+    ]);
+
+    // Start on Single 1 (trackIndex 0 -> displayRow 0)
+    let state: SelectionState = {
+      selectedRows: new Set([0]),
+      lastClickedRow: 0,
+      activeRow: 0,
+    };
+
+    // ArrowDown jumps over spacer row 1 directly to EP 2 track 0 (trackIndex 1 -> displayRow 2)
+    state = computeArrowNavigationSelection(state, {
+      direction: "down",
+      shiftKey: false,
+      rowCount: tracks.length,
+    });
+    expect(state.activeRow).toBe(1);
+    expect(layout.trackIndexToDisplayRow[state.activeRow!]).toBe(2);
+    expect(layout.displayRows[layout.trackIndexToDisplayRow[state.activeRow!]].kind).toBe("track");
+
+    // Shift+ArrowDown twice extends selection across EP 2 and over spacer row 4 to Single 3 (displayRow 5)
+    state = computeArrowNavigationSelection(state, {
+      direction: "down",
+      shiftKey: true,
+      rowCount: tracks.length,
+    });
+    state = computeArrowNavigationSelection(state, {
+      direction: "down",
+      shiftKey: true,
+      rowCount: tracks.length,
+    });
+    expect(state.activeRow).toBe(3);
+    expect(Array.from(state.selectedRows).sort((a, b) => a - b)).toEqual([1, 2, 3]);
+    expect(layout.trackIndexToDisplayRow[state.activeRow!]).toBe(5);
+    expect(
+      Array.from(state.selectedRows).map(
+        (ti) => layout.displayRows[layout.trackIndexToDisplayRow[ti]].kind,
+      ),
+    ).toEqual(["track", "track", "track"]);
+
+    // ArrowUp from Single 3 (displayRow 5) jumps back over spacer row 4 to EP 2 track 1 (trackIndex 2 -> displayRow 3)
+    state = computeArrowNavigationSelection(state, {
+      direction: "up",
+      shiftKey: false,
+      rowCount: tracks.length,
+    });
+    expect(state.activeRow).toBe(2);
+    expect(layout.trackIndexToDisplayRow[state.activeRow!]).toBe(3);
   });
 });
