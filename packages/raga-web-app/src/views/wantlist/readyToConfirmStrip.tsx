@@ -1,14 +1,23 @@
 import { Badge, Button, Card } from "@adahiya/raga-design-system";
-import type { WantlistItem, WantlistMatchCandidate } from "@adahiya/raga-types";
+import type {
+  NativePlaylist,
+  NativeTrack,
+  WantlistItem,
+  WantlistMatchCandidate,
+} from "@adahiya/raga-types";
 import { memo } from "react";
-import { IoCheckmarkCircle, IoClose, IoSwapHorizontal } from "react-icons/io5";
+import { IoCheckmarkCircle, IoClose, IoFolderOpenOutline, IoSwapHorizontal } from "react-icons/io5";
 
 export interface ReadyToConfirmStripProps {
   candidates: readonly WantlistMatchCandidate[];
   itemsById: Record<number, WantlistItem>;
+  tracksById: Record<number, NativeTrack>;
+  playlistsById: Record<number, NativePlaylist>;
+  playlistIdsByTrackId: Record<number, number[]>;
   onConfirmPair: (itemId: number, trackId: number) => void;
   onConfirmAllExact: (pairs: { itemId: number; trackId: number }[]) => void;
   onRejectPair: (itemId: number, trackId: number) => void;
+  onRevealTrackInFinder: (trackId: number) => void;
 }
 
 function formatDurationMs(durationMs: number | null): string {
@@ -24,9 +33,13 @@ function formatDurationMs(durationMs: number | null): string {
 export const ReadyToConfirmStrip = memo(function ReadyToConfirmStrip({
   candidates,
   itemsById,
+  tracksById,
+  playlistsById,
+  playlistIdsByTrackId,
   onConfirmPair,
   onConfirmAllExact,
   onRejectPair,
+  onRevealTrackInFinder,
 }: ReadyToConfirmStripProps) {
   if (candidates.length === 0) {
     return null;
@@ -37,10 +50,10 @@ export const ReadyToConfirmStrip = memo(function ReadyToConfirmStrip({
     .map((c) => ({ itemId: c.wantlistItemId, trackId: c.trackId }));
 
   return (
-    <Card className="mb-4 border-status-success/40 bg-surface-elevated p-3">
+    <Card className="mb-4 border-success/40 bg-surface-2 p-3">
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <IoCheckmarkCircle className="text-status-success" size={18} aria-hidden="true" />
+          <IoCheckmarkCircle className="text-success" size={18} aria-hidden="true" />
           <h2 className="text-body-sm font-semibold text-text-primary">
             Ready to Confirm ({candidates.length} {candidates.length === 1 ? "match" : "matches"}{" "}
             found in library)
@@ -59,12 +72,20 @@ export const ReadyToConfirmStrip = memo(function ReadyToConfirmStrip({
         )}
       </div>
 
-      <div className="flex flex-col divide-y divide-border-subtle rounded-md border border-border-subtle bg-surface-base">
+      <div className="flex flex-col divide-y divide-border-subtle rounded-md border border-border-subtle bg-surface-1">
         {candidates.map((candidate) => {
           const item = itemsById[candidate.wantlistItemId] as WantlistItem | undefined;
           if (item === undefined) {
             return null;
           }
+
+          const matchedTrack = tracksById[candidate.trackId] as NativeTrack | undefined;
+          const trackLocation = matchedTrack?.location ?? null;
+          const playlistIds =
+            (playlistIdsByTrackId[candidate.trackId] as number[] | undefined) ?? [];
+          const playlistNames = playlistIds
+            .map((pid) => (playlistsById[pid] as NativePlaylist | undefined)?.name)
+            .filter((name): name is string => typeof name === "string" && name.length > 0);
 
           return (
             <div
@@ -99,10 +120,29 @@ export const ReadyToConfirmStrip = memo(function ReadyToConfirmStrip({
                   <span>{formatDurationMs(candidate.trackDurationMs)}</span>
                   <span>·</span>
                   <span className="uppercase">{candidate.trackFormat}</span>
+                  {playlistNames.length > 0 && (
+                    <Badge variant="neutral" title={playlistNames.join(", ")}>
+                      in {playlistNames.length}{" "}
+                      {playlistNames.length === 1 ? "playlist" : "playlists"}
+                    </Badge>
+                  )}
                 </div>
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={trackLocation === null}
+                  title={trackLocation ?? "Reveal matched file in Finder"}
+                  aria-label={`Reveal ${candidate.trackTitle} in Finder`}
+                  onClick={() => {
+                    onRevealTrackInFinder(candidate.trackId);
+                  }}
+                >
+                  <IoFolderOpenOutline size={14} aria-hidden="true" />
+                  <span>Reveal</span>
+                </Button>
                 <Button
                   size="sm"
                   variant="primary"

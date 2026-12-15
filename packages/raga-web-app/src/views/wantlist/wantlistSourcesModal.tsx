@@ -167,7 +167,7 @@ export function WantlistSourcesModal({
         <DialogHeader>
           <DialogTitle>Wantlist Sources &amp; Sync Settings</DialogTitle>
           <DialogDescription>
-            Choose which Apple Music playlists feed your Wantlist queue and how Raga syncs them.
+            Choose which Apple Music playlists feed your Wantlist and how Raga syncs them.
           </DialogDescription>
         </DialogHeader>
 
@@ -194,7 +194,7 @@ export function WantlistSourcesModal({
                   return (
                     <label
                       key={pl.persistentId}
-                      className="flex cursor-pointer items-center justify-between gap-2 rounded px-2 py-1 hover:bg-surface-elevated"
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded px-2 py-1 hover:bg-surface-2"
                     >
                       <span className="flex items-center gap-2 text-body-sm text-text-primary">
                         <Checkbox
@@ -245,7 +245,7 @@ export function WantlistSourcesModal({
             </div>
 
             {baselineSkippedCount > 0 && (
-              <div className="flex items-center justify-between rounded-md border border-border-subtle bg-surface-elevated px-3 py-2">
+              <div className="flex items-center justify-between rounded-md border border-border-subtle bg-surface-2 px-3 py-2">
                 <span className="text-body-xs text-text-muted">
                   {baselineSkippedCount} older favorites currently skipped by baseline cutoff
                 </span>

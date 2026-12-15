@@ -982,6 +982,10 @@ class WebApi implements WebContextBridgeApi {
       }
       return Promise.resolve({ opened: true } as TRes);
     }
+    if (channel === MainInvokeChannel.SHELL_REVEAL_FILES) {
+      const filepaths = (payload as { filepaths?: string[] } | undefined)?.filepaths ?? [];
+      return Promise.resolve({ revealed: filepaths.length } as TRes);
+    }
     log.warn({ channel }, `[WebApi] invokeMain called with channel: ${channel}`);
     return Promise.resolve(null as TRes);
   }

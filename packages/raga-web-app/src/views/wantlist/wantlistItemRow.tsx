@@ -81,7 +81,7 @@ export const WantlistItemRow = memo(function WantlistItemRow({
 
   return (
     <div
-      className={classNames(styles.itemRow, selected && "rounded-md bg-surface-elevated/70")}
+      className={classNames(styles.itemRow, selected && "rounded-md bg-surface-2/70")}
       data-testid={`wantlist-row-${String(item.id)}`}
     >
       <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -221,7 +221,7 @@ export const WantlistItemRow = memo(function WantlistItemRow({
               }}
             >
               <IoRefresh size={13} aria-hidden="true" />
-              <span>Move to Queue</span>
+              <span>Move to To Acquire</span>
             </Button>
           </>
         )}

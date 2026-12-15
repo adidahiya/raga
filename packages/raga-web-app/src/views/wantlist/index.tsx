@@ -73,6 +73,9 @@ export default function WantlistView() {
   const cloudFilter = appStore.use.wantlistCloudFilter();
   const selectedIds = appStore.use.selectedWantlistItemIds();
   const musicNotRunningNotice = appStore.use.wantlistMusicNotRunningNotice();
+  const tracksById = appStore.use.tracksById();
+  const playlistsById = appStore.use.playlistsById();
+  const playlistIdsByTrackId = appStore.use.playlistIdsByTrackId();
 
   const loadWantlistSnapshot = appStore.use.loadWantlistSnapshot();
   const syncWantlistNow = appStore.use.syncWantlistNow();
@@ -267,7 +270,7 @@ export default function WantlistView() {
     (itemId: number) => {
       void restoreWantlistItems([itemId])
         .then(() => {
-          toast.success("Restored to Acquisition Queue");
+          toast.success("Moved to To Acquire");
         })
         .catch((err: unknown) => {
           toast.error(err instanceof Error ? err.message : "Failed to restore track");
@@ -315,6 +318,26 @@ export default function WantlistView() {
       setWorkspaceMode("tracks");
     },
     [setSelectedCollectionId, setSelectedTrackId, setWorkspaceMode],
+  );
+
+  const handleRevealTrackInFinder = useCallback(
+    (trackId: number) => {
+      const track = tracksById[trackId] as { location: string } | undefined;
+      if (track === undefined || track.location.length === 0) {
+        toast.info("Matched track file path is unavailable");
+        return;
+      }
+      if (typeof window.api.invokeMain === "function") {
+        void window.api
+          .invokeMain(MainInvokeChannel.SHELL_REVEAL_FILES, { filepaths: [track.location] })
+          .catch((err: unknown) => {
+            toast.error(err instanceof Error ? err.message : "Failed to reveal file in Finder");
+          });
+      } else {
+        toast.info(`File path: ${track.location}`);
+      }
+    },
+    [tracksById],
   );
 
   const handlePromoteBaseline = useCallback(
@@ -395,9 +418,9 @@ export default function WantlistView() {
 
       {/* Inline Recovery / Guard Banners */}
       {hasPermissionError && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-status-warning/10 px-4 py-2.5 text-body-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-warning/10 px-4 py-2.5 text-body-xs">
           <div className="flex items-center gap-2 text-text-primary">
-            <IoAlertCircle className="text-status-warning" size={16} aria-hidden="true" />
+            <IoAlertCircle className="text-warning" size={16} aria-hidden="true" />
             <span>Raga needs Automation permission to read playlists from Music.app.</span>
           </div>
           <div className="flex items-center gap-2">
@@ -418,7 +441,7 @@ export default function WantlistView() {
       )}
 
       {musicNotRunningNotice && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-elevated px-4 py-2 text-body-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-2 px-4 py-2 text-body-xs">
           <span className="text-text-primary">
             Music.app isn&apos;t running — Raga never auto-launches it in the background.
           </span>
@@ -429,7 +452,7 @@ export default function WantlistView() {
       )}
 
       {floodGuardCount > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-elevated px-4 py-2 text-body-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-2 px-4 py-2 text-body-xs">
           <span className="text-text-primary">
             Found {floodGuardCount} older favorites skipped by the flood guard — pull them in?
           </span>
@@ -459,7 +482,7 @@ export default function WantlistView() {
             <Input
               value={searchQuery}
               placeholder="Search artist, title, notes..."
-              aria-label="Search Wantlist queue"
+              aria-label="Search Wantlist"
               onChange={(e) => {
                 setSearchQuery(e.target.value);
               }}
@@ -493,11 +516,15 @@ export default function WantlistView() {
           <ReadyToConfirmStrip
             candidates={wantlistMatchCandidates}
             itemsById={wantlistItemsById}
+            tracksById={tracksById}
+            playlistsById={playlistsById}
+            playlistIdsByTrackId={playlistIdsByTrackId}
             onConfirmPair={(itemId, trackId) => {
               handleConfirmPairs([{ itemId, trackId }]);
             }}
             onConfirmAllExact={handleConfirmPairs}
             onRejectPair={handleRejectPair}
+            onRevealTrackInFinder={handleRevealTrackInFinder}
           />
         )}
 
@@ -505,7 +532,7 @@ export default function WantlistView() {
           <EmptyState
             title={
               activeTab === "to_acquire"
-                ? "Acquisition queue is clear"
+                ? "Nothing to acquire"
                 : activeTab === "acquired"
                   ? "No acquired tracks yet"
                   : "No dismissed tracks"
@@ -567,9 +594,15 @@ export default function WantlistView() {
       <AddManualWantlistModal
         open={addModalOpen}
         onOpenChange={setAddModalOpen}
-        onAdd={async (input) => {
-          await addManualWantlistItem(input);
-          toast.success(`Added "${input.title}" to Wantlist`);
+        onAddBatch={async (items) => {
+          for (const input of items) {
+            await addManualWantlistItem(input);
+          }
+          if (items.length === 1) {
+            toast.success(`Added "${items[0].title}" to Wantlist`);
+          } else {
+            toast.success(`Added ${String(items.length)} tracks to Wantlist`);
+          }
         }}
       />
 

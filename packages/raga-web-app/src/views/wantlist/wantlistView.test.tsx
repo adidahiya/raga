@@ -159,6 +159,11 @@ describe("WantlistView", () => {
     });
 
     // 4. Reject a match via "Not a Match" -> candidate count drops from 3 to 2
+    const revealBtns = Array.from(container.querySelectorAll("button")).filter((btn) =>
+      btn.textContent.trim().includes("Reveal"),
+    );
+    expect(revealBtns.length).toBe(3);
+
     const notAMatchBtns = Array.from(container.querySelectorAll("button")).filter((btn) =>
       btn.textContent.includes("Not a Match"),
     );
@@ -181,12 +186,12 @@ describe("WantlistView", () => {
     expect(container.textContent).not.toContain("Confirm All Exact");
   });
 
-  it("supports submitting a manual Add Track item and batch dismiss with restore", async () => {
+  it("supports multi-track single-line Add Track batch entry via Enter and batch dismiss with restore", async () => {
     act(() => {
       root.render(<WantlistView />);
     });
 
-    // Open Add Track modal and submit a new track
+    // Open Add Track modal, fill row 1, hit Enter to append row 2, fill row 2, submit batch
     const addBtn = Array.from(container.querySelectorAll("button")).find(
       (btn) => btn.textContent.trim() === "Add Track",
     );
@@ -195,17 +200,40 @@ describe("WantlistView", () => {
       addBtn?.click();
     });
 
-    const artistInput = document.body.querySelector<HTMLInputElement>("#wantlist-add-artist");
-    const titleInput = document.body.querySelector<HTMLInputElement>("#wantlist-add-title");
-    expect(artistInput).not.toBeNull();
-    expect(titleInput).not.toBeNull();
+    const artist1 = document.body.querySelector<HTMLInputElement>(
+      'input[aria-label="Artist (row 1)"]',
+    );
+    const title1 = document.body.querySelector<HTMLInputElement>(
+      'input[aria-label="Title (row 1)"]',
+    );
+    expect(artist1).not.toBeNull();
+    expect(title1).not.toBeNull();
     act(() => {
-      if (artistInput) setInputValue(artistInput, "Objekt");
-      if (titleInput) setInputValue(titleInput, "Ganzfeld");
+      if (artist1) setInputValue(artist1, "Objekt");
+      if (title1) setInputValue(title1, "Ganzfeld");
+    });
+
+    act(() => {
+      title1?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+    });
+
+    const artist2 = document.body.querySelector<HTMLInputElement>(
+      'input[aria-label="Artist (row 2)"]',
+    );
+    const title2 = document.body.querySelector<HTMLInputElement>(
+      'input[aria-label="Title (row 2)"]',
+    );
+    expect(artist2).not.toBeNull();
+    expect(title2).not.toBeNull();
+    act(() => {
+      if (artist2) setInputValue(artist2, "Batu");
+      if (title2) setInputValue(title2, "Murmur");
     });
 
     const submitBtn = Array.from(document.body.querySelectorAll("button")).find(
-      (btn) => btn.textContent.trim() === "Add to Queue",
+      (btn) => btn.textContent.trim() === "Add 2 Tracks",
     );
     expect(submitBtn).not.toBeUndefined();
     act(() => {
@@ -213,6 +241,7 @@ describe("WantlistView", () => {
     });
     await flushAsync();
     expect(container.textContent).toContain("Objekt — Ganzfeld");
+    expect(container.textContent).toContain("Batu — Murmur");
 
     // Multi-select two items and batch dismiss
     const checkboxes = container.querySelectorAll<HTMLButtonElement>('button[role="checkbox"]');

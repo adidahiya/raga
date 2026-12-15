@@ -42,7 +42,7 @@
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.75rem 0.5rem;
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .itemRow:last-child {
@@ -55,5 +55,5 @@
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.625rem 1rem;
-  border-top: 1px solid var(--color-border-subtle);
+  border-top: 1px solid var(--border-subtle);
 }
