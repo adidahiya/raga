@@ -31,9 +31,9 @@ import { verifyNodeSqliteBoot } from "./db/adapter";
 import { NativeLibraryStore } from "./db/libraryStore";
 import { computeLibraryMetadata } from "./libraryMeta/computeLibraryMetadata";
 import { UtilityRpcRouter } from "./rpcRouter";
-import { getFormatSwapCandidates } from "./swaps/formatSwapService";
 import { flushDirtyTagsForVolumes } from "./tags/tagService";
 import { VolumeStatusMonitor } from "./volumeStatus";
+import { emitPostLibraryChangeCandidates } from "./wantlist/postReconcileHook";
 import { WatcherManager } from "./watcher/watcherManager";
 import { writeAudioFileTag } from "./writeAudioFileTag";
 
@@ -95,9 +95,8 @@ export function initAppServer() {
     },
     onReconcileComplete: () => {
       if (libraryStore !== undefined) {
-        process.parentPort.postMessage({
-          channel: ServerEventChannel.FORMAT_SWAP_CANDIDATES_UPDATED,
-          data: { count: getFormatSwapCandidates(libraryStore).length },
+        emitPostLibraryChangeCandidates(libraryStore, (channel, data) => {
+          process.parentPort.postMessage({ channel, data });
         });
       }
     },

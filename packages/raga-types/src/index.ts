@@ -8,3 +8,4 @@ export type * from "./models/nativeLibrary.js";
 export type * from "./models/playlists.js";
 export type * from "./models/smartPlaylists.js";
 export type * from "./models/tracks.js";
+export type * from "./models/wantlist.js";

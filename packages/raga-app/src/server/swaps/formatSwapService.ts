@@ -9,6 +9,7 @@ import type { FormatSwapCandidate } from "@adahiya/raga-types";
 import type { NativeLibraryStore, TrackRow } from "../db/libraryStore.js";
 import { type FileTagWriter, flushDirtyTagsForVolumes } from "../tags/tagService.js";
 import type { VolumeStatusMonitor } from "../volumeStatus.js";
+import { repointWantlistTrackReferences } from "../wantlist/wantlistStore.js";
 
 const PREFERRED_SWAP_TARGET_FORMATS = new Set(["aiff", "mp3"]);
 
@@ -210,6 +211,15 @@ export async function applyFormatSwaps(
       for (const pl of newRowPlaylists) {
         copyPlaylistStmt.run(pl.playlist_id, oldRow.id, pl.position, pl.added_at);
       }
+
+      // Preserve any Wantlist acquired links & rejected match pairs pointing at newRow
+      repointWantlistTrackReferences(
+        store.db,
+        newRow.id,
+        newRow.persistent_id,
+        oldRow.id,
+        oldRow.persistent_id,
+      );
 
       // Step 1: Delete newRow first so UNIQUE(location_key) is freed cleanly
       store.db.prepare("DELETE FROM tracks WHERE id = ?").run(newRow.id);

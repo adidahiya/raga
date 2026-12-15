@@ -18,3 +18,9 @@ export {
 } from "./native-library/exportNativeLibraryToMusicAppPlist.js";
 export * from "./native-library/pathUtils.js";
 export * from "./utils/index.js";
+export {
+  buildBandcampSearchUrl,
+  buildWantlistSearchQuery,
+  type WantlistSearchTarget,
+} from "./wantlist/searchQuery.js";
+export { type ParsedTitleClauses, parseTitleClauses } from "./wantlist/titleClauses.js";

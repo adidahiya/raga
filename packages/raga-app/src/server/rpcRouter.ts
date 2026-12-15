@@ -42,6 +42,11 @@ import {
   updateTrackTags,
 } from "./tags/tagService.js";
 import type { VolumeStatusMonitor } from "./volumeStatus.js";
+import { emitPostLibraryChangeCandidates } from "./wantlist/postReconcileHook.js";
+import {
+  getWantlistMatchCandidates,
+  summarizeWantlistMatchCandidates,
+} from "./wantlist/wantlistMatcher.js";
 import { addWatchedFolder, reconcileScope, removeWatchedFolder } from "./watcher/reconcileScope.js";
 import type { WatcherManager } from "./watcher/watcherManager.js";
 
@@ -285,6 +290,13 @@ export class UtilityRpcRouter {
           onProgress: (progress) => {
             this.emitPush(ServerEventChannel.TRACKS_TAG_WRITE_PROGRESS, progress);
           },
+        }).then((res) => {
+          const wantlistCandidates = getWantlistMatchCandidates(this.store);
+          this.emitPush(
+            ServerEventChannel.WANTLIST_MATCH_CANDIDATES_UPDATED,
+            summarizeWantlistMatchCandidates(wantlistCandidates),
+          );
+          return res;
         });
       }
 
@@ -440,9 +452,7 @@ export class UtilityRpcRouter {
             this.emitTracksUpserted([trackId]);
           },
         }).then((res) => {
-          this.emitPush(ServerEventChannel.FORMAT_SWAP_CANDIDATES_UPDATED, {
-            count: getFormatSwapCandidates(this.store).length,
-          });
+          emitPostLibraryChangeCandidates(this.store, this.emitPush);
           return {
             appliedCount: res.appliedCount,
           } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.TRACKS_APPLY_FORMAT_SWAPS];
@@ -465,9 +475,7 @@ export class UtilityRpcRouter {
           },
         }).then(() => {
           this.emitWatchedFoldersStatus();
-          this.emitPush(ServerEventChannel.FORMAT_SWAP_CANDIDATES_UPDATED, {
-            count: getFormatSwapCandidates(this.store).length,
-          });
+          emitPostLibraryChangeCandidates(this.store, this.emitPush);
           return {
             folderId,
           } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.WATCHED_FOLDERS_ADD];
@@ -507,9 +515,7 @@ export class UtilityRpcRouter {
           },
         }).then(() => {
           this.emitWatchedFoldersStatus();
-          this.emitPush(ServerEventChannel.FORMAT_SWAP_CANDIDATES_UPDATED, {
-            count: getFormatSwapCandidates(this.store).length,
-          });
+          emitPostLibraryChangeCandidates(this.store, this.emitPush);
           return {
             ok: true,
           } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.WATCHED_FOLDERS_RESCAN];
