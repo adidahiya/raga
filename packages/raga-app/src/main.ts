@@ -23,6 +23,7 @@ import {
 
 import { DEBUG } from "./common/constants";
 import { createScopedLogger } from "./common/logUtils";
+import { isAllowedExternalUrl } from "./server/wantlist/shellAllowlist";
 
 // see https://www.electronforge.io/config/plugins/vite#hot-module-replacement-hmr
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string;
@@ -121,6 +122,18 @@ function registerIpcHandlersOnce(): void {
     },
   );
 
+  ipcMain.handle(
+    MainInvokeChannel.SHELL_OPEN_EXTERNAL,
+    async (_event, payload: { url?: string } | undefined) => {
+      const trimmedUrl = (payload?.url ?? "").trim();
+      if (!isAllowedExternalUrl(trimmedUrl)) {
+        throw new Error(`Blocked disallowed external URL protocol: ${trimmedUrl}`);
+      }
+      await shell.openExternal(trimmedUrl);
+      return { opened: true };
+    },
+  );
+
   const clientEventsToHandleInMainProcess: ClientEventChannel[] = [
     ClientEventChannel.OPEN_FILE_LOCATION,
   ];
@@ -186,7 +199,10 @@ const createWindow = async () => {
   }
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    void shell.openExternal(details.url); // Open URL in user's browser.
+    const trimmedUrl = details.url.trim();
+    if (isAllowedExternalUrl(trimmedUrl)) {
+      void shell.openExternal(trimmedUrl); // Open allowlisted URL in user's browser.
+    }
     return { action: "deny" }; // Prevent the app from opening the URL.
   });
 

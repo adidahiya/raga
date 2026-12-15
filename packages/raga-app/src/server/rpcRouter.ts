@@ -42,11 +42,14 @@ import {
   updateTrackTags,
 } from "./tags/tagService.js";
 import type { VolumeStatusMonitor } from "./volumeStatus.js";
+import { AppleMusicBridge } from "./wantlist/appleMusicBridge.js";
 import { emitPostLibraryChangeCandidates } from "./wantlist/postReconcileHook.js";
 import {
   getWantlistMatchCandidates,
   summarizeWantlistMatchCandidates,
 } from "./wantlist/wantlistMatcher.js";
+import { WantlistSyncScheduler } from "./wantlist/wantlistSyncScheduler.js";
+import { WantlistSyncService } from "./wantlist/wantlistSyncService.js";
 import { addWatchedFolder, reconcileScope, removeWatchedFolder } from "./watcher/reconcileScope.js";
 import type { WatcherManager } from "./watcher/watcherManager.js";
 
@@ -61,6 +64,8 @@ export interface UtilityRpcRouterOptions {
   emitPush: PushEventEmitter;
   artworkDir?: string;
   watcherManager?: WatcherManager;
+  wantlistSyncService?: WantlistSyncService;
+  wantlistSyncScheduler?: WantlistSyncScheduler;
 }
 
 /**
@@ -76,6 +81,8 @@ export class UtilityRpcRouter {
   private readonly emitPush: PushEventEmitter;
   private readonly artworkDir: string;
   private readonly watcherManager?: WatcherManager;
+  private readonly wantlistSyncService: WantlistSyncService;
+  private readonly wantlistSyncScheduler: WantlistSyncScheduler;
 
   constructor(options: UtilityRpcRouterOptions) {
     this.epoch = crypto.randomUUID();
@@ -84,6 +91,15 @@ export class UtilityRpcRouter {
     this.emitPush = options.emitPush;
     this.artworkDir = options.artworkDir ?? "";
     this.watcherManager = options.watcherManager;
+    this.wantlistSyncService =
+      options.wantlistSyncService ??
+      new WantlistSyncService({
+        store: options.store,
+        bridge: new AppleMusicBridge(),
+        emitPush: options.emitPush,
+      });
+    this.wantlistSyncScheduler =
+      options.wantlistSyncScheduler ?? new WantlistSyncScheduler(this.wantlistSyncService);
   }
 
   getRevision(): number {
@@ -581,6 +597,163 @@ export class UtilityRpcRouter {
         return {
           droppedFilePaths: merged.droppedFilePaths,
         } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.DUPLICATES_MERGE];
+      }
+
+      case UtilityRpcChannel.WANTLIST_LOAD_SNAPSHOT: {
+        const ds = this.wantlistSyncService.wantlistStore;
+        return {
+          items: ds.listVisibleItems(),
+          baselineSkippedCount: ds.getBaselineSkippedCount(),
+          sources: ds.listSources(),
+          matchCandidates: getWantlistMatchCandidates(this.store),
+          settings: ds.getSettings(),
+          syncStatus: this.wantlistSyncService.getSyncStatus(),
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.WANTLIST_LOAD_SNAPSHOT];
+      }
+
+      case UtilityRpcChannel.WANTLIST_LIST_APPLE_MUSIC_PLAYLISTS: {
+        const req = (payload ??
+          {}) as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_LIST_APPLE_MUSIC_PLAYLISTS];
+        return this.wantlistSyncService.bridge.isMusicAppRunning().then(async (running) => {
+          if (!running && req?.allowLaunch !== true) {
+            return {
+              playlists: [],
+              musicRunning: false,
+            } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.WANTLIST_LIST_APPLE_MUSIC_PLAYLISTS];
+          }
+          const playlists = await this.wantlistSyncService.bridge.listPlaylists();
+          return {
+            playlists,
+            musicRunning: true,
+          } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.WANTLIST_LIST_APPLE_MUSIC_PLAYLISTS];
+        });
+      }
+
+      case UtilityRpcChannel.WANTLIST_UPDATE_SOURCES: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_UPDATE_SOURCES];
+        const ds = this.wantlistSyncService.wantlistStore;
+        for (const s of req.sources) {
+          ds.upsertSource({
+            kind: s.kind,
+            name: s.name,
+            externalId: s.externalId ?? null,
+            enabled: s.enabled,
+            initialCutoffDays: s.initialCutoffDays,
+          });
+        }
+        this.wantlistSyncService.emitWantlistState();
+        return {
+          sources: ds.listSources(),
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.WANTLIST_UPDATE_SOURCES];
+      }
+
+      case UtilityRpcChannel.WANTLIST_UPDATE_SETTINGS: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_UPDATE_SETTINGS];
+        const settings = this.wantlistSyncService.wantlistStore.updateSettings(req);
+        return {
+          settings,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.WANTLIST_UPDATE_SETTINGS];
+      }
+
+      case UtilityRpcChannel.WANTLIST_SYNC_NOW: {
+        const req = (payload ??
+          {}) as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_SYNC_NOW];
+        return this.wantlistSyncService.syncSources({
+          sourceIds: req.sourceIds,
+          allowLaunch: req.allowLaunch,
+          isManual: true,
+        });
+      }
+
+      case UtilityRpcChannel.WANTLIST_MAYBE_AUTO_SYNC:
+        return this.wantlistSyncScheduler.maybeAutoSync();
+
+      case UtilityRpcChannel.WANTLIST_PROMOTE_BASELINE: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_PROMOTE_BASELINE];
+        const promotedCount = this.wantlistSyncService.wantlistStore.promoteBaseline({
+          sourceId: req.sourceId,
+          cutoffDays: req.cutoffDays,
+        });
+        this.wantlistSyncService.emitWantlistState();
+        return {
+          promotedCount,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.WANTLIST_PROMOTE_BASELINE];
+      }
+
+      case UtilityRpcChannel.WANTLIST_ADD_MANUAL_ITEM: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_ADD_MANUAL_ITEM];
+        const item = this.wantlistSyncService.wantlistStore.addManualItem(req);
+        this.wantlistSyncService.emitWantlistState();
+        return {
+          item,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.WANTLIST_ADD_MANUAL_ITEM];
+      }
+
+      case UtilityRpcChannel.WANTLIST_UPDATE_ITEM: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_UPDATE_ITEM];
+        const item = this.wantlistSyncService.wantlistStore.updateItem(req.itemId, req.patch);
+        this.wantlistSyncService.emitWantlistState();
+        return {
+          item,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.WANTLIST_UPDATE_ITEM];
+      }
+
+      case UtilityRpcChannel.WANTLIST_DISMISS_ITEMS: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_DISMISS_ITEMS];
+        const dismissedCount = this.wantlistSyncService.wantlistStore.dismissItems(req.itemIds);
+        this.wantlistSyncService.emitWantlistState();
+        return {
+          dismissedCount,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.WANTLIST_DISMISS_ITEMS];
+      }
+
+      case UtilityRpcChannel.WANTLIST_RESTORE_ITEMS: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_RESTORE_ITEMS];
+        const restoredCount = this.wantlistSyncService.wantlistStore.restoreItems(req.itemIds);
+        this.wantlistSyncService.emitWantlistState();
+        return {
+          restoredCount,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.WANTLIST_RESTORE_ITEMS];
+      }
+
+      case UtilityRpcChannel.WANTLIST_CONFIRM_MATCHES: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_CONFIRM_MATCHES];
+        const confirmedCount = this.wantlistSyncService.wantlistStore.confirmMatches(req.pairs);
+        this.wantlistSyncService.emitWantlistState();
+        return {
+          confirmedCount,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.WANTLIST_CONFIRM_MATCHES];
+      }
+
+      case UtilityRpcChannel.WANTLIST_REJECT_MATCH: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_REJECT_MATCH];
+        const rejected = this.wantlistSyncService.wantlistStore.rejectMatch(
+          req.itemId,
+          req.trackId,
+        );
+        this.wantlistSyncService.emitWantlistState();
+        return {
+          rejected,
+        } satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.WANTLIST_REJECT_MATCH];
+      }
+
+      case UtilityRpcChannel.WANTLIST_PLAY_IN_APPLE_MUSIC: {
+        const req =
+          payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.WANTLIST_PLAY_IN_APPLE_MUSIC];
+        return this.wantlistSyncService.bridge
+          .playTrack(req.externalId, req.playlistHint)
+          .then((played) => ({
+            played,
+          })) satisfies Promise<
+          UtilityRpcResponseMap[typeof UtilityRpcChannel.WANTLIST_PLAY_IN_APPLE_MUSIC]
+        >;
       }
 
       default:

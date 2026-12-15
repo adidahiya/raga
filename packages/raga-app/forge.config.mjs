@@ -17,6 +17,10 @@ export default {
     executableName: "raga-app",
     // Ship the platform-specific ffmpeg binary outside any ASAR archive so the utility process can execute it
     extraResource: [resolvedFfmpegPath],
+    extendInfo: {
+      NSAppleEventsUsageDescription:
+        "Raga reads your configured Apple Music playlists to populate your Wantlist acquisition queue and preview tracks in Music.",
+    },
   },
   rebuildConfig: {},
   makers: [

@@ -11,6 +11,17 @@ import type {
   WatchedFolderRuntimeStatus,
 } from "../models/nativeLibrary.js";
 import type { SmartPlaylistRuleGroup, SmartPlaylistSortField } from "../models/smartPlaylists.js";
+import type {
+  AppleMusicPlaylistInfo,
+  WantlistItem,
+  WantlistMatchCandidate,
+  WantlistSettings,
+  WantlistSnapshot,
+  WantlistSource,
+  WantlistSourceKind,
+  WantlistSyncStatus,
+  WantlistSyncSummary,
+} from "../models/wantlist.js";
 
 export const UtilityRpcChannel = {
   LIBRARY_LOAD_SNAPSHOT: "library:loadSnapshot" as const,
@@ -41,6 +52,20 @@ export const UtilityRpcChannel = {
   SETTINGS_UPDATE_FLAGGED_FORMATS: "settings:updateFlaggedFormats" as const,
   DUPLICATES_SCAN: "duplicates:scan" as const,
   DUPLICATES_MERGE: "duplicates:merge" as const,
+  WANTLIST_LOAD_SNAPSHOT: "wantlist:loadSnapshot" as const,
+  WANTLIST_LIST_APPLE_MUSIC_PLAYLISTS: "wantlist:listAppleMusicPlaylists" as const,
+  WANTLIST_UPDATE_SOURCES: "wantlist:updateSources" as const,
+  WANTLIST_UPDATE_SETTINGS: "wantlist:updateSettings" as const,
+  WANTLIST_SYNC_NOW: "wantlist:syncNow" as const,
+  WANTLIST_MAYBE_AUTO_SYNC: "wantlist:maybeAutoSync" as const,
+  WANTLIST_PROMOTE_BASELINE: "wantlist:promoteBaseline" as const,
+  WANTLIST_ADD_MANUAL_ITEM: "wantlist:addManualItem" as const,
+  WANTLIST_UPDATE_ITEM: "wantlist:updateItem" as const,
+  WANTLIST_DISMISS_ITEMS: "wantlist:dismissItems" as const,
+  WANTLIST_RESTORE_ITEMS: "wantlist:restoreItems" as const,
+  WANTLIST_CONFIRM_MATCHES: "wantlist:confirmMatches" as const,
+  WANTLIST_REJECT_MATCH: "wantlist:rejectMatch" as const,
+  WANTLIST_PLAY_IN_APPLE_MUSIC: "wantlist:playInAppleMusic" as const,
 };
 export type UtilityRpcChannel = (typeof UtilityRpcChannel)[keyof typeof UtilityRpcChannel];
 
@@ -68,6 +93,18 @@ export const MUTATING_UTILITY_RPC_CHANNELS: ReadonlySet<UtilityRpcChannel> = new
   UtilityRpcChannel.WATCHED_FOLDERS_RESCAN,
   UtilityRpcChannel.SETTINGS_UPDATE_FLAGGED_FORMATS,
   UtilityRpcChannel.DUPLICATES_MERGE,
+  UtilityRpcChannel.WANTLIST_UPDATE_SOURCES,
+  UtilityRpcChannel.WANTLIST_UPDATE_SETTINGS,
+  UtilityRpcChannel.WANTLIST_SYNC_NOW,
+  UtilityRpcChannel.WANTLIST_MAYBE_AUTO_SYNC,
+  UtilityRpcChannel.WANTLIST_PROMOTE_BASELINE,
+  UtilityRpcChannel.WANTLIST_ADD_MANUAL_ITEM,
+  UtilityRpcChannel.WANTLIST_UPDATE_ITEM,
+  UtilityRpcChannel.WANTLIST_DISMISS_ITEMS,
+  UtilityRpcChannel.WANTLIST_RESTORE_ITEMS,
+  UtilityRpcChannel.WANTLIST_CONFIRM_MATCHES,
+  UtilityRpcChannel.WANTLIST_REJECT_MATCH,
+  UtilityRpcChannel.WANTLIST_PLAY_IN_APPLE_MUSIC,
 ]);
 
 export const MainInvokeChannel = {
@@ -75,6 +112,7 @@ export const MainInvokeChannel = {
   DIALOG_OPEN_AUDIO_FILE: "dialog:openAudioFile" as const,
   DIALOG_OPEN_SWINSIAN_XML: "dialog:openSwinsianXml" as const,
   SHELL_REVEAL_FILES: "shell:revealFiles" as const,
+  SHELL_OPEN_EXTERNAL: "shell:openExternal" as const,
 };
 export type MainInvokeChannel = (typeof MainInvokeChannel)[keyof typeof MainInvokeChannel];
 
@@ -176,6 +214,15 @@ export interface FormatSwapCandidatesUpdatedPayload {
   count: number;
 }
 
+export interface WantlistStateUpdatedPayload {
+  items: WantlistItem[];
+  baselineSkippedCount: number;
+  sources: WantlistSource[];
+  matchCandidates: WantlistMatchCandidate[];
+}
+
+export type WantlistSyncStatusChangedPayload = WantlistSyncStatus;
+
 // Typed RPC request / response maps
 
 export interface UtilityRpcRequestMap {
@@ -251,6 +298,60 @@ export interface UtilityRpcRequestMap {
   [UtilityRpcChannel.SETTINGS_UPDATE_FLAGGED_FORMATS]: { formats: AudioFormat[] };
   [UtilityRpcChannel.DUPLICATES_SCAN]: { mode: "metadata" | "exactSize" };
   [UtilityRpcChannel.DUPLICATES_MERGE]: { keepTrackId: number; dropTrackIds: number[] };
+  [UtilityRpcChannel.WANTLIST_LOAD_SNAPSHOT]: undefined;
+  [UtilityRpcChannel.WANTLIST_LIST_APPLE_MUSIC_PLAYLISTS]: { allowLaunch?: boolean } | undefined;
+  [UtilityRpcChannel.WANTLIST_UPDATE_SOURCES]: {
+    sources: {
+      id?: number;
+      kind: WantlistSourceKind;
+      name: string;
+      externalId?: string | null;
+      enabled: boolean;
+      initialCutoffDays: number | null;
+    }[];
+  };
+  [UtilityRpcChannel.WANTLIST_UPDATE_SETTINGS]: {
+    autoSyncEnabled?: boolean;
+    autoSyncIntervalMs?: number;
+    defaultCutoffDays?: number | null;
+  };
+  [UtilityRpcChannel.WANTLIST_SYNC_NOW]: {
+    sourceIds?: number[];
+    allowLaunch?: boolean;
+  };
+  [UtilityRpcChannel.WANTLIST_MAYBE_AUTO_SYNC]: undefined;
+  [UtilityRpcChannel.WANTLIST_PROMOTE_BASELINE]: {
+    sourceId?: number;
+    cutoffDays: number | null;
+  };
+  [UtilityRpcChannel.WANTLIST_ADD_MANUAL_ITEM]: {
+    artist: string;
+    title: string;
+    album?: string;
+    notes?: string;
+  };
+  [UtilityRpcChannel.WANTLIST_UPDATE_ITEM]: {
+    itemId: number;
+    patch: {
+      title?: string;
+      artist?: string;
+      album?: string;
+      notes?: string;
+    };
+  };
+  [UtilityRpcChannel.WANTLIST_DISMISS_ITEMS]: { itemIds: number[] };
+  [UtilityRpcChannel.WANTLIST_RESTORE_ITEMS]: { itemIds: number[] };
+  [UtilityRpcChannel.WANTLIST_CONFIRM_MATCHES]: {
+    pairs: { itemId: number; trackId: number }[];
+  };
+  [UtilityRpcChannel.WANTLIST_REJECT_MATCH]: {
+    itemId: number;
+    trackId: number;
+  };
+  [UtilityRpcChannel.WANTLIST_PLAY_IN_APPLE_MUSIC]: {
+    externalId: string;
+    playlistHint?: string | null;
+  };
 }
 
 export interface UtilityRpcResponseMap {
@@ -291,4 +392,21 @@ export interface UtilityRpcResponseMap {
   [UtilityRpcChannel.SETTINGS_UPDATE_FLAGGED_FORMATS]: { formats: AudioFormat[] };
   [UtilityRpcChannel.DUPLICATES_SCAN]: { groups: DuplicateGroup[] };
   [UtilityRpcChannel.DUPLICATES_MERGE]: { droppedFilePaths: string[] };
+  [UtilityRpcChannel.WANTLIST_LOAD_SNAPSHOT]: WantlistSnapshot;
+  [UtilityRpcChannel.WANTLIST_LIST_APPLE_MUSIC_PLAYLISTS]: {
+    playlists: AppleMusicPlaylistInfo[];
+    musicRunning: boolean;
+  };
+  [UtilityRpcChannel.WANTLIST_UPDATE_SOURCES]: { sources: WantlistSource[] };
+  [UtilityRpcChannel.WANTLIST_UPDATE_SETTINGS]: { settings: WantlistSettings };
+  [UtilityRpcChannel.WANTLIST_SYNC_NOW]: WantlistSyncSummary;
+  [UtilityRpcChannel.WANTLIST_MAYBE_AUTO_SYNC]: WantlistSyncSummary;
+  [UtilityRpcChannel.WANTLIST_PROMOTE_BASELINE]: { promotedCount: number };
+  [UtilityRpcChannel.WANTLIST_ADD_MANUAL_ITEM]: { item: WantlistItem };
+  [UtilityRpcChannel.WANTLIST_UPDATE_ITEM]: { item: WantlistItem };
+  [UtilityRpcChannel.WANTLIST_DISMISS_ITEMS]: { dismissedCount: number };
+  [UtilityRpcChannel.WANTLIST_RESTORE_ITEMS]: { restoredCount: number };
+  [UtilityRpcChannel.WANTLIST_CONFIRM_MATCHES]: { confirmedCount: number };
+  [UtilityRpcChannel.WANTLIST_REJECT_MATCH]: { rejected: boolean };
+  [UtilityRpcChannel.WANTLIST_PLAY_IN_APPLE_MUSIC]: { played: boolean };
 }

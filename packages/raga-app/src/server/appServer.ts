@@ -17,6 +17,7 @@ import {
   type MusicAppLibraryPlist,
   type RpcRequestEnvelope,
   ServerEventChannel,
+  type ServerEventPayloadMap,
   type SwinsianLibraryPlist,
   type WriteAudioFileTagCompleteEventPayload,
   type WriteAudioFileTagOptions,
@@ -33,7 +34,10 @@ import { computeLibraryMetadata } from "./libraryMeta/computeLibraryMetadata";
 import { UtilityRpcRouter } from "./rpcRouter";
 import { flushDirtyTagsForVolumes } from "./tags/tagService";
 import { VolumeStatusMonitor } from "./volumeStatus";
+import { AppleMusicBridge } from "./wantlist/appleMusicBridge";
 import { emitPostLibraryChangeCandidates } from "./wantlist/postReconcileHook";
+import { WantlistSyncScheduler } from "./wantlist/wantlistSyncScheduler";
+import { WantlistSyncService } from "./wantlist/wantlistSyncService";
 import { WatcherManager } from "./watcher/watcherManager";
 import { writeAudioFileTag } from "./writeAudioFileTag";
 
@@ -41,6 +45,7 @@ let library: SwinsianLibraryPlist | undefined;
 let libraryStore: NativeLibraryStore | undefined;
 let volumeStatusMonitor: VolumeStatusMonitor | undefined;
 let watcherManager: WatcherManager | undefined;
+let wantlistSyncScheduler: WantlistSyncScheduler | undefined;
 let rpcRouter: UtilityRpcRouter | undefined;
 
 function resolveUserDataDir(): string {
@@ -103,14 +108,26 @@ export function initAppServer() {
   });
   watcherManager.syncAllWatchers();
 
+  const emitPush = <C extends ServerEventChannel>(channel: C, data: ServerEventPayloadMap[C]) => {
+    process.parentPort.postMessage({ channel, data });
+  };
+
+  const wantlistSyncService = new WantlistSyncService({
+    store: libraryStore,
+    bridge: new AppleMusicBridge(),
+    emitPush,
+  });
+  wantlistSyncScheduler = new WantlistSyncScheduler(wantlistSyncService);
+  wantlistSyncScheduler.start();
+
   rpcRouter = new UtilityRpcRouter({
     store: libraryStore,
     volumeStatus: volumeStatusMonitor,
     artworkDir,
     watcherManager,
-    emitPush: (channel, data) => {
-      process.parentPort.postMessage({ channel, data });
-    },
+    wantlistSyncService,
+    wantlistSyncScheduler,
+    emitPush,
   });
 
   // Start always-on audio & artwork HTTP server unconditionally at utility process boot
