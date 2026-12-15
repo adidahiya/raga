@@ -1,12 +1,156 @@
-.export {
-  border-bottom-left-radius: 8px;
-  border-bottom-right-radius: 8px;
-}
-
-.exportColumn {
+.exportGrid {
+  display: grid;
+  grid-template-columns: minmax(340px, 1.25fr) minmax(360px, 1fr);
+  gap: 0;
   width: 100%;
   height: 100%;
-  padding: 10px;
-  min-width: 250px;
-  max-width: 500px;
+  min-height: 0;
+  background-color: var(--surface-0);
+}
+
+.leftPane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 14px;
+  padding: 20px 24px 16px;
+  border-right: 1px solid var(--border-subtle);
+}
+
+.rightPane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background-color: var(--surface-1);
+}
+
+.rightScroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px 24px;
+}
+
+.stickyFooter {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 24px 18px;
+  border-top: 1px solid var(--border-subtle);
+  background-color: var(--surface-1);
+}
+
+.statRow {
+  display: flex;
+  align-items: baseline;
+  gap: 32px;
+}
+
+.histogramRow {
+  display: grid;
+  grid-template-columns: 74px 1fr 52px;
+  align-items: center;
+  gap: 12px;
+}
+
+.genreChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background-color: var(--surface-2);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+/* Playlist tree */
+
+.treeWrapper {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 10px;
+}
+
+.treeScroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin-right: -8px;
+  padding-right: 8px;
+}
+
+.treeList {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.treeChildren {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-left: 15px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.treeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 120ms ease;
+
+  &:hover {
+    background-color: var(--overlay-white-subtle);
+  }
+}
+
+.treeRowNested {
+  padding-left: 6px;
+}
+
+.treeRowExcluded {
+  opacity: 0.52;
+}
+
+.treeIconSpacer {
+  width: 20px;
+  flex: 0 0 20px;
+}
+
+@media (max-width: 850px) {
+  .exportGrid {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+    min-height: 100%;
+    overflow-y: auto;
+  }
+
+  .leftPane {
+    min-width: 0;
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .rightPane {
+    min-width: 0;
+  }
+
+  .treeScroll {
+    max-height: 420px;
+  }
+
+  .rightScroll {
+    overflow: visible;
+  }
 }
