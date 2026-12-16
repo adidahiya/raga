@@ -21,7 +21,7 @@ export function AudioPlayerNowPlaying({ selectedTrack }: { selectedTrack: TrackD
   const nativeTrack = tracksById[selectedTrack["Track ID"]] as NativeTrack | undefined;
   const artworkUrl = resolveArtworkUrl(
     nativeTrack?.artworkHash ?? null,
-    "thumb",
+    "full",
     nativeTrack?.id ?? selectedTrack["Track ID"],
   );
   const [failedArtworkUrl, setFailedArtworkUrl] = useState<string | null>(null);

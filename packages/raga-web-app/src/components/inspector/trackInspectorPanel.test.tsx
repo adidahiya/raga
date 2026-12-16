@@ -212,4 +212,27 @@ describe("TrackInspectorPanel", () => {
     expect(genreInputAfter?.value).toBe("Unsaved Custom Genre");
     expect(bpmInputAfter?.value).toBe("132");
   });
+
+  it("requests full-resolution artwork URLs for multi-select fanned cards in desktop mode", () => {
+    const prevApi = (window as unknown as { api?: unknown }).api;
+    (window as unknown as { api: Record<string, unknown> }).api = {
+      platform: "darwin",
+    };
+
+    try {
+      act(() => {
+        useAppStore.getState().setInspectorOpen(true);
+        useAppStore.getState().setInspectedTrackIds([1, 2, 3]);
+        root.render(<TrackInspectorPanel />);
+      });
+
+      const imgs = Array.from(container.querySelectorAll<HTMLImageElement>("img"));
+      expect(imgs.length).toBe(3);
+      for (const img of imgs) {
+        expect(img.src).toContain("?size=full");
+      }
+    } finally {
+      (window as unknown as { api?: unknown }).api = prevApi;
+    }
+  });
 });

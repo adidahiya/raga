@@ -497,8 +497,10 @@ const getAlbumArtCellRenderer = (tokens: CanvasTokens): CustomRenderer<AlbumArtC
     ctx.fillStyle = tokens.surface0;
     ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
 
-    const artSize = Math.min(ALBUM_ART_SQUARE_SIZE, rect.width - ALBUM_ART_CELL_PADDING * 2);
-    const artTopY = rect.y - rowOffsetY + ALBUM_ART_CELL_PADDING;
+    const artSize = Math.floor(
+      Math.min(ALBUM_ART_SQUARE_SIZE, rect.width - ALBUM_ART_CELL_PADDING * 2),
+    );
+    const artTopY = Math.round(rect.y - rowOffsetY + ALBUM_ART_CELL_PADDING);
     const artBottomY = artTopY + artSize;
 
     // Rows below the square cover in long albums only need the clean gutter fill.
@@ -513,7 +515,7 @@ const getAlbumArtCellRenderer = (tokens: CanvasTokens): CustomRenderer<AlbumArtC
     ctx.rect(rect.x, rect.y, rect.width, rect.height);
     ctx.clip();
 
-    const artX = rect.x + Math.floor((rect.width - artSize) / 2);
+    const artX = Math.round(rect.x + (rect.width - artSize) / 2);
     const img = artworkUrl !== null ? imageLoader.loadOrGetImage(artworkUrl, col, row) : undefined;
 
     if (img !== undefined && img.width > 0 && img.height > 0) {
@@ -522,12 +524,17 @@ const getAlbumArtCellRenderer = (tokens: CanvasTokens): CustomRenderer<AlbumArtC
       ctx.roundRect(artX, artTopY, artSize, artSize, ALBUM_ART_CORNER_RADIUS);
       ctx.clip();
 
-      // Cover-fit so non-square artwork fills the square without distortion
+      // Cover-fit so non-square artwork fills the square without distortion,
+      // aligned to device pixels with high-quality resampling for Retina sharpness.
+      const dpr = typeof window !== "undefined" ? Math.max(1, window.devicePixelRatio || 1) : 1;
+      const snapToDevicePixel = (value: number) => Math.round(value * dpr) / dpr;
       const scale = Math.max(artSize / img.width, artSize / img.height);
-      const drawW = img.width * scale;
-      const drawH = img.height * scale;
-      const drawX = artX + (artSize - drawW) / 2;
-      const drawY = artTopY + (artSize - drawH) / 2;
+      const drawW = snapToDevicePixel(img.width * scale);
+      const drawH = snapToDevicePixel(img.height * scale);
+      const drawX = snapToDevicePixel(artX + (artSize - drawW) / 2);
+      const drawY = snapToDevicePixel(artTopY + (artSize - drawH) / 2);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
       ctx.drawImage(img, drawX, drawY, drawW, drawH);
       ctx.restore();
 
@@ -790,7 +797,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
         const group = layout.groups[displayRow.groupIndex];
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         const artworkUrl = group?.hasArtworkOrAlbum
-          ? resolveArtworkUrl(group.artworkHash, "thumb", group.representativeTrackId)
+          ? resolveArtworkUrl(group.artworkHash, "full", group.representativeTrackId)
           : null;
         return {
           kind: GridCellKind.Custom,

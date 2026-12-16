@@ -50,6 +50,10 @@ export function computeArtworkHash(imageBytes: Buffer): string {
   return crypto.createHash("sha256").update(imageBytes).digest("hex").slice(0, 32);
 }
 
+export function buildArtworkScaleFilter(size: number): string {
+  return `scale='min(${String(size)},iw)':'min(${String(size)},ih)':force_original_aspect_ratio=decrease:flags=lanczos`;
+}
+
 export function resizeImageToWebpWithFfmpeg({
   inputPath,
   outputPath,
@@ -65,7 +69,7 @@ export function resizeImageToWebpWithFfmpeg({
     ffmpeg(inputPath)
       .outputOptions([
         "-vf",
-        `scale='min(${String(size)},iw)':'min(${String(size)},ih)':force_original_aspect_ratio=decrease`,
+        buildArtworkScaleFilter(size),
         "-c:v",
         "libwebp",
         "-quality",
@@ -86,7 +90,7 @@ export function resizeImageToWebpWithFfmpeg({
 
 /**
  * Content-addressed WebP artwork cache:
- * Writes `thumb/<hash>.webp` (96px, q80) and `full/<hash>.webp` (600px, q85).
+ * Writes `thumb/<hash>.webp` (256px, q85) and `full/<hash>.webp` (512px, q85).
  * Idempotent if both variants already exist on disk.
  */
 export async function cacheArtworkVariants(options: {
@@ -116,7 +120,12 @@ export async function cacheArtworkVariants(options: {
 
   try {
     if (!existsSync(thumbPath)) {
-      await resizer({ inputPath: tempInputPath, outputPath: tempThumbPath, size: 64, quality: 80 });
+      await resizer({
+        inputPath: tempInputPath,
+        outputPath: tempThumbPath,
+        size: 256,
+        quality: 85,
+      });
       if (existsSync(tempThumbPath)) {
         renameSync(tempThumbPath, thumbPath);
       }
