@@ -508,7 +508,7 @@ export const TrackInspectorPanel: React.FC<TrackInspectorPanelProps> = ({ select
           >
             <div className="relative flex h-32 w-44 items-center justify-center">
               {activeTracks.slice(0, 3).map((t, idx, arr) => {
-                const url = resolveArtworkUrl(t.artworkHash, "thumb", t.id);
+                const url = resolveArtworkUrl(t.artworkHash, "full", t.id);
                 const cardFailed = url !== null && failedArtworkUrls.has(url);
                 const centerOffset = idx - (arr.length - 1) / 2;
                 const rotateDeg = centerOffset * 8;

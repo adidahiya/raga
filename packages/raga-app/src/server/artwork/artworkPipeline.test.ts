@@ -8,6 +8,7 @@ import { NativeLibraryStore } from "../db/libraryStore.js";
 import { VolumeStatusMonitor } from "../volumeStatus.js";
 import {
   attachSidecarArtworkIfEligible,
+  buildArtworkScaleFilter,
   cacheArtworkVariants,
   computeArtworkHash,
   replaceTrackArtwork,
@@ -33,7 +34,16 @@ afterEach(() => {
 });
 
 describe("artworkPipeline", () => {
-  it("generates content-addressed WebP thumb (64px q80) and full (512px q85) variants idempotently", async () => {
+  it("uses Lanczos downscaling filter for WebP artwork resizing", () => {
+    expect(buildArtworkScaleFilter(256)).toBe(
+      "scale='min(256,iw)':'min(256,ih)':force_original_aspect_ratio=decrease:flags=lanczos",
+    );
+    expect(buildArtworkScaleFilter(512)).toBe(
+      "scale='min(512,iw)':'min(512,ih)':force_original_aspect_ratio=decrease:flags=lanczos",
+    );
+  });
+
+  it("generates content-addressed WebP thumb (256px q85) and full (512px q85) variants idempotently", async () => {
     const artworkDir = makeTempDir();
     const imageBytes = Buffer.from("FAKE_PNG_IMAGE_BYTES");
     const resizeToWebp = vi.fn(
@@ -49,7 +59,7 @@ describe("artworkPipeline", () => {
     expect(existsSync(path.join(artworkDir, "thumb", `${hash}.webp`))).toBe(true);
     expect(existsSync(path.join(artworkDir, "full", `${hash}.webp`))).toBe(true);
     expect(resizeToWebp).toHaveBeenCalledTimes(2);
-    expect(resizeToWebp).toHaveBeenCalledWith(expect.objectContaining({ size: 64, quality: 80 }));
+    expect(resizeToWebp).toHaveBeenCalledWith(expect.objectContaining({ size: 256, quality: 85 }));
     expect(resizeToWebp).toHaveBeenCalledWith(expect.objectContaining({ size: 512, quality: 85 }));
 
     // Second call with identical image bytes hits cache without re-invoking FFmpeg
