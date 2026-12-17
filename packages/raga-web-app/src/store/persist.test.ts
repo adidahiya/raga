@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { storage } from "./persist";
+import type { AppStore } from "./appStore";
+import { partialize, storage } from "./persist";
 
 describe("persist storage rehydration", () => {
   const backingStore = new Map<string, string>();
@@ -42,5 +43,23 @@ describe("persist storage rehydration", () => {
     expect(state.previouslyUsedLibraries).toBeInstanceOf(Set);
     expect((state.previouslyUsedLibraries as Set<unknown>).size).toBe(1);
     expect("fontWeight" in state).toBe(false);
+  });
+
+  it("persists and rehydrates track table hidden columns and custom column widths", async () => {
+    const partial = partialize({
+      trackTableHiddenColumns: ["bpm", "source"],
+      trackTableColumnWidths: { name: 320, genre: 180 },
+      previouslyUsedLibraries: new Set(),
+    } as unknown as AppStore);
+
+    await storage.setItem("raga-appStore", {
+      state: partial,
+      version: 0,
+    });
+
+    const hydrated = await storage.getItem("raga-appStore");
+    expect(hydrated).not.toBeNull();
+    expect(hydrated!.state.trackTableHiddenColumns).toEqual(["bpm", "source"]);
+    expect(hydrated!.state.trackTableColumnWidths).toEqual({ name: 320, genre: 180 });
   });
 });
