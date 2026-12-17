@@ -22,29 +22,20 @@ export interface AlbumGroup {
   startTrackIndex: number;
   trackCount: number;
   totalHeight: number;
-  spacerHeight: number;
+  extraHeight: number;
 }
 
-export type TrackTableDisplayRow<T extends AlbumGroupTrackInput> =
-  | {
-      kind: "track";
-      track: T;
-      trackIndex: number;
-      groupIndex: number;
-      rowOffsetY: number;
-      rowHeight: number;
-    }
-  | {
-      kind: "spacer";
-      groupIndex: number;
-      rowOffsetY: number;
-      rowHeight: number;
-    };
+export interface TrackTableDisplayRow<T extends AlbumGroupTrackInput> {
+  track: T;
+  trackIndex: number;
+  groupIndex: number;
+  rowOffsetY: number;
+  rowHeight: number;
+}
 
 export interface TrackTableLayout<T extends AlbumGroupTrackInput> {
   groups: AlbumGroup[];
   displayRows: TrackTableDisplayRow<T>[];
-  trackIndexToDisplayRow: number[];
   trackScrollOffsetY: number[];
 }
 
@@ -97,8 +88,9 @@ export function getAlbumGroupKey(track: AlbumGroupTrackInput): {
 }
 
 /**
- * Builds consecutive album runs and display rows (track rows + optional trailing spacer
- * rows for short albums when spanning album art is enabled).
+ * Builds consecutive album runs and 1:1 track display rows. For short albums when
+ * spanning album art is enabled, the last track row in the group expands vertically
+ * to cover the remaining album-art height so there are no unselectable spacer rows.
  */
 export function buildTrackTableLayout<T extends AlbumGroupTrackInput>(
   tracks: readonly T[],
@@ -113,33 +105,28 @@ export function buildTrackTableLayout<T extends AlbumGroupTrackInput>(
 
   if (!options.showAlbumArt) {
     const displayRows: TrackTableDisplayRow<T>[] = [];
-    const trackIndexToDisplayRow: number[] = [];
     const trackScrollOffsetY: number[] = [];
 
     for (let i = 0; i < tracks.length; i++) {
       displayRows.push({
-        kind: "track",
         track: tracks[i],
         trackIndex: i,
         groupIndex: i,
         rowOffsetY: 0,
         rowHeight,
       });
-      trackIndexToDisplayRow.push(i);
       trackScrollOffsetY.push(i * rowHeight);
     }
 
     return {
       groups: [],
       displayRows,
-      trackIndexToDisplayRow,
       trackScrollOffsetY,
     };
   }
 
   const groups: AlbumGroup[] = [];
   const displayRows: TrackTableDisplayRow<T>[] = [];
-  const trackIndexToDisplayRow: number[] = [];
   const trackScrollOffsetY: number[] = [];
 
   let cumulativeY = 0;
@@ -157,11 +144,11 @@ export function buildTrackTableLayout<T extends AlbumGroupTrackInput>(
 
     const trackCount = i - startTrackIndex;
     const tracksHeight = trackCount * rowHeight;
-    const spacerHeight =
+    const extraHeight =
       firstIdentity.hasArtworkOrAlbum && tracksHeight < minGroupHeight
         ? minGroupHeight - tracksHeight
         : 0;
-    const totalHeight = tracksHeight + spacerHeight;
+    const totalHeight = tracksHeight + extraHeight;
     const groupIndex = groups.length;
 
     groups.push({
@@ -173,40 +160,29 @@ export function buildTrackTableLayout<T extends AlbumGroupTrackInput>(
       startTrackIndex,
       trackCount,
       totalHeight,
-      spacerHeight,
+      extraHeight,
     });
 
     for (let offset = 0; offset < trackCount; offset++) {
       const trackIndex = startTrackIndex + offset;
       const rowOffsetY = offset * rowHeight;
-      trackIndexToDisplayRow.push(displayRows.length);
+      const isLastInGroup = offset === trackCount - 1;
+      const effectiveRowHeight = isLastInGroup ? rowHeight + extraHeight : rowHeight;
       trackScrollOffsetY.push(cumulativeY);
       displayRows.push({
-        kind: "track",
         track: tracks[trackIndex],
         trackIndex,
         groupIndex,
         rowOffsetY,
-        rowHeight,
+        rowHeight: effectiveRowHeight,
       });
-      cumulativeY += rowHeight;
-    }
-
-    if (spacerHeight > 0) {
-      displayRows.push({
-        kind: "spacer",
-        groupIndex,
-        rowOffsetY: tracksHeight,
-        rowHeight: spacerHeight,
-      });
-      cumulativeY += spacerHeight;
+      cumulativeY += effectiveRowHeight;
     }
   }
 
   return {
     groups,
     displayRows,
-    trackIndexToDisplayRow,
     trackScrollOffsetY,
   };
 }

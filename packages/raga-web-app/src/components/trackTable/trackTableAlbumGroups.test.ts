@@ -7,7 +7,11 @@ import {
   buildTrackTableLayout,
   getAlbumGroupKey,
 } from "./trackTableAlbumGroups";
-import { computeArrowNavigationSelection, type SelectionState } from "./trackTableSelection";
+import {
+  computeArrowNavigationSelection,
+  selectAllRows,
+  type SelectionState,
+} from "./trackTableSelection";
 
 function makeTrack(
   id: number,
@@ -66,7 +70,7 @@ describe("getAlbumGroupKey", () => {
 });
 
 describe("buildTrackTableLayout", () => {
-  it("returns flat fixed-height rows with no spacers when showAlbumArt is false", () => {
+  it("returns flat fixed-height 1:1 rows when showAlbumArt is false", () => {
     const tracks = [
       makeTrack(1, { artworkHash: "h1", Album: "Single" }),
       makeTrack(2, { artworkHash: "h2", Album: "Single 2" }),
@@ -75,19 +79,22 @@ describe("buildTrackTableLayout", () => {
 
     expect(layout.groups).toHaveLength(0);
     expect(layout.displayRows).toHaveLength(2);
-    expect(layout.displayRows.every((r) => r.kind === "track")).toBe(true);
-    expect(layout.trackIndexToDisplayRow).toEqual([0, 1]);
+    expect(layout.displayRows.map((r) => r.rowHeight)).toEqual([
+      TRACK_TABLE_ROW_HEIGHT,
+      TRACK_TABLE_ROW_HEIGHT,
+    ]);
+    expect(layout.displayRows.map((r) => r.trackIndex)).toEqual([0, 1]);
     expect(layout.trackScrollOffsetY).toEqual([0, TRACK_TABLE_ROW_HEIGHT]);
   });
 
-  it("adds trailing whitespace spacer for 1-track single, 2-track EP, and 3-track EP", () => {
+  it("expands the last track row of 1-track, 2-track, and 3-track albums with zero synthetic spacer rows", () => {
     const tracks = [
-      // 1-track single (24px tracks + 72px spacer = 96px)
+      // 1-track single -> single row expands to full 96px
       makeTrack(1, { artworkHash: "single-hash", Album: "Single A" }),
-      // 2-track EP (48px tracks + 48px spacer = 96px)
+      // 2-track EP -> row 0 is 24px, row 1 expands to 72px (total 96px)
       makeTrack(2, { artworkHash: "ep2-hash", Album: "Two Track EP" }),
       makeTrack(3, { artworkHash: "ep2-hash", Album: "Two Track EP" }),
-      // 3-track EP (72px tracks + 24px spacer = 96px)
+      // 3-track EP -> rows 0 & 1 are 24px, row 2 expands to 48px (total 96px)
       makeTrack(4, { artworkHash: "ep3-hash", Album: "Three Track EP" }),
       makeTrack(5, { artworkHash: "ep3-hash", Album: "Three Track EP" }),
       makeTrack(6, { artworkHash: "ep3-hash", Album: "Three Track EP" }),
@@ -98,49 +105,38 @@ describe("buildTrackTableLayout", () => {
     expect(layout.groups).toHaveLength(3);
     expect(layout.groups[0]).toMatchObject({
       trackCount: 1,
-      spacerHeight: ALBUM_ART_MIN_GROUP_HEIGHT - TRACK_TABLE_ROW_HEIGHT,
+      extraHeight: ALBUM_ART_MIN_GROUP_HEIGHT - TRACK_TABLE_ROW_HEIGHT,
       totalHeight: ALBUM_ART_MIN_GROUP_HEIGHT,
     });
     expect(layout.groups[1]).toMatchObject({
       trackCount: 2,
-      spacerHeight: ALBUM_ART_MIN_GROUP_HEIGHT - 2 * TRACK_TABLE_ROW_HEIGHT,
+      extraHeight: ALBUM_ART_MIN_GROUP_HEIGHT - 2 * TRACK_TABLE_ROW_HEIGHT,
       totalHeight: ALBUM_ART_MIN_GROUP_HEIGHT,
     });
     expect(layout.groups[2]).toMatchObject({
       trackCount: 3,
-      spacerHeight: ALBUM_ART_MIN_GROUP_HEIGHT - 3 * TRACK_TABLE_ROW_HEIGHT,
+      extraHeight: ALBUM_ART_MIN_GROUP_HEIGHT - 3 * TRACK_TABLE_ROW_HEIGHT,
       totalHeight: ALBUM_ART_MIN_GROUP_HEIGHT,
     });
 
-    // 6 track rows + 3 spacer rows = 9 display rows
-    expect(layout.displayRows).toHaveLength(9);
-    expect(layout.displayRows.map((r) => r.kind)).toEqual([
-      "track",
-      "spacer",
-      "track",
-      "track",
-      "spacer",
-      "track",
-      "track",
-      "track",
-      "spacer",
-    ]);
+    // Strict 1:1 display rows with tracks (6 tracks -> 6 display rows, zero spacer rows)
+    expect(layout.displayRows).toHaveLength(6);
+    expect(layout.displayRows.map((r) => r.trackIndex)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(layout.displayRows.map((r) => r.rowOffsetY)).toEqual([0, 0, 24, 0, 24, 48]);
+    expect(layout.displayRows.map((r) => r.rowHeight)).toEqual([96, 24, 72, 24, 24, 48]);
 
-    // Track index to display row skips spacer rows
-    expect(layout.trackIndexToDisplayRow).toEqual([0, 2, 3, 5, 6, 7]);
-
-    // Scroll Y offsets account for spacer heights
+    // Scroll Y offsets account for expanded row heights
     expect(layout.trackScrollOffsetY).toEqual([
-      0, // single track 0
-      96, // ep2 track 0 (after 24 + 72)
-      120, // ep2 track 1
-      192, // ep3 track 0 (after 96 + 48 + 48)
-      216, // ep3 track 1
-      240, // ep3 track 2
+      0, // single track 0 (height 96)
+      96, // ep2 track 0 (height 24)
+      120, // ep2 track 1 (height 72)
+      192, // ep3 track 0 (height 24)
+      216, // ep3 track 1 (height 24)
+      240, // ep3 track 2 (height 48)
     ]);
   });
 
-  it("does not add spacer rows for albums with 4 or more tracks", () => {
+  it("keeps standard 24px row heights for albums with 4 or more tracks", () => {
     const tracks = Array.from({ length: 6 }, (_, idx) =>
       makeTrack(idx + 1, { artworkHash: "lp-hash", Album: "Full Album" }),
     );
@@ -150,11 +146,11 @@ describe("buildTrackTableLayout", () => {
     expect(layout.groups).toHaveLength(1);
     expect(layout.groups[0]).toMatchObject({
       trackCount: 6,
-      spacerHeight: 0,
+      extraHeight: 0,
       totalHeight: 6 * TRACK_TABLE_ROW_HEIGHT,
     });
     expect(layout.displayRows).toHaveLength(6);
-    expect(layout.displayRows.every((r) => r.kind === "track")).toBe(true);
+    expect(layout.displayRows.map((r) => r.rowHeight)).toEqual([24, 24, 24, 24, 24, 24]);
     expect(layout.displayRows.map((r) => r.rowOffsetY)).toEqual([0, 24, 48, 72, 96, 120]);
   });
 
@@ -169,9 +165,10 @@ describe("buildTrackTableLayout", () => {
 
     expect(layout.groups).toHaveLength(3);
     expect(layout.groups.map((g) => g.trackCount)).toEqual([1, 1, 1]);
+    expect(layout.displayRows.map((r) => r.rowHeight)).toEqual([96, 96, 96]);
   });
 
-  it("keeps untagged artless tracks separate without adding empty whitespace spacers", () => {
+  it("keeps untagged artless tracks at standard 24px height without expanding them", () => {
     const tracks = [
       makeTrack(1, { Artist: "DJ A" }),
       makeTrack(2, { Artist: "DJ A" }),
@@ -183,26 +180,26 @@ describe("buildTrackTableLayout", () => {
     expect(layout.groups).toHaveLength(3);
     expect(layout.groups[0]).toMatchObject({
       hasArtworkOrAlbum: false,
-      spacerHeight: 0,
+      extraHeight: 0,
       totalHeight: TRACK_TABLE_ROW_HEIGHT,
     });
     expect(layout.groups[1]).toMatchObject({
       hasArtworkOrAlbum: false,
-      spacerHeight: 0,
+      extraHeight: 0,
       totalHeight: TRACK_TABLE_ROW_HEIGHT,
     });
     expect(layout.groups[2]).toMatchObject({
       hasArtworkOrAlbum: true,
-      spacerHeight: ALBUM_ART_MIN_GROUP_HEIGHT - TRACK_TABLE_ROW_HEIGHT,
+      extraHeight: ALBUM_ART_MIN_GROUP_HEIGHT - TRACK_TABLE_ROW_HEIGHT,
       totalHeight: ALBUM_ART_MIN_GROUP_HEIGHT,
     });
 
-    expect(layout.displayRows.map((r) => r.kind)).toEqual(["track", "track", "track", "spacer"]);
+    expect(layout.displayRows).toHaveLength(3);
+    expect(layout.displayRows.map((r) => r.rowHeight)).toEqual([24, 24, 96]);
     expect(layout.trackScrollOffsetY).toEqual([0, 24, 48]);
   });
 
-  it("maps ArrowDown/ArrowUp and Shift+Arrow navigation across short albums while skipping spacer rows", () => {
-    // 1-track single (displayRow 0, spacer at 1), 2-track EP (displayRows 2..3, spacer at 4), 1-track single (displayRow 5, spacer at 6)
+  it("supports 1:1 ArrowUp/ArrowDown, Shift+Arrow, and Cmd/Ctrl+A selection across expanded rows", () => {
     const tracks = [
       makeTrack(1, { artworkHash: "h1", Album: "Single 1" }),
       makeTrack(2, { artworkHash: "h2", Album: "EP 2" }),
@@ -211,60 +208,50 @@ describe("buildTrackTableLayout", () => {
     ];
 
     const layout = buildTrackTableLayout(tracks, { showAlbumArt: true });
-    expect(layout.displayRows.map((r) => r.kind)).toEqual([
-      "track",
-      "spacer",
-      "track",
-      "track",
-      "spacer",
-      "track",
-      "spacer",
-    ]);
+    expect(layout.displayRows).toHaveLength(tracks.length);
+    expect(layout.displayRows.map((r) => r.rowHeight)).toEqual([96, 24, 72, 96]);
 
-    // Start on Single 1 (trackIndex 0 -> displayRow 0)
     let state: SelectionState = {
       selectedRows: new Set([0]),
       lastClickedRow: 0,
       activeRow: 0,
     };
 
-    // ArrowDown jumps over spacer row 1 directly to EP 2 track 0 (trackIndex 1 -> displayRow 2)
+    // ArrowDown moves directly from row 0 (Single 1) to row 1 (EP 2 track 0)
     state = computeArrowNavigationSelection(state, {
       direction: "down",
       shiftKey: false,
-      rowCount: tracks.length,
+      rowCount: layout.displayRows.length,
     });
     expect(state.activeRow).toBe(1);
-    expect(layout.trackIndexToDisplayRow[state.activeRow!]).toBe(2);
-    expect(layout.displayRows[layout.trackIndexToDisplayRow[state.activeRow!]].kind).toBe("track");
+    expect(layout.displayRows[state.activeRow!].track.id).toBe(2);
 
-    // Shift+ArrowDown twice extends selection across EP 2 and over spacer row 4 to Single 3 (displayRow 5)
+    // Shift+ArrowDown twice extends selection across EP 2 (row 2) to Single 3 (row 3)
     state = computeArrowNavigationSelection(state, {
       direction: "down",
       shiftKey: true,
-      rowCount: tracks.length,
+      rowCount: layout.displayRows.length,
     });
     state = computeArrowNavigationSelection(state, {
       direction: "down",
       shiftKey: true,
-      rowCount: tracks.length,
+      rowCount: layout.displayRows.length,
     });
     expect(state.activeRow).toBe(3);
     expect(Array.from(state.selectedRows).sort((a, b) => a - b)).toEqual([1, 2, 3]);
-    expect(layout.trackIndexToDisplayRow[state.activeRow!]).toBe(5);
-    expect(
-      Array.from(state.selectedRows).map(
-        (ti) => layout.displayRows[layout.trackIndexToDisplayRow[ti]].kind,
-      ),
-    ).toEqual(["track", "track", "track"]);
+    expect(layout.displayRows[state.activeRow!].track.id).toBe(4);
 
-    // ArrowUp from Single 3 (displayRow 5) jumps back over spacer row 4 to EP 2 track 1 (trackIndex 2 -> displayRow 3)
+    // ArrowUp moves directly back to row 2 (EP 2 track 1)
     state = computeArrowNavigationSelection(state, {
       direction: "up",
       shiftKey: false,
-      rowCount: tracks.length,
+      rowCount: layout.displayRows.length,
     });
     expect(state.activeRow).toBe(2);
-    expect(layout.trackIndexToDisplayRow[state.activeRow!]).toBe(3);
+    expect(layout.displayRows[state.activeRow!].track.id).toBe(3);
+
+    // Select All covers all 4 display rows 1:1
+    const all = selectAllRows(layout.displayRows.length);
+    expect(Array.from(all.selectedRows).sort((a, b) => a - b)).toEqual([0, 1, 2, 3]);
   });
 });
