@@ -42,10 +42,20 @@ import styles from "./trackTable.module.scss";
 import { TrackTableActionsDrawer } from "./trackTableActionsDrawer";
 import {
   ALBUM_ART_CELL_PADDING,
-  ALBUM_ART_COLUMN_WIDTH,
   ALBUM_ART_SQUARE_SIZE,
   buildTrackTableLayout,
 } from "./trackTableAlbumGroups";
+import { TrackTableColumnMenu } from "./trackTableColumnMenu";
+import {
+  buildTrackTableColumns,
+  clampTrackTableColumnWidth,
+  isTrackTableColumnId,
+  isTrackTableColumnResizable,
+  TRACK_TABLE_COLUMN_SORT_KEY_BY_ID,
+  TRACK_TABLE_MAX_RESIZABLE_COLUMN_WIDTH,
+  TRACK_TABLE_MIN_RESIZABLE_COLUMN_WIDTH,
+  type TrackTableColumnId,
+} from "./trackTableColumns";
 import { TrackTableFilterBar } from "./trackTableFilterBar";
 import {
   type ArrowNavigationDirection,
@@ -100,18 +110,6 @@ interface AlbumArtCellData {
 
 type AlbumArtCell = CustomCell<AlbumArtCellData>;
 
-type TrackTableColumnId =
-  | "index"
-  | "artwork"
-  | "bpm"
-  | "name"
-  | "artist"
-  | "genre"
-  | "rating"
-  | "fileType"
-  | "source"
-  | "dateAdded";
-
 // CONFIGURATION
 // -------------------------------------------------------------------------------------------------
 
@@ -131,18 +129,6 @@ const sortFns: Record<
     getTrackFileSource(a).localeCompare(getTrackFileSource(b)),
   [TrackPropertySortKey.DATE_ADDED]: (a, b) =>
     (a["Date Added"]?.getTime() ?? 0) - (b["Date Added"]?.getTime() ?? 0),
-};
-
-const columnSortKeyById: Partial<Record<TrackTableColumnId, TrackPropertySortKey>> = {
-  index: TrackPropertySortKey.INDEX,
-  bpm: TrackPropertySortKey.BPM,
-  name: TrackPropertySortKey.NAME,
-  artist: TrackPropertySortKey.ARTIST,
-  genre: TrackPropertySortKey.GENRE,
-  rating: TrackPropertySortKey.RATING,
-  fileType: TrackPropertySortKey.FILETYPE,
-  source: TrackPropertySortKey.FILESOURCE,
-  dateAdded: TrackPropertySortKey.DATE_ADDED,
 };
 
 const DATA_EDITOR_KEYBINDINGS = {
@@ -615,10 +601,73 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
 
   // Column definitions & native collection state
   const showTrackTableThumbnails = appStore.use.showTrackTableThumbnails();
+  const trackTableHiddenColumns = appStore.use.trackTableHiddenColumns();
+  const setTrackTableColumnWidth = appStore.use.setTrackTableColumnWidth();
   const nativeLibraryStatus = appStore.use.nativeLibraryStatus();
   const selectedCollectionId = appStore.use.selectedCollectionId();
   const playlistsById = appStore.use.playlistsById();
-  const columns = useColumns(numTracksInPlaylist, showTrackTableThumbnails);
+  const libraryPlaylists = appStore.use.libraryPlaylists();
+  const showAlbumArt = showTrackTableThumbnails && !trackTableHiddenColumns.includes("artwork");
+
+  const [liveColumnWidths, setLiveColumnWidths] = useState<
+    Partial<Record<TrackTableColumnId, number>>
+  >({});
+  const isResizingColumnRef = useRef(false);
+
+  const columns = useColumns(numTracksInPlaylist, showAlbumArt, liveColumnWidths);
+
+  const handleColumnResizeStart = useCallback((column: GridColumn) => {
+    if (!isTrackTableColumnId(column.id) || !isTrackTableColumnResizable(column.id)) {
+      isResizingColumnRef.current = false;
+      return;
+    }
+    isResizingColumnRef.current = true;
+  }, []);
+
+  const handleColumnResize = useCallback(
+    (column: GridColumn, _newSize: number, _colIndex: number, newSizeWithGrow: number) => {
+      if (!isTrackTableColumnId(column.id) || !isTrackTableColumnResizable(column.id)) {
+        return;
+      }
+      const clampedWidth = clampTrackTableColumnWidth(column.id, newSizeWithGrow);
+      if (isResizingColumnRef.current) {
+        setLiveColumnWidths((prev) =>
+          prev[column.id as TrackTableColumnId] === clampedWidth
+            ? prev
+            : { ...prev, [column.id as TrackTableColumnId]: clampedWidth },
+        );
+      } else {
+        // Double-click auto-resize invokes onColumnResize without onColumnResizeStart/End.
+        setTrackTableColumnWidth(column.id, clampedWidth);
+      }
+    },
+    [setTrackTableColumnWidth],
+  );
+
+  const handleColumnResizeEnd = useCallback(
+    (column: GridColumn, _newSize: number, _colIndex: number, newSizeWithGrow: number) => {
+      const wasResizing = isResizingColumnRef.current;
+      isResizingColumnRef.current = false;
+      if (!isTrackTableColumnId(column.id) || !isTrackTableColumnResizable(column.id)) {
+        return;
+      }
+      const colId = column.id;
+      const clampedWidth = clampTrackTableColumnWidth(colId, newSizeWithGrow);
+      if (wasResizing) {
+        setLiveColumnWidths((prev) => {
+          if (!(colId in prev)) {
+            return prev;
+          }
+          const next = { ...prev };
+          // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+          delete next[colId];
+          return next;
+        });
+      }
+      setTrackTableColumnWidth(colId, clampedWidth);
+    },
+    [setTrackTableColumnWidth],
+  );
 
   // Table interactions
   const {
@@ -631,7 +680,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
     clearSelection,
     selectAll,
     navigateByArrow,
-  } = useTableInteractions(playlistId, filteredTrackDefNodes, columns, showTrackTableThumbnails);
+  } = useTableInteractions(playlistId, filteredTrackDefNodes, columns, showAlbumArt);
 
   const setInspectedTrackIds = appStore.use.setInspectedTrackIds();
   useEffect(() => {
@@ -747,6 +796,9 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
   });
 
   const activeCollectionLabel = useMemo(() => {
+    if (nativeLibraryStatus !== "ready") {
+      return libraryPlaylists?.[playlistId]?.Name ?? "Playlist";
+    }
     switch (selectedCollectionId) {
       case "virtual:all":
         return "All Tracks";
@@ -769,7 +821,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
         return "Library";
       }
     }
-  }, [selectedCollectionId, playlistsById]);
+  }, [nativeLibraryStatus, libraryPlaylists, playlistId, selectedCollectionId, playlistsById]);
 
   const trackIdsWithoutDiscogsGenres = appStore.use.libraryTrackIdsWithoutDiscogsGenres();
   const trackIdsWithoutDiscogsGenresSet = useMemo(
@@ -968,7 +1020,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
       const isSelectionEdge = (isSelected && !isPrevSelected) || (!isSelected && isPrevSelected);
       if (isSelectionEdge) {
         themeOverride.horizontalBorderColor = tokens.accent500;
-      } else if (showTrackTableThumbnails && row > 0 && displayRow.rowOffsetY === 0) {
+      } else if (showAlbumArt && row > 0 && displayRow.rowOffsetY === 0) {
         // Subtle horizontal divider between consecutive album groups
         themeOverride.horizontalBorderColor = tokens.borderDefault;
       }
@@ -996,7 +1048,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
     },
     [
       layout.displayRows,
-      showTrackTableThumbnails,
+      showAlbumArt,
       activeTrackId,
       theme.bgCellMedium,
       theme.bgHeaderHovered,
@@ -1041,6 +1093,8 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
     [layout.displayRows],
   );
 
+  const freezeColumns = columns[0]?.id === "index" ? 1 : 0;
+
   const table = (
     <div
       className={classNames(styles.trackTable, { [styles.contextMenuIsOpen]: isContextMenuOpen })}
@@ -1066,7 +1120,12 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
         onSelectionCleared={clearSelection}
         onHeaderClicked={handleHeaderClick}
         onCellClicked={handleCellClicked}
-        rowHeight={showTrackTableThumbnails ? getRowHeight : TRACK_TABLE_ROW_HEIGHT}
+        onColumnResizeStart={handleColumnResizeStart}
+        onColumnResize={handleColumnResize}
+        onColumnResizeEnd={handleColumnResizeEnd}
+        minColumnWidth={TRACK_TABLE_MIN_RESIZABLE_COLUMN_WIDTH}
+        maxColumnWidth={TRACK_TABLE_MAX_RESIZABLE_COLUMN_WIDTH}
+        rowHeight={showAlbumArt ? getRowHeight : TRACK_TABLE_ROW_HEIGHT}
         headerHeight={TRACK_TABLE_HEADER_HEIGHT}
         headerIcons={headerIcons}
         smoothScrollX={true}
@@ -1080,7 +1139,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
         getCellsForSelection={true}
         rowMarkers="none"
         rowSelect="multi"
-        freezeColumns={1}
+        freezeColumns={freezeColumns}
         onItemHovered={handleItemHovered}
       />
     </div>
@@ -1091,20 +1150,19 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
       className={classNames("flex h-full w-full flex-col gap-0", styles.trackTableContainer)}
       ref={containerElement}
     >
-      {nativeLibraryStatus === "ready" && (
-        <div
-          className="flex shrink-0 items-center justify-between border-b border-border-default bg-surface-1 px-3 py-1.5 text-body-xs"
-          data-testid="active-collection-header"
-        >
-          <span className="font-medium text-text-primary">
-            {activeCollectionLabel}{" "}
-            <span className="font-normal text-text-muted">
-              ({String(filteredTrackDefNodes.nodes.length)}{" "}
-              {filteredTrackDefNodes.nodes.length === 1 ? "track" : "tracks"})
-            </span>
+      <div
+        className="flex shrink-0 items-center justify-between border-b border-border-default bg-surface-1 px-3 py-1 text-body-xs"
+        data-testid="active-collection-header"
+      >
+        <span className="truncate font-medium text-text-primary">
+          {activeCollectionLabel}{" "}
+          <span className="font-normal text-text-muted">
+            ({String(filteredTrackDefNodes.nodes.length)}{" "}
+            {filteredTrackDefNodes.nodes.length === 1 ? "track" : "tracks"})
           </span>
-        </div>
-      )}
+        </span>
+        <TrackTableColumnMenu />
+      </div>
       <TrackTableFilterBar
         query={filterQuery}
         onClose={clearFilterQuery}
@@ -1361,97 +1419,40 @@ function useTrackDefinitionNodes(playlistId: string): { nodes: TrackDefinitionNo
 }
 
 /** Configures columns */
-function useColumns(numTracksInPlaylist: number, showThumbnails: boolean): GridColumn[] {
+function useColumns(
+  numTracksInPlaylist: number,
+  showAlbumArt: boolean,
+  liveColumnWidths: Partial<Record<TrackTableColumnId, number>>,
+): GridColumn[] {
   const trackTableSort = appStore.use.trackTableSort();
+  const trackTableHiddenColumns = appStore.use.trackTableHiddenColumns();
+  const trackTableColumnWidths = appStore.use.trackTableColumnWidths();
 
-  const indexColumnWidth = Math.log10(Math.max(1, numTracksInPlaylist)) * 10 + 25;
-  const bpmColumnWidth = 60;
-  const genresColumnWidth = 120;
-  const ratingColumnWidth = 100;
-  const fileTypeColumnWidth = 60;
-  const fileSourceColumnWidth = 95;
-  const dateAddedColumnWidth = 80;
-
-  const getSortIcon = useCallback(
-    (sortKey: TrackPropertySortKey): string | undefined => {
-      if (trackTableSort.sortKey === sortKey) {
-        return trackTableSort.reverse ? "sortDesc" : "sortAsc";
-      }
-      return undefined; // No icon for non-sorted columns
-    },
-    [trackTableSort],
+  const mergedColumnWidths = useMemo(
+    () =>
+      Object.keys(liveColumnWidths).length === 0
+        ? trackTableColumnWidths
+        : { ...trackTableColumnWidths, ...liveColumnWidths },
+    [trackTableColumnWidths, liveColumnWidths],
   );
 
-  return useMemo(() => {
-    const baseColumns: GridColumn[] = [
-      {
-        id: "index",
-        title: "#",
-        width: indexColumnWidth,
-        icon: getSortIcon(TrackPropertySortKey.INDEX),
-      },
-    ];
-    if (showThumbnails) {
-      baseColumns.push({
-        id: "artwork",
-        title: "Album Art",
-        width: ALBUM_ART_COLUMN_WIDTH,
-      });
-    }
-    baseColumns.push(
-      {
-        id: "bpm",
-        title: "BPM",
-        width: bpmColumnWidth,
-        icon: getSortIcon(TrackPropertySortKey.BPM),
-      },
-      {
-        id: "name",
-        title: "Name",
-        width: 200,
-        grow: 1,
-        icon: getSortIcon(TrackPropertySortKey.NAME),
-      },
-      {
-        id: "artist",
-        title: "Artist",
-        width: 200,
-        grow: 1,
-        icon: getSortIcon(TrackPropertySortKey.ARTIST),
-      },
-      {
-        id: "genre",
-        title: "Genres",
-        width: genresColumnWidth,
-        icon: getSortIcon(TrackPropertySortKey.GENRE),
-      },
-      {
-        id: "rating",
-        title: "Rating",
-        width: ratingColumnWidth,
-        icon: getSortIcon(TrackPropertySortKey.RATING),
-      },
-      {
-        id: "fileType",
-        title: "File Type",
-        width: fileTypeColumnWidth,
-        icon: getSortIcon(TrackPropertySortKey.FILETYPE),
-      },
-      {
-        id: "source",
-        title: "Source",
-        width: fileSourceColumnWidth,
-        icon: getSortIcon(TrackPropertySortKey.FILESOURCE),
-      },
-      {
-        id: "dateAdded",
-        title: "Date",
-        width: dateAddedColumnWidth,
-        icon: getSortIcon(TrackPropertySortKey.DATE_ADDED),
-      },
-    );
-    return baseColumns;
-  }, [indexColumnWidth, getSortIcon, showThumbnails]);
+  return useMemo(
+    () =>
+      buildTrackTableColumns({
+        numTracksInPlaylist,
+        showAlbumArt,
+        hiddenColumns: trackTableHiddenColumns,
+        columnWidths: mergedColumnWidths,
+        sort: trackTableSort,
+      }),
+    [
+      numTracksInPlaylist,
+      showAlbumArt,
+      trackTableHiddenColumns,
+      mergedColumnWidths,
+      trackTableSort,
+    ],
+  );
 }
 
 /** Configures grid theme */
@@ -1551,7 +1552,7 @@ function useTableInteractions(
   const handleHeaderClick = useCallback(
     (colIndex: number, _args: HeaderClickedEventArgs) => {
       const colId = columns[colIndex]?.id as TrackTableColumnId | undefined;
-      const sortKey = colId !== undefined ? columnSortKeyById[colId] : undefined;
+      const sortKey = colId !== undefined ? TRACK_TABLE_COLUMN_SORT_KEY_BY_ID[colId] : undefined;
       if (sortKey !== undefined) {
         const isCurrentSort = trackTableSort.sortKey === sortKey;
         const reverse = isCurrentSort ? !trackTableSort.reverse : false;
