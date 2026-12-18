@@ -13,6 +13,7 @@ import {
   type CustomRenderer,
   DataEditor,
   type DataEditorRef,
+  type DrawCellCallback,
   type GridCell,
   GridCellKind,
   type GridColumn,
@@ -67,6 +68,7 @@ import {
   selectAllRows,
   type SelectionState,
 } from "./trackTableSelection";
+import { sortTracksByDateAddedGroupedByDay } from "./trackTableSort";
 import useTrackTableContextMenu from "./useTrackTableContextMenu";
 import useTrackTableHotkeys from "./useTrackTableHotkeys";
 
@@ -276,13 +278,14 @@ const getRatingCellRenderer = (tokens: CanvasTokens): CustomRenderer<RatingCell>
   kind: GridCellKind.Custom,
   isMatch: isRatingCell,
   draw: (args, cell) => {
-    const { ctx, rect, theme, hoverX, overrideCursor } = args;
+    const { ctx, rect, theme, hoverX, hoverY, overrideCursor } = args;
     // Ensure rating is clamped to 0-5 range
     const rating = Math.max(0, Math.min(5, cell.data.rating));
 
-    // Calculate star size to fit cell height with padding
+    // Calculate star size to fit top row band height with padding
     const padding = theme.cellVerticalPadding;
-    const starSize = rect.height - padding * 2;
+    const bandHeight = Math.min(rect.height, TRACK_TABLE_ROW_HEIGHT);
+    const starSize = bandHeight - padding * 2;
     const scale = starSize / STAR_VIEWBOX_SIZE;
 
     // Align stars left with horizontal padding (reduced by 2px for rating cell)
@@ -290,9 +293,10 @@ const getRatingCellRenderer = (tokens: CanvasTokens): CustomRenderer<RatingCell>
     const startX = rect.x + paddingOffset;
     const startY = rect.y + padding;
 
-    // Calculate hovered star (for preview effect)
+    // Calculate hovered star (for preview effect), only within the top star band
     let hoveredStar = -1;
-    if (hoverX !== undefined) {
+    const isWithinStarBand = hoverY === undefined || hoverY <= TRACK_TABLE_ROW_HEIGHT;
+    if (hoverX !== undefined && isWithinStarBand) {
       const hoverRelativeX = hoverX - paddingOffset;
       hoveredStar = Math.ceil(hoverRelativeX / starSize);
       hoveredStar = Math.max(0, Math.min(5, hoveredStar));
@@ -332,10 +336,15 @@ const getRatingCellRenderer = (tokens: CanvasTokens): CustomRenderer<RatingCell>
   needsHover: true,
   needsHoverPosition: true,
   onClick: (args) => {
-    const { bounds, posX, cell, theme } = args;
+    const { bounds, posX, posY, cell, theme } = args;
+    // Ignore clicks in the expanded vertical whitespace below the star band
+    if (posY > TRACK_TABLE_ROW_HEIGHT) {
+      return undefined;
+    }
     // Calculate star size matching the draw function
     const padding = theme.cellVerticalPadding;
-    const starSize = bounds.height - padding * 2;
+    const bandHeight = Math.min(bounds.height, TRACK_TABLE_ROW_HEIGHT);
+    const starSize = bandHeight - padding * 2;
     // Match the reduced padding in draw function
     const startX = theme.cellHorizontalPadding - 2;
 
@@ -474,13 +483,13 @@ const getAlbumArtCellRenderer = (tokens: CanvasTokens): CustomRenderer<AlbumArtC
   kind: GridCellKind.Custom,
   isMatch: isAlbumArtCell,
   draw: (args, cell) => {
-    const { ctx, rect, col, row, imageLoader } = args;
+    const { ctx, rect, col, row, imageLoader, highlighted, cellFillColor } = args;
     const { artworkUrl, rowOffsetY, showPlaceholder } = cell.data;
 
-    // Paint a clean gutter background so row striping, hover, and selection highlights
-    // do not cut across the spanning album art column.
+    // Paint a clean gutter background for unselected rows so zebra striping and hover do not
+    // cut across spanning album art, while allowing selection highlights to cover the full row.
     ctx.save();
-    ctx.fillStyle = tokens.surface0;
+    ctx.fillStyle = highlighted ? cellFillColor : tokens.surface0;
     ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
 
     const artSize = Math.floor(
@@ -708,12 +717,10 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
     (direction: ArrowNavigationDirection, shiftKey: boolean) => {
       const nextActiveTrackIndex = navigateByArrow(direction, shiftKey);
       if (nextActiveTrackIndex !== undefined) {
-        const displayRowIndex =
-          layout.trackIndexToDisplayRow[nextActiveTrackIndex] ?? nextActiveTrackIndex;
-        gridRef.current?.scrollTo(0, displayRowIndex, "vertical");
+        gridRef.current?.scrollTo(0, nextActiveTrackIndex, "vertical");
       }
     },
-    [navigateByArrow, layout.trackIndexToDisplayRow],
+    [navigateByArrow],
   );
 
   const getTrackScrollOffsetY = useCallback(
@@ -785,7 +792,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
     (rowIndex: number) => {
       const displayRow = layout.displayRows[rowIndex];
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-      return displayRow?.kind === "track" ? displayRow.track : undefined;
+      return displayRow?.track;
     },
     [layout.displayRows],
   );
@@ -863,16 +870,6 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
           allowOverlay: false,
           copyData: "",
         } satisfies AlbumArtCell;
-      }
-
-      if (displayRow.kind === "spacer") {
-        return {
-          kind: GridCellKind.Text,
-          data: "",
-          displayData: "",
-          allowOverlay: false,
-          readonly: true,
-        };
       }
 
       const { track } = displayRow;
@@ -1025,11 +1022,6 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
         themeOverride.horizontalBorderColor = tokens.borderDefault;
       }
 
-      if (displayRow.kind === "spacer") {
-        themeOverride.bgCell = tokens.surface0;
-        return themeOverride;
-      }
-
       // Apply alternating row background
       if (displayRow.trackIndex % 2 === 1) {
         themeOverride.bgCell = tokens.surface1;
@@ -1056,25 +1048,44 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
       selection,
       tokens.accent500,
       tokens.borderDefault,
-      tokens.surface0,
       tokens.surface1,
     ],
   );
 
-  // Handle item hover to track which track row is being hovered (ignore spacer rows)
+  // Handle item hover to track which track row is being hovered
   const handleItemHovered = useCallback(
     (args: GridMouseEventArgs) => {
       if (args.kind === "cell") {
         const [, row] = args.location;
         const displayRow = layout.displayRows[row];
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-        setHoveredRow(displayRow?.kind === "track" ? row : undefined);
+        setHoveredRow(displayRow !== undefined ? row : undefined);
       } else {
         setHoveredRow(undefined);
       }
     },
     [layout.displayRows],
   );
+
+  // Top-align non-artwork cell contents within expanded short-album rows so text, numbers,
+  // badges, and rating stars sit on the same top 24px baseline as standard rows.
+  const handleDrawCell = useCallback<DrawCellCallback>((args, draw) => {
+    const { cell, rect } = args;
+    if (
+      rect.height > TRACK_TABLE_ROW_HEIGHT &&
+      !(cell.kind === GridCellKind.Custom && isAlbumArtCell(cell))
+    ) {
+      const originalHeight = rect.height;
+      (rect as { height: number }).height = TRACK_TABLE_ROW_HEIGHT;
+      try {
+        draw();
+      } finally {
+        (rect as { height: number }).height = originalHeight;
+      }
+      return;
+    }
+    draw();
+  }, []);
 
   const ratingCellRenderer = useMemo(() => {
     return getRatingCellRenderer(tokens);
@@ -1113,6 +1124,7 @@ const TrackTable = memo(({ playlistId }: TrackTableProps) => {
         columns={columns}
         rows={layout.displayRows.length}
         getCellContent={getCellContent}
+        drawCell={handleDrawCell}
         provideEditor={provideEditor}
         getRowThemeOverride={getRowThemeOverride}
         gridSelection={selection}
@@ -1502,7 +1514,7 @@ function useTableInteractions(
   const trackTableSort = appStore.use.trackTableSort();
   const setTrackTableSort = appStore.use.setTrackTableSort();
 
-  // Multi-row selection state scoped to the active playlist (stores track indices, never spacer rows)
+  // Multi-row selection state scoped to the active playlist (1:1 with track/display row indices)
   const [scopedSelection, setScopedSelection] = useState<{
     playlistId: string;
     state: SelectionState;
@@ -1527,6 +1539,9 @@ function useTableInteractions(
 
   const sortedTrackDefs = useMemo(() => {
     const { sortKey, reverse } = trackTableSort;
+    if (sortKey === TrackPropertySortKey.DATE_ADDED) {
+      return sortTracksByDateAddedGroupedByDay(trackDefNodes.nodes, reverse);
+    }
     const sortFn = sortFns[sortKey];
     const sorted = trackDefNodes.nodes.slice().sort(sortFn);
     return reverse ? sorted.reverse() : sorted;
@@ -1570,7 +1585,7 @@ function useTableInteractions(
     setSelectionState(EMPTY_SELECTION_STATE);
   }, [setSelectionState]);
 
-  // Select all currently visible track rows (respects active filter and sort, skips spacers)
+  // Select all currently visible track rows (respects active filter and sort)
   const selectAll = useCallback(() => {
     setSelectionState(selectAllRows(sortedTrackDefs.length));
   }, [setSelectionState, sortedTrackDefs.length]);
@@ -1602,12 +1617,6 @@ function useTableInteractions(
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
       if (!displayRow) {
         clearSelection();
-        lastClickRef.current = null;
-        return;
-      }
-
-      // Spacer rows beneath short albums are non-selectable whitespace
-      if (displayRow.kind === "spacer") {
         lastClickRef.current = null;
         return;
       }
@@ -1658,7 +1667,7 @@ function useTableInteractions(
     ],
   );
 
-  // Map selected track indices to display row indices so spacer rows are never highlighted
+  // Build GridSelection directly from selected track indices (display rows are 1:1 with tracks)
   const selection = useMemo((): GridSelection => {
     const { selectedRows, lastClickedRow, activeRow } = effectiveSelectionState;
     if (selectedRows.size === 0) {
@@ -1669,37 +1678,24 @@ function useTableInteractions(
       };
     }
 
-    const selectedDisplayRows = new Set<number>();
-    for (const trackIndex of selectedRows) {
-      const displayRowIndex = layout.trackIndexToDisplayRow[trackIndex];
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-      if (displayRowIndex !== undefined) {
-        selectedDisplayRows.add(displayRowIndex);
-      }
-    }
-
-    const slices = getContiguousRowSlices(selectedDisplayRows);
+    const slices = getContiguousRowSlices(selectedRows);
     let rowSelection = CompactSelection.empty();
     for (const slice of slices) {
       rowSelection = rowSelection.add(slice);
     }
 
     const lastSlice = slices[slices.length - 1];
-    const currentTrackIndex = activeRow ?? lastClickedRow;
-    const currentDisplayRow =
-      currentTrackIndex !== undefined
-        ? (layout.trackIndexToDisplayRow[currentTrackIndex] ?? lastSlice[1] - 1)
-        : lastSlice[1] - 1;
+    const currentRow = activeRow ?? lastClickedRow ?? lastSlice[1] - 1;
     return {
       columns: CompactSelection.empty(),
       rows: rowSelection,
       current: {
-        cell: [0, currentDisplayRow] as [number, number],
-        range: { x: 0, y: currentDisplayRow, width: 1, height: 1 },
+        cell: [0, currentRow] as [number, number],
+        range: { x: 0, y: currentRow, width: 1, height: 1 },
         rangeStack: [],
       },
     };
-  }, [effectiveSelectionState, layout.trackIndexToDisplayRow]);
+  }, [effectiveSelectionState]);
 
   return useMemo(
     () => ({
