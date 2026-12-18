@@ -1,6 +1,11 @@
 import {
   Badge,
   Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
   IconButton,
   Kbd,
   Progress,
@@ -10,16 +15,19 @@ import {
 } from "@adahiya/raga-design-system";
 import { type NativePlaylist, type TrackDefinition, UtilityRpcChannel } from "@adahiya/raga-types";
 import classNames from "classnames";
-import { AnimatePresence, motion } from "motion/react";
 import { memo, useCallback, useMemo } from "react";
 import {
+  IoAdd,
   IoArrowDown,
   IoArrowUp,
+  IoChevronDown,
   IoClose,
   IoCreateOutline,
+  IoEllipsisHorizontal,
   IoPricetagOutline,
   IoPulse,
   IoRefreshOutline,
+  IoRemoveCircleOutline,
   IoStop,
   IoTrashOutline,
 } from "react-icons/io5";
@@ -36,12 +44,6 @@ export interface TrackTableActionsDrawerProps {
   onAnalyzeSelected: () => void;
   onFetchGenresSelected: () => void;
 }
-
-const DRAWER_TRANSITION = {
-  type: "tween" as const,
-  duration: 0.16,
-  ease: "easeOut" as const,
-};
 
 function formatTrackCount(count: number): string {
   return `${count.toString()} ${count === 1 ? "track" : "tracks"}`;
@@ -119,6 +121,20 @@ export const TrackTableActionsDrawer = memo(function TrackTableActionsDrawer({
 
   const isRemovedView = selectedCollectionId === "virtual:removed";
   const isNativeReady = nativeLibraryStatus === "ready";
+
+  const selectedPlaylistIndex =
+    activeManualPlaylist !== undefined && selectedTrackIds.length === 1
+      ? activeManualPlaylist.trackIds.indexOf(selectedTrackIds[0])
+      : -1;
+  const canMoveUp = selectedPlaylistIndex > 0;
+  const canMoveDown =
+    activeManualPlaylist !== undefined &&
+    selectedPlaylistIndex >= 0 &&
+    selectedPlaylistIndex < activeManualPlaylist.trackIds.length - 1;
+
+  const handleEditTagsClick = useCallback(() => {
+    setInspectorOpen(true);
+  }, [setInspectorOpen]);
 
   const handleAddToPlaylist = useCallback(
     async (playlistId: number) => {
@@ -302,328 +318,359 @@ export const TrackTableActionsDrawer = memo(function TrackTableActionsDrawer({
     cancelGenreFetchQueue();
   }, [cancelGenreFetchQueue]);
 
+  if (!isVisible) {
+    return undefined;
+  }
+
   return (
-    <AnimatePresence>
-      {isVisible && (
-        <div className={styles.drawerOverlay}>
-          <motion.div
-            role="region"
-            aria-label="Track actions"
-            className={classNames(
-              styles.drawerSurface,
-              { [styles.drawerSurfaceWithQueue]: isAnyQueueActive },
-              "flex flex-col gap-2.5 rounded-lg border border-border-strong bg-surface-2/95 px-3.5 py-2.5 shadow-popover",
-            )}
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 16 }}
-            transition={DRAWER_TRANSITION}
-          >
-            {hasSelection && (
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Badge variant="accent">
-                    {formatTrackCount(selectedTrackIds.length)} selected
-                  </Badge>
-                  <SimpleTooltip label="Clear selection" side="top">
-                    <IconButton
-                      variant="ghost"
-                      size="sm"
-                      aria-label="Clear selection"
-                      onClick={handleClearClick}
-                    >
-                      <IoClose size={14} />
-                    </IconButton>
-                  </SimpleTooltip>
-                </div>
+    <div
+      role="region"
+      aria-label="Track actions"
+      data-testid="track-table-actions-bar"
+      className={classNames(
+        styles.dockedBar,
+        "flex flex-col border-t border-border-strong bg-surface-2",
+      )}
+    >
+      {isAnalysisActive && (
+        <div
+          data-testid="analysis-queue-strip"
+          className={classNames(
+            "flex flex-col gap-1.5 px-3 py-1.5",
+            (isGenreFetchActive || hasSelection) && "border-b border-border-default",
+          )}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2" aria-live="polite">
+              <Spinner size="xs" />
+              <span className="whitespace-nowrap text-body-sm font-medium text-text-primary">
+                Analyzing {analysisStepNumber.toString()} of {analysisQueue.totalCount.toString()}{" "}
+                {analysisQueue.totalCount === 1 ? "track" : "tracks"}
+              </span>
+              <span className="font-mono text-caption text-text-muted">
+                {analysisProcessedCount.toString()}/{analysisQueue.totalCount.toString()}
+              </span>
+              {analysisQueue.failedCount > 0 && (
+                <Badge
+                  variant="neutral"
+                  className="shrink-0 border-danger/30 bg-danger/10 text-danger"
+                >
+                  {analysisQueue.failedCount.toString()} failed
+                </Badge>
+              )}
+              {analysisTrackLabel !== undefined && (
+                <span className="truncate text-caption text-text-muted" title={analysisTrackLabel}>
+                  {analysisTrackLabel}
+                </span>
+              )}
+            </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {isNativeReady && (
-                    <>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        aria-label="Edit Tags"
-                        onClick={() => {
-                          setInspectorOpen(true);
-                        }}
-                      >
-                        <IoCreateOutline size={14} />
-                        <span>Edit Tags</span>
-                      </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="shrink-0"
+              onClick={handleCancelAnalysisClick}
+              aria-label="Cancel analysis queue"
+            >
+              <IoStop size={12} />
+              <span>Cancel</span>
+            </Button>
+          </div>
 
-                      {!isRemovedView && manualPlaylists.length > 0 && (
-                        <select
-                          aria-label="Add selected tracks to playlist"
-                          className="h-7 rounded border border-border-default bg-surface-1 px-2 text-body-xs text-text-primary"
-                          defaultValue=""
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            if (val !== "") {
-                              void handleAddToPlaylist(Number(val));
-                              e.target.value = "";
-                            }
-                          }}
-                        >
-                          <option value="">Add to playlist...</option>
-                          {manualPlaylists.map((pl) => (
-                            <option key={pl.id} value={String(pl.id)}>
-                              {pl.name}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-
-                      {activeManualPlaylist !== undefined && (
-                        <>
-                          {selectedTrackIds.length === 1 && (
-                            <>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                aria-label="Move track up"
-                                onClick={() => {
-                                  void handleReorderTrack(-1);
-                                }}
-                              >
-                                <IoArrowUp size={14} />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                aria-label="Move track down"
-                                onClick={() => {
-                                  void handleReorderTrack(1);
-                                }}
-                              >
-                                <IoArrowDown size={14} />
-                              </Button>
-                            </>
-                          )}
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            aria-label="Remove from Playlist"
-                            onClick={() => {
-                              void handleRemoveFromPlaylist();
-                            }}
-                          >
-                            <span>Remove from Playlist</span>
-                          </Button>
-                        </>
-                      )}
-
-                      {isRemovedView ? (
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          aria-label="Restore to Library"
-                          onClick={() => {
-                            void handleRestoreToLibrary();
-                          }}
-                        >
-                          <IoRefreshOutline size={14} />
-                          <span>Restore</span>
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          aria-label="Remove from Library"
-                          onClick={() => {
-                            void handleRemoveFromLibrary();
-                          }}
-                        >
-                          <IoTrashOutline size={14} />
-                          <span>Remove</span>
-                        </Button>
-                      )}
-                    </>
-                  )}
-
-                  <SimpleTooltip
-                    label={fetchGenresTooltip}
-                    disabled={!fetchGenresButtonDisabled}
-                    side="top"
-                  >
-                    <span className="inline-flex">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={fetchGenresButtonDisabled}
-                        onClick={handleFetchGenresClick}
-                      >
-                        <IoPricetagOutline size={14} />
-                        <span>
-                          {isGenreFetchActive && unqueuedGenreCount > 0
-                            ? `Queue ${unqueuedGenreCount.toString()} genres`
-                            : "Fetch genres"}
-                        </span>
-                        <Kbd className="ml-0.5">⇧G</Kbd>
-                      </Button>
-                    </span>
-                  </SimpleTooltip>
-
-                  <SimpleTooltip
-                    label={analyzeTooltip}
-                    disabled={!analyzeButtonDisabled}
-                    side="top"
-                  >
-                    <span className="inline-flex">
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={analyzeButtonDisabled}
-                        onClick={handleAnalyzeClick}
-                      >
-                        <IoPulse size={14} />
-                        <span>
-                          {isAnalysisActive && unqueuedAnalyzeCount > 0
-                            ? `Add ${unqueuedAnalyzeCount.toString()} to queue`
-                            : "Analyze"}
-                        </span>
-                        <Kbd className="ml-0.5 border-white/20 bg-white/10 text-fg-on-accent">
-                          ⇧A
-                        </Kbd>
-                      </Button>
-                    </span>
-                  </SimpleTooltip>
-                </div>
-              </div>
-            )}
-
-            {hasSelection && isAnyQueueActive && <Separator orientation="horizontal" />}
-
-            {isAnalysisActive && (
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-2" aria-live="polite">
-                    <Spinner size="xs" />
-                    <div className="flex min-w-0 flex-col">
-                      <div className="flex items-center gap-2">
-                        <span className="whitespace-nowrap text-body-sm font-medium text-text-primary">
-                          Analyzing {analysisStepNumber.toString()} of{" "}
-                          {analysisQueue.totalCount.toString()}{" "}
-                          {analysisQueue.totalCount === 1 ? "track" : "tracks"}
-                        </span>
-                        <span className="font-mono text-caption text-text-muted">
-                          {analysisProcessedCount.toString()}/{analysisQueue.totalCount.toString()}
-                        </span>
-                        {analysisQueue.failedCount > 0 && (
-                          <Badge
-                            variant="neutral"
-                            className="border-danger/30 bg-danger/10 text-danger"
-                          >
-                            {analysisQueue.failedCount.toString()} failed
-                          </Badge>
-                        )}
-                      </div>
-                      {analysisTrackLabel !== undefined && (
-                        <span
-                          className="truncate text-caption text-text-muted"
-                          title={analysisTrackLabel}
-                        >
-                          {analysisTrackLabel}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={handleCancelAnalysisClick}
-                    aria-label="Cancel analysis queue"
-                  >
-                    <IoStop size={12} />
-                    <span>Cancel</span>
-                  </Button>
-                </div>
-
-                <Progress
-                  size="sm"
-                  color="accent"
-                  value={analysisProgressPercent}
-                  animated={true}
-                  aria-label="Track analysis progress"
-                />
-              </div>
-            )}
-
-            {isAnalysisActive && isGenreFetchActive && <Separator orientation="horizontal" />}
-
-            {isGenreFetchActive && (
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-2" aria-live="polite">
-                    <Spinner size="xs" />
-                    <div className="flex min-w-0 flex-col">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="whitespace-nowrap text-body-sm font-medium text-text-primary">
-                          Fetching genres {genreStepNumber.toString()} of{" "}
-                          {genreFetchQueue.totalCount.toString()}{" "}
-                          {genreFetchQueue.totalCount === 1 ? "track" : "tracks"}
-                        </span>
-                        <span className="font-mono text-caption text-text-muted">
-                          {genreProcessedCount.toString()}/{genreFetchQueue.totalCount.toString()}
-                        </span>
-                        {genreFetchQueue.isRateLimited && (
-                          <Badge
-                            variant="neutral"
-                            className="border-warning/30 bg-warning/10 text-warning"
-                          >
-                            Rate limited – retrying
-                          </Badge>
-                        )}
-                        {genreFetchQueue.notFoundCount > 0 && (
-                          <Badge variant="neutral">
-                            {genreFetchQueue.notFoundCount.toString()} not found
-                          </Badge>
-                        )}
-                        {genreFetchQueue.failedCount > 0 && (
-                          <Badge
-                            variant="neutral"
-                            className="border-danger/30 bg-danger/10 text-danger"
-                          >
-                            {genreFetchQueue.failedCount.toString()} failed
-                          </Badge>
-                        )}
-                      </div>
-                      {genreTrackLabel !== undefined && (
-                        <span
-                          className="truncate text-caption text-text-muted"
-                          title={genreTrackLabel}
-                        >
-                          {genreTrackLabel}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={handleCancelGenreFetchClick}
-                    aria-label="Cancel genre fetch queue"
-                  >
-                    <IoStop size={12} />
-                    <span>Cancel</span>
-                  </Button>
-                </div>
-
-                <Progress
-                  size="sm"
-                  color="accent"
-                  value={genreProgressPercent}
-                  animated={true}
-                  aria-label="Genre fetch progress"
-                />
-              </div>
-            )}
-          </motion.div>
+          <Progress
+            size="sm"
+            color="accent"
+            value={analysisProgressPercent}
+            animated={true}
+            aria-label="Track analysis progress"
+          />
         </div>
       )}
-    </AnimatePresence>
+
+      {isGenreFetchActive && (
+        <div
+          data-testid="genre-queue-strip"
+          className={classNames(
+            "flex flex-col gap-1.5 px-3 py-1.5",
+            hasSelection && "border-b border-border-default",
+          )}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2" aria-live="polite">
+              <Spinner size="xs" />
+              <span className="whitespace-nowrap text-body-sm font-medium text-text-primary">
+                Fetching genres {genreStepNumber.toString()} of{" "}
+                {genreFetchQueue.totalCount.toString()}{" "}
+                {genreFetchQueue.totalCount === 1 ? "track" : "tracks"}
+              </span>
+              <span className="font-mono text-caption text-text-muted">
+                {genreProcessedCount.toString()}/{genreFetchQueue.totalCount.toString()}
+              </span>
+              {genreFetchQueue.isRateLimited && (
+                <Badge
+                  variant="neutral"
+                  className="shrink-0 border-warning/30 bg-warning/10 text-warning"
+                >
+                  Rate limited – retrying
+                </Badge>
+              )}
+              {genreFetchQueue.notFoundCount > 0 && (
+                <Badge variant="neutral" className="shrink-0">
+                  {genreFetchQueue.notFoundCount.toString()} not found
+                </Badge>
+              )}
+              {genreFetchQueue.failedCount > 0 && (
+                <Badge
+                  variant="neutral"
+                  className="shrink-0 border-danger/30 bg-danger/10 text-danger"
+                >
+                  {genreFetchQueue.failedCount.toString()} failed
+                </Badge>
+              )}
+              {genreTrackLabel !== undefined && (
+                <span className="truncate text-caption text-text-muted" title={genreTrackLabel}>
+                  {genreTrackLabel}
+                </span>
+              )}
+            </div>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              className="shrink-0"
+              onClick={handleCancelGenreFetchClick}
+              aria-label="Cancel genre fetch queue"
+            >
+              <IoStop size={12} />
+              <span>Cancel</span>
+            </Button>
+          </div>
+
+          <Progress
+            size="sm"
+            color="accent"
+            value={genreProgressPercent}
+            animated={true}
+            aria-label="Genre fetch progress"
+          />
+        </div>
+      )}
+
+      {hasSelection && (
+        <div className={styles.actionRow} data-testid="track-table-actions-row">
+          {/* Left zone: selection count badge + clear selection */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Badge variant="accent" className="whitespace-nowrap">
+              {formatTrackCount(selectedTrackIds.length)} selected
+            </Badge>
+            <SimpleTooltip label="Clear selection" side="top">
+              <IconButton
+                variant="ghost"
+                size="sm"
+                aria-label="Clear selection"
+                onClick={handleClearClick}
+              >
+                <IoClose size={14} />
+              </IconButton>
+            </SimpleTooltip>
+          </div>
+
+          {/* Center-left zone: Edit Tags, + Playlist dropdown, fused ↑ | ↓ reorder */}
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            {isNativeReady && (
+              <>
+                <Separator orientation="vertical" className="mr-0.5 h-4 shrink-0" />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label="Edit Tags"
+                  onClick={handleEditTagsClick}
+                >
+                  <IoCreateOutline size={14} />
+                  <span>Edit Tags</span>
+                </Button>
+
+                {!isRemovedView && manualPlaylists.length > 0 && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        aria-label="Add to playlist"
+                        data-testid="add-to-playlist-trigger"
+                      >
+                        <IoAdd size={14} />
+                        <span>Playlist</span>
+                        <IoChevronDown size={12} className="text-text-muted" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      side="top"
+                      align="start"
+                      className="max-h-60 overflow-y-auto"
+                      data-testid="add-to-playlist-menu"
+                    >
+                      <DropdownMenuLabel>Add to playlist</DropdownMenuLabel>
+                      {manualPlaylists.map((pl) => (
+                        <DropdownMenuItem
+                          key={pl.id}
+                          onSelect={() => {
+                            void handleAddToPlaylist(pl.id);
+                          }}
+                        >
+                          {pl.name}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+
+                {activeManualPlaylist !== undefined && selectedTrackIds.length === 1 && (
+                  <div
+                    role="group"
+                    aria-label="Reorder in playlist"
+                    className={styles.segmentedGroup}
+                    data-testid="playlist-reorder-group"
+                  >
+                    <SimpleTooltip label="Move up in playlist" side="top">
+                      <span className="inline-flex h-full">
+                        <button
+                          type="button"
+                          className={styles.segmentedButton}
+                          aria-label="Move up in playlist"
+                          disabled={!canMoveUp}
+                          onClick={() => {
+                            void handleReorderTrack(-1);
+                          }}
+                        >
+                          <IoArrowUp size={13} />
+                        </button>
+                      </span>
+                    </SimpleTooltip>
+                    <span className={styles.segmentedDivider} aria-hidden="true" />
+                    <SimpleTooltip label="Move down in playlist" side="top">
+                      <span className="inline-flex h-full">
+                        <button
+                          type="button"
+                          className={styles.segmentedButton}
+                          aria-label="Move down in playlist"
+                          disabled={!canMoveDown}
+                          onClick={() => {
+                            void handleReorderTrack(1);
+                          }}
+                        >
+                          <IoArrowDown size={13} />
+                        </button>
+                      </span>
+                    </SimpleTooltip>
+                  </div>
+                )}
+
+                {isRemovedView && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    aria-label="Restore to Library"
+                    onClick={() => {
+                      void handleRestoreToLibrary();
+                    }}
+                  >
+                    <IoRefreshOutline size={14} />
+                    <span>Restore</span>
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+
+          {/* Right zone: Fetch genres, primary Analyze, compact ⋯ overflow */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <SimpleTooltip
+              label={fetchGenresTooltip}
+              disabled={!fetchGenresButtonDisabled}
+              side="top"
+            >
+              <span className="inline-flex">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={fetchGenresButtonDisabled}
+                  onClick={handleFetchGenresClick}
+                >
+                  <IoPricetagOutline size={14} />
+                  <span>
+                    {isGenreFetchActive && unqueuedGenreCount > 0
+                      ? `Queue ${unqueuedGenreCount.toString()} genres`
+                      : "Fetch genres"}
+                  </span>
+                  <Kbd className="ml-0.5">⇧G</Kbd>
+                </Button>
+              </span>
+            </SimpleTooltip>
+
+            <SimpleTooltip label={analyzeTooltip} disabled={!analyzeButtonDisabled} side="top">
+              <span className="inline-flex">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={analyzeButtonDisabled}
+                  onClick={handleAnalyzeClick}
+                >
+                  <IoPulse size={14} />
+                  <span>
+                    {isAnalysisActive && unqueuedAnalyzeCount > 0
+                      ? `Add ${unqueuedAnalyzeCount.toString()} to queue`
+                      : "Analyze"}
+                  </span>
+                  <Kbd className="ml-0.5 border-white/20 bg-white/10 text-fg-on-accent">⇧A</Kbd>
+                </Button>
+              </span>
+            </SimpleTooltip>
+
+            {isNativeReady && !isRemovedView && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
+                    aria-label="More track actions"
+                    data-testid="track-actions-overflow-trigger"
+                  >
+                    <IoEllipsisHorizontal size={15} />
+                  </IconButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  side="top"
+                  align="end"
+                  data-testid="track-actions-overflow-menu"
+                >
+                  {activeManualPlaylist !== undefined && (
+                    <DropdownMenuItem
+                      className="text-danger data-[highlighted]:bg-danger/10 data-[highlighted]:text-danger"
+                      onSelect={() => {
+                        void handleRemoveFromPlaylist();
+                      }}
+                    >
+                      <IoRemoveCircleOutline size={14} />
+                      <span>Remove from Playlist</span>
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem
+                    className="text-danger data-[highlighted]:bg-danger/10 data-[highlighted]:text-danger"
+                    onSelect={() => {
+                      void handleRemoveFromLibrary();
+                    }}
+                  >
+                    <IoTrashOutline size={14} />
+                    <span>Remove from Library</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   );
 });
 TrackTableActionsDrawer.displayName = "TrackTableActionsDrawer";
