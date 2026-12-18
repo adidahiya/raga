@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { TooltipProvider } from "@adahiya/raga-design-system";
 import type { SwinsianLibraryPlist, SwinsianTrackDefinition } from "@adahiya/raga-types";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -113,11 +114,17 @@ describe("LibraryAudioPlayerHeader", () => {
 
   it("updates the rendered Now Playing title and artist when selecting track A, switching to track B, and deselecting", () => {
     act(() => {
-      root.render(<LibraryAudioPlayerHeader />);
+      root.render(
+        <TooltipProvider>
+          <LibraryAudioPlayerHeader />
+        </TooltipProvider>,
+      );
     });
 
     // Initially no track selected
     expect(container.querySelector("[title]")).toBeNull();
+    expect(container.querySelector('[data-testid="bpm-analyze-pill"]')).toBeNull();
+    expect(container.querySelector('[data-testid="bpm-pill-trigger"]')).toBeNull();
 
     // Select track A while mounted
     act(() => {

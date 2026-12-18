@@ -8,6 +8,7 @@ import { formatStatNumber } from "../common/format";
 import { AudioPlayer } from "../components/audioPlayer/audioPlayer";
 import { AudioPlayerControls } from "../components/audioPlayer/audioPlayerControls";
 import { AudioPlayerNowPlaying } from "../components/audioPlayer/audioPlayerNowPlaying";
+import { TrackTempoControl } from "../components/audioPlayer/trackTempoControl";
 import { ResizeHandle } from "../components/common";
 import EmptyState from "../components/common/emptyState";
 import { TrackInspectorPanel } from "../components/inspector/trackInspectorPanel";
@@ -125,7 +126,11 @@ export const LibraryAudioPlayerHeader = memo(function LibraryAudioPlayerHeader()
       ) : (
         <AudioPlayerNowPlaying selectedTrack={selectedTrack} />
       )}
-      <AudioPlayerControls />
+      <div className="flex shrink-0 items-center gap-2">
+        <TrackTempoControl trackDef={selectedTrack} />
+        {selectedTrack !== undefined && <Separator orientation="vertical" className="h-4" />}
+        <AudioPlayerControls />
+      </div>
     </div>
   );
 });
