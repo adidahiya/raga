@@ -199,11 +199,16 @@ describe("TrackTableActionsDrawer", () => {
 
     const region = container.querySelector('[role="region"][aria-label="Track actions"]');
     expect(region).not.toBeNull();
-    expect(region?.textContent).toContain("3 tracks selected");
+    expect(region?.textContent).toContain("3 selected");
     expect(region?.textContent).toContain("Analyze");
     expect(region?.textContent).toContain("⇧A");
-    expect(region?.textContent).toContain("Fetch genres");
+    expect(region?.textContent).toContain("Genres");
     expect(region?.textContent).toContain("⇧G");
+
+    // Theme-aware bottom gradient fade underlay renders behind the floating pill
+    const gradient = container.querySelector('[data-testid="track-table-actions-gradient"]');
+    expect(gradient).not.toBeNull();
+    expect(gradient?.getAttribute("aria-hidden")).toBe("true");
 
     const clearBtn = container.querySelector<HTMLButtonElement>(
       'button[aria-label="Clear selection"]',
@@ -223,7 +228,7 @@ describe("TrackTableActionsDrawer", () => {
     expect(onAnalyzeSelected).toHaveBeenCalledTimes(1);
 
     const fetchGenresBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent.includes("Fetch genres"),
+      b.textContent.includes("Genres"),
     )!;
     expect(fetchGenresBtn.disabled).toBe(false);
     act(() => {
@@ -248,12 +253,12 @@ describe("TrackTableActionsDrawer", () => {
       );
     });
 
-    expect(container.textContent).toContain("1 track selected");
+    expect(container.textContent).toContain("1 selected");
     const analyzeBtn = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent.includes("Analyze"),
     )!;
     const fetchGenresBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent.includes("Fetch genres"),
+      b.textContent.includes("Genres"),
     )!;
     expect(analyzeBtn.disabled).toBe(true);
     expect(fetchGenresBtn.disabled).toBe(true);
@@ -464,7 +469,7 @@ describe("TrackTableActionsDrawer", () => {
     expect(onClearSelection).toHaveBeenCalledTimes(1);
   });
 
-  it("stacks active queue progress strip directly above the 44px action row", () => {
+  it("stacks active queue progress strip directly above the floating command pill", () => {
     const cancelSpy = vi.fn();
     appStore.setState({
       analyzerStatus: "busy",
@@ -492,16 +497,16 @@ describe("TrackTableActionsDrawer", () => {
       );
     });
 
-    const bar = container.querySelector('[data-testid="track-table-actions-bar"]')!;
+    const stack = container.querySelector('[data-testid="track-table-actions-stack"]')!;
     const queueStrip = container.querySelector('[data-testid="analysis-queue-strip"]')!;
-    const actionRow = container.querySelector('[data-testid="track-table-actions-row"]')!;
-    expect(bar).not.toBeNull();
+    const commandPill = container.querySelector('[data-testid="track-table-actions-pill"]')!;
+    expect(stack).not.toBeNull();
     expect(queueStrip).not.toBeNull();
-    expect(actionRow).not.toBeNull();
+    expect(commandPill).not.toBeNull();
 
-    // Queue strip must precede the action row in DOM order
+    // Queue strip must precede the floating command pill in DOM order
     expect(
-      queueStrip.compareDocumentPosition(actionRow) & Node.DOCUMENT_POSITION_FOLLOWING,
+      queueStrip.compareDocumentPosition(commandPill) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).not.toBe(0);
 
     expect(queueStrip.textContent).toContain("Analyzing 3 of 4 tracks");
@@ -564,7 +569,7 @@ describe("TrackTableActionsDrawer", () => {
     expect(progress?.getAttribute("aria-valuenow")).toBe("50");
 
     const fetchGenresBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent.includes("Fetch genres"),
+      b.textContent.includes("Genres"),
     )!;
     expect(fetchGenresBtn.disabled).toBe(true);
 
@@ -603,7 +608,7 @@ describe("TrackTableActionsDrawer", () => {
       );
     });
 
-    expect(container.textContent).toContain("Add 1 to queue");
+    expect(container.textContent).toContain("Add 1");
 
     // When all selected tracks are already queued/analyzing, Analyze button is disabled
     act(() => {

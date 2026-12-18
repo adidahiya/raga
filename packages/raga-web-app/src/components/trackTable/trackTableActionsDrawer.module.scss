@@ -1,7 +1,7 @@
-@keyframes dockedBarEnter {
+@keyframes pillEnter {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(10px);
   }
 
   to {
@@ -10,21 +10,62 @@
   }
 }
 
-.dockedBar {
-  flex-shrink: 0;
-  width: 100%;
-  z-index: 10;
-  animation: dockedBarEnter 140ms ease-out;
+.floatingOverlay {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 44px 16px 14px;
+  pointer-events: none;
 }
 
-.actionRow {
-  height: 44px;
+.bottomGradientUnderlay {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--surface-0) 95%, transparent) 0%,
+    color-mix(in srgb, var(--surface-0) 72%, transparent) 46%,
+    transparent 100%
+  );
+}
+
+.pillStack {
+  position: relative;
+  z-index: 1;
   display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  pointer-events: none;
+  animation: pillEnter 150ms ease-out;
+}
+
+.queuePill {
+  width: min(560px, calc(100vw - 64px));
+  max-width: 100%;
+  pointer-events: auto;
+  backdrop-filter: blur(14px);
+}
+
+.commandPill {
+  display: inline-flex;
   flex-wrap: nowrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 12px;
+  gap: 6px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: var(--radius-lg);
+  pointer-events: auto;
+  backdrop-filter: blur(14px);
   overflow-x: auto;
   scrollbar-width: none;
 
