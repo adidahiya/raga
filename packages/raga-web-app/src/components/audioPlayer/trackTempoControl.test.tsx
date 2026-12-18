@@ -202,7 +202,7 @@ describe("TrackTempoControl", () => {
     expect(container.querySelector('[data-testid="bpm-pill-delta"]')?.textContent).toBe("-1.5%");
   });
 
-  it("opens anchored tempo popover with slider, fine nudge buttons, Reset 0%, and Re-analyze", () => {
+  it("opens anchored tempo popover with slider, Reset 0%, and Re-analyze", () => {
     const enqueueMock = vi.fn();
     appStore.setState({ enqueueTracksForAnalysis: enqueueMock });
 
@@ -230,49 +230,31 @@ describe("TrackTempoControl", () => {
     expect(resetBtn).toBeDefined();
     expect(resetBtn?.disabled).toBe(true);
 
-    // Fine nudge +0.5%
-    const plusHalfBtn = popover?.querySelector<HTMLButtonElement>(
-      'button[aria-label="Nudge tempo +0.5%"]',
-    );
-    act(() => {
-      plusHalfBtn?.click();
-    });
-
-    expect(appStore.getState().audioPlaybackRate).toBeCloseTo(1.005, 4);
-    expect(setPlaybackRateMock).toHaveBeenLastCalledWith(1.005);
-    expect(popover?.querySelector('[data-testid="tempo-popover-adjusted-bpm"]')?.textContent).toBe(
-      "120.6",
-    );
-    expect(popover?.querySelector('[data-testid="tempo-popover-delta"]')?.textContent).toBe(
-      "+0.5%",
-    );
-    expect(resetBtn?.disabled).toBe(false);
-
-    // Fine nudge -0.1%
-    const minusTenthBtn = popover?.querySelector<HTMLButtonElement>(
-      'button[aria-label="Nudge tempo -0.1%"]',
-    );
-    act(() => {
-      minusTenthBtn?.click();
-    });
-
-    expect(appStore.getState().audioPlaybackRate).toBeCloseTo(1.004, 4);
-    expect(popover?.querySelector('[data-testid="tempo-popover-delta"]')?.textContent).toBe(
-      "+0.4%",
-    );
-
-    // Slider keyboard interaction (ArrowRight increases by step 0.1%)
+    // Slider keyboard interaction (PageUp increases by 1.0%, ArrowRight by 0.1%)
     const sliderThumb = popover?.querySelector<HTMLElement>(
       '[aria-label="Tempo adjustment"] [role="slider"]',
     );
     expect(sliderThumb).not.toBeNull();
     act(() => {
       sliderThumb?.focus();
+      sliderThumb?.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true }));
+    });
+    expect(appStore.getState().audioPlaybackRate).toBeCloseTo(1.01, 4);
+    expect(setPlaybackRateMock).toHaveBeenLastCalledWith(1.01);
+    expect(popover?.querySelector('[data-testid="tempo-popover-adjusted-bpm"]')?.textContent).toBe(
+      "121.2",
+    );
+    expect(popover?.querySelector('[data-testid="tempo-popover-delta"]')?.textContent).toBe(
+      "+1.0%",
+    );
+    expect(resetBtn?.disabled).toBe(false);
+
+    act(() => {
       sliderThumb?.dispatchEvent(
         new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
       );
     });
-    expect(appStore.getState().audioPlaybackRate).toBeCloseTo(1.005, 4);
+    expect(appStore.getState().audioPlaybackRate).toBeCloseTo(1.011, 4);
 
     // Reset 0%
     act(() => {
@@ -292,26 +274,5 @@ describe("TrackTempoControl", () => {
       reanalyzeBtn?.click();
     });
     expect(enqueueMock).toHaveBeenCalledWith([10], { force: true });
-  });
-
-  it("clamps nudge buttons at -10% and +10% bounds", () => {
-    const track = makeTrack(10, 120);
-    appStore.setState({ audioPlaybackRate: 1.098 });
-    renderControl(track);
-
-    act(() => {
-      container.querySelector<HTMLButtonElement>('[data-testid="bpm-pill-trigger"]')?.click();
-    });
-
-    const popover = document.body.querySelector('[data-testid="tempo-popover-content"]');
-    const plusHalfBtn = popover?.querySelector<HTMLButtonElement>(
-      'button[aria-label="Nudge tempo +0.5%"]',
-    );
-    act(() => {
-      plusHalfBtn?.click();
-    });
-
-    expect(appStore.getState().audioPlaybackRate).toBe(1.1);
-    expect(plusHalfBtn?.disabled).toBe(true);
   });
 });

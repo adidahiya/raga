@@ -18,7 +18,6 @@ import SimpleTooltip from "../common/SimpleTooltip";
 
 const MIN_TEMPO_PERCENT = -10;
 const MAX_TEMPO_PERCENT = 10;
-const NUDGE_STEPS = [-0.5, -0.1, 0.1, 0.5] as const;
 
 const bpmFormatter = Intl.NumberFormat("en-US", {
   style: "decimal",
@@ -128,13 +127,6 @@ function AnalyzedTempoPopover({ trackId, originalBpm }: { trackId: number; origi
     [applyTempoPercent],
   );
 
-  const handleNudge = useCallback(
-    (delta: number) => {
-      applyTempoPercent(tempoPercent + delta);
-    },
-    [applyTempoPercent, tempoPercent],
-  );
-
   const handleReset = useCallback(() => {
     setAudioPlaybackRate(1);
   }, [setAudioPlaybackRate]);
@@ -182,29 +174,30 @@ function AnalyzedTempoPopover({ trackId, originalBpm }: { trackId: number; origi
       <PopoverContent
         align="end"
         side="bottom"
-        className="w-72 p-3"
+        className="w-72"
         data-testid="tempo-popover-content"
       >
-        <div className="flex flex-col gap-3">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex flex-col gap-0.5">
-              <span className="font-mono text-mono-xs uppercase tracking-label text-text-muted">
-                Tempo &amp; Pitch
+        <div className="flex flex-col gap-3.5 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-baseline gap-1.5">
+              <span
+                className={classNames(
+                  "font-mono text-mono-lg tabular-nums",
+                  isAdjusted ? "text-text-accent" : "text-text-primary",
+                )}
+                data-testid="tempo-popover-adjusted-bpm"
+              >
+                {formattedAdjustedBpm}
               </span>
-              <div className="flex items-baseline gap-1.5">
-                <span
-                  className={classNames(
-                    "font-mono text-mono-lg tabular-nums",
-                    isAdjusted ? "text-text-accent" : "text-text-primary",
-                  )}
-                  data-testid="tempo-popover-adjusted-bpm"
-                >
-                  {formattedAdjustedBpm}
-                </span>
-                <span className="text-caption text-text-muted">BPM</span>
-              </div>
+              <span className="text-caption text-text-muted">BPM</span>
             </div>
-            <div className="flex flex-col items-end gap-1">
+            <div className="flex items-center gap-2">
+              <span
+                className="font-mono text-micro text-text-muted tabular-nums"
+                data-testid="tempo-popover-original-bpm"
+              >
+                Orig {formattedOriginalBpm}
+              </span>
               <Badge
                 variant={isAdjusted ? "accent" : "neutral"}
                 className="font-mono tabular-nums"
@@ -212,12 +205,6 @@ function AnalyzedTempoPopover({ trackId, originalBpm }: { trackId: number; origi
               >
                 {formattedDelta}
               </Badge>
-              <span
-                className="font-mono text-micro text-text-muted tabular-nums"
-                data-testid="tempo-popover-original-bpm"
-              >
-                Orig {formattedOriginalBpm}
-              </span>
             </div>
           </div>
 
@@ -235,30 +222,6 @@ function AnalyzedTempoPopover({ trackId, originalBpm }: { trackId: number; origi
               <span>0%</span>
               <span>+10%</span>
             </div>
-          </div>
-
-          <div className="grid grid-cols-4 gap-1.5">
-            {NUDGE_STEPS.map((step) => {
-              const label = `${step > 0 ? "+" : ""}${step.toFixed(1)}%`;
-              const isNudgeDisabled =
-                (step < 0 && tempoPercent <= MIN_TEMPO_PERCENT) ||
-                (step > 0 && tempoPercent >= MAX_TEMPO_PERCENT);
-              return (
-                <Button
-                  key={step}
-                  variant="secondary"
-                  size="sm"
-                  className="h-7 px-1 font-mono text-mono-sm tabular-nums"
-                  disabled={isNudgeDisabled}
-                  aria-label={`Nudge tempo ${label}`}
-                  onClick={() => {
-                    handleNudge(step);
-                  }}
-                >
-                  {label}
-                </Button>
-              );
-            })}
           </div>
 
           <Separator orientation="horizontal" />
