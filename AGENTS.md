@@ -157,6 +157,16 @@ yield *
 Use Effection for operations that need cancellation, timeouts, or structured
 concurrency. Simple one-shot async calls can use plain `async/await`.
 
+### SQLite Library Store (`raga-app`)
+
+The utility process stores the native music library in SQLite (`raga.db`) via Node's built-in `node:sqlite`:
+
+- **Adapter:** `packages/raga-app/src/server/db/adapter.ts` (`DatabaseAdapter`, supporting positional `?` and `$`-prefixed `SqlNamedParams`).
+- **Store & schema:** `packages/raga-app/src/server/db/libraryStore.ts` (`NativeLibraryStore`) and `schema.ts`.
+- **Track mutations:** `packages/raga-app/src/server/db/trackRepository.ts` (`store.tracks` / `TrackRepository`) — centralizes `tracks` writes, `norm_*` search column maintenance, genre canonicalization, and `tags_dirty`/`tags_dirty_fields` invariants.
+
+Prefer `$`-prefixed named parameters for wide SQL statements and route `tracks` table writes through `store.tracks`. See [`CODING_STANDARDS.md`](./CODING_STANDARDS.md#sqlite--data-access-raga-app) for the full conventions.
+
 ---
 
 ## Key Domain Concepts
@@ -177,7 +187,7 @@ concurrency. Simple one-shot async calls can use plain `async/await`.
 
 Automated style rules (formatting, import sorting via `simple-import-sort`, `@typescript-eslint/consistent-type-imports`, and `no-console`) are enforced by ESLint + Prettier and checked in CI. Run `yarn fix-lint` and `yarn fix-format` to auto-fix.
 
-See [`CODING_STANDARDS.md`](./CODING_STANDARDS.md) for review-level coding standards covering TypeScript, React/UI, design tokens, Zustand state management, Effection async patterns, logging (`roarr` / scoped loggers), and IPC error serialization.
+See [`CODING_STANDARDS.md`](./CODING_STANDARDS.md) for review-level coding standards covering TypeScript, React/UI, design tokens, Zustand state management, Effection async patterns, SQLite & data access (`DatabaseAdapter` / `TrackRepository`), logging (`roarr` / scoped loggers), and IPC error serialization.
 
 ---
 

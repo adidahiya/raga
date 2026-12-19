@@ -2,12 +2,10 @@ import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 
 import {
-  canonicalizeGenre,
   convertSwinsianPersistentIdToHex,
   formatFromExtension,
   fromMusicAppFileUrl,
   loadSwinsianLibrary,
-  normalizeSearchText,
   resolveVolumePath,
   toLocationKey,
 } from "@adahiya/raga-lib";
@@ -269,32 +267,6 @@ export function importSwinsianXml(
     store.setMeta(APP_META_KEYS.LAST_SWINSIAN_IMPORT_AT, nowIso);
     store.setMeta(APP_META_KEYS.LAST_SWINSIAN_XML_PATH, options.filepath);
 
-    const insertTrackStmt = store.db.prepare(`
-      INSERT INTO tracks (
-        id, persistent_id, location, location_key, volume_path, swinsian_location_url,
-        watched_folder_id, file_status, excluded, tags_dirty,
-        file_size, file_mtime_ms, file_ino,
-        format, codec, bitrate, sample_rate, bit_depth, duration_ms,
-        title, artist, album, album_artist, genre, grouping, comments,
-        year, track_number, bpm, rating, play_count, volume_adjustment,
-        artwork_hash, artwork_source,
-        date_added, date_modified, swinsian_track_id,
-        norm_title, norm_artist, norm_album, norm_album_artist,
-        norm_genre, norm_grouping, norm_comments
-      ) VALUES (
-        ?, ?, ?, ?, ?, ?,
-        ?, ?, 0, 0,
-        ?, ?, ?,
-        ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?,
-        NULL, NULL,
-        ?, ?, ?,
-        ?, ?, ?, ?,
-        ?, ?, ?
-      )
-    `);
-
     const importedTrackIds = new Set<number>();
     const keptTrackIdByLocationKey = new Map<string, number>();
     const remappedTrackId = new Map<number, number>();
@@ -339,33 +311,31 @@ export function importSwinsianXml(
       const artist = toStringOrEmpty(track.Artist);
       const album = toStringOrEmpty(track.Album);
       const albumArtist = toStringOrEmpty(track["Album Artist"]);
-      const { display: genre, normalized: normGenre } = canonicalizeGenre(
-        toStringOrEmpty(track.Genre),
-      );
+      const genre = toStringOrEmpty(track.Genre);
       const grouping = toStringOrEmpty(track.Grouping);
       const comments = toStringOrEmpty(track.Comments);
 
       const dateAdded = toIsoStringOrFallback(track["Date Added"], nowIso);
       const dateModified = toIsoStringOrFallback(track["Date Modified"], dateAdded);
 
-      insertTrackStmt.run(
-        trackId,
+      store.tracks.insertImportedTrack({
+        id: trackId,
         persistentId,
         location,
         locationKey,
         volumePath,
-        rawLocationUrl,
+        swinsianLocationUrl: rawLocationUrl,
         watchedFolderId,
         fileStatus,
         fileSize,
         fileMtimeMs,
         fileIno,
         format,
-        null,
-        toOptionalInt(track["Bit Rate"]),
-        toOptionalInt(track["Sample Rate"]),
-        null,
-        toOptionalInt(track["Total Time"]),
+        codec: null,
+        bitrate: toOptionalInt(track["Bit Rate"]),
+        sampleRate: toOptionalInt(track["Sample Rate"]),
+        bitDepth: null,
+        durationMs: toOptionalInt(track["Total Time"]),
         title,
         artist,
         album,
@@ -373,23 +343,16 @@ export function importSwinsianXml(
         genre,
         grouping,
         comments,
-        toOptionalInt(track.Year),
-        toOptionalInt(track["Track Number"]),
-        toOptionalReal(track.BPM),
-        toOptionalInt(track.Rating) ?? 0,
-        toOptionalInt(track["Play Count"]) ?? 0,
-        toOptionalInt(track["Volume Adjustment"]),
+        year: toOptionalInt(track.Year),
+        trackNumber: toOptionalInt(track["Track Number"]),
+        bpm: toOptionalReal(track.BPM),
+        rating: toOptionalInt(track.Rating) ?? 0,
+        playCount: toOptionalInt(track["Play Count"]) ?? 0,
+        volumeAdjustment: toOptionalInt(track["Volume Adjustment"]),
         dateAdded,
         dateModified,
-        trackId,
-        normalizeSearchText(title),
-        normalizeSearchText(artist),
-        normalizeSearchText(album),
-        normalizeSearchText(albumArtist),
-        normGenre,
-        normalizeSearchText(grouping),
-        normalizeSearchText(comments),
-      );
+        swinsianTrackId: trackId,
+      });
 
       importedTrackIds.add(trackId);
       importedTrackPaths.push({ location, volumePath });
@@ -403,7 +366,7 @@ export function importSwinsianXml(
       INSERT INTO playlists (
         persistent_id, name, kind, origin, parent_id, sort_order, description,
         created_at, updated_at
-      ) VALUES (?, ?, ?, 'swinsian', NULL, ?, ?, ?, ?)
+      ) VALUES ($persistentId, $name, $kind, 'swinsian', NULL, $sortOrder, $description, $createdAt, $updatedAt)
     `);
 
     const playlistIdByPersistentId = new Map<string, number>();
@@ -416,15 +379,15 @@ export function importSwinsianXml(
       const kind = isFolder ? "folder" : "manual";
       const description = typeof pl.Description === "string" ? pl.Description : "";
 
-      const res = insertPlaylistStmt.run(
-        persistentId,
-        pl.Name,
-        kind,
-        index,
-        description,
-        nowIso,
-        nowIso,
-      );
+      const res = insertPlaylistStmt.run({
+        $persistentId: persistentId,
+        $name: pl.Name,
+        $kind: kind,
+        $sortOrder: index,
+        $description: description,
+        $createdAt: nowIso,
+        $updatedAt: nowIso,
+      });
       const playlistId = Number(res.lastInsertRowid);
       playlistIdByPersistentId.set(persistentId, playlistId);
 
