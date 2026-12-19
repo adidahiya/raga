@@ -1,11 +1,14 @@
 .trackTableContainer {
   position: relative;
+  overflow: hidden;
   --divider-color: var(--border-default);
   --row-hover-color: var(--surface-2);
 }
 
 .trackTable {
-  height: 100%;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: hidden;
   background: var(--surface-0);
   outline: none;
 
@@ -19,5 +22,6 @@
 }
 
 .trackTableEmpty {
-  height: 100%;
+  flex: 1 1 0%;
+  min-height: 0;
 }

@@ -1,23 +1,128 @@
-.drawerOverlay {
+@keyframes pillEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.floatingOverlay {
   position: absolute;
-  right: 16px;
-  bottom: 16px;
-  left: 16px;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 20;
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 44px 16px 14px;
   pointer-events: none;
 }
 
-.drawerSurface {
-  width: fit-content;
-  min-width: 300px;
-  max-width: 720px;
-  pointer-events: auto;
-  backdrop-filter: blur(12px);
+.bottomGradientUnderlay {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--surface-0) 95%, transparent) 0%,
+    color-mix(in srgb, var(--surface-0) 72%, transparent) 46%,
+    transparent 100%
+  );
 }
 
-.drawerSurfaceWithQueue {
-  width: 100%;
-  max-width: 660px;
+.pillStack {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  pointer-events: none;
+  animation: pillEnter 150ms ease-out;
+}
+
+.queuePill {
+  width: min(560px, calc(100vw - 64px));
+  max-width: 100%;
+  pointer-events: auto;
+  backdrop-filter: blur(14px);
+}
+
+.commandPill {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: var(--radius-lg);
+  pointer-events: auto;
+  backdrop-filter: blur(14px);
+  overflow-x: auto;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+.segmentedGroup {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: 28px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background-color: var(--overlay-white-soft);
+}
+
+.segmentedButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+
+  &:hover:not(:disabled) {
+    background-color: var(--overlay-white-fill);
+    color: var(--text-primary);
+  }
+
+  &:active:not(:disabled) {
+    background-color: var(--overlay-white-subtle);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--accent-500);
+    outline-offset: -2px;
+  }
+
+  &:disabled {
+    color: var(--text-disabled);
+    cursor: not-allowed;
+  }
+}
+
+.segmentedDivider {
+  width: 1px;
+  height: 14px;
+  flex-shrink: 0;
+  background-color: var(--border-default);
 }
