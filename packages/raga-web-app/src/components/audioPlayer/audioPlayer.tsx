@@ -7,7 +7,6 @@ import useSelectedTrackDef from "../../hooks/useSelectedTrackDef";
 import { appStore } from "../../store/appStore";
 import EmptyState from "../common/emptyState";
 import styles from "./audioPlayer.module.scss";
-import { TrackBPMOverlay } from "./trackBPMOverlay";
 
 // TODO: reconsider if this lazy-loading is worth it...
 const AudioWaveform = lazy(() => import("./audioWaveform"));
@@ -41,7 +40,6 @@ export function AudioPlayer() {
       <Suspense fallback={<div className="h-full w-full animate-pulse rounded-sm bg-surface-2" />}>
         <AudioWaveform mediaURL={selectedFileURL} />
       </Suspense>
-      <TrackBPMOverlay trackDef={selectedTrack} />
     </div>
   );
 }

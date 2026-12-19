@@ -106,13 +106,15 @@ test.describe("Web Audio playback, waveform, tempo, and BPM analysis", () => {
     expect(flacDuration).toBeGreaterThan(7);
   });
 
-  test("adjusts tempo via +/-10% BPM slider and resets to 1.0 on double-click", async ({ page }) => {
+  test("adjusts tempo via +/-10% BPM slider in popover and resets to 0%", async ({ page }) => {
     await loadMockLibraryAndSelectTrack(page, 1);
     await waitForWaveformReady(page, 1);
 
-    await expect(page.getByText("120.0")).toBeVisible();
+    const bpmPill = page.getByTestId("bpm-pill-trigger");
+    await expect(bpmPill).toBeVisible();
+    await expect(bpmPill).toContainText("120.0");
 
-    await page.getByRole("button", { name: "Show BPM adjustment slider" }).click();
+    await bpmPill.click();
     const sliderThumb = page.locator('[aria-label="Tempo adjustment"] [role="slider"]');
     await expect(sliderThumb).toBeVisible();
 
@@ -130,16 +132,17 @@ test.describe("Web Audio playback, waveform, tempo, and BPM analysis", () => {
       () => window.__ragaAppStore.getState().audioPlaybackRate,
     );
     expect(adjustedRate).toBeCloseTo(1.01, 2);
-    await expect(page.getByText("121.2")).toBeVisible();
+    await expect(bpmPill).toContainText("121.2");
+    await expect(page.getByTestId("bpm-pill-delta")).toContainText("+1.0%");
 
-    // Double-click slider container to reset playback rate to 1.0
-    await sliderThumb.dblclick();
+    // Reset playback rate to 1.0 via Reset 0% button
+    await page.getByRole("button", { name: "Reset 0%" }).click();
     await page.waitForFunction(
       () => window.__ragaAppStore?.getState().audioPlaybackRate === 1,
       undefined,
       { timeout: 5_000 },
     );
-    await expect(page.getByText("120.0")).toBeVisible();
+    await expect(bpmPill).toContainText("120.0");
   });
 
   test("analyzes exact BPM on untagged 128 BPM synthetic click track via web-audio-beat-detector", async ({
@@ -148,8 +151,8 @@ test.describe("Web Audio playback, waveform, tempo, and BPM analysis", () => {
     await loadMockLibraryAndSelectTrack(page, 2);
     await waitForWaveformReady(page, 2);
 
-    // Track 2 has no BPM tag, so TrackBPMOverlay renders the Analyze button
-    const analyzeButton = page.getByRole("button", { name: "Analyze" });
+    // Track 2 has no BPM tag, so the header BPM pill renders the Analyze action
+    const analyzeButton = page.getByRole("button", { name: /Analyze/ });
     await expect(analyzeButton).toBeVisible();
     await analyzeButton.click();
 
