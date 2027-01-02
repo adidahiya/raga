@@ -36,6 +36,8 @@ function resolveByteRange(
   return { start, end };
 }
 
+const MAX_SINGLE_PUT_BYTES = 100 * 1024 * 1024; // 100 MiB Cloudflare Free/Pro request limit
+
 export async function handlePutAudio(
   db: D1Database,
   bucket: R2Bucket,
@@ -51,20 +53,42 @@ export async function handlePutAudio(
     return { status: 400, body: { error: "Invalid audioVersion" } };
   }
 
-  const payload = await request.arrayBuffer();
-  if (payload.byteLength === 0) {
+  const contentLengthHeader = request.headers.get("Content-Length");
+  if (contentLengthHeader !== null) {
+    const declaredLength = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_SINGLE_PUT_BYTES) {
+      return {
+        status: 413,
+        body: {
+          error: `Audio payload exceeds maximum single-PUT limit (${String(MAX_SINGLE_PUT_BYTES)} bytes)`,
+        },
+      };
+    }
+    if (declaredLength === 0) {
+      return { status: 400, body: { error: "Empty audio payload" } };
+    }
+  }
+
+  if (request.body === null) {
     return { status: 400, body: { error: "Empty audio payload" } };
   }
 
+  // Stream request.body directly to R2 to avoid buffering large files in Worker memory
   const key = `audio/${persistentId}/${audioVersion}.m4a`;
-  await bucket.put(key, payload, {
+  const putObject = await bucket.put(key, request.body, {
     httpMetadata: {
       contentType: "audio/mp4",
       cacheControl: IMMUTABLE_CACHE_CONTROL,
     },
   });
 
-  await db.batch([
+  const uploadedBytes = putObject.size;
+  if (uploadedBytes === 0) {
+    await bucket.delete(key);
+    return { status: 400, body: { error: "Empty audio payload" } };
+  }
+
+  const batchResults = await db.batch([
     prepareBumpServerRev(db),
     db
       .prepare(
@@ -75,8 +99,17 @@ export async function handlePutAudio(
              updated_at = ?
          WHERE persistent_id = ?`,
       )
-      .bind(audioVersion, payload.byteLength, serverNow, persistentId),
+      .bind(audioVersion, uploadedBytes, serverNow, persistentId),
   ]);
+
+  const updateChanges = batchResults[1]?.meta.changes ?? 0;
+  if (updateChanges === 0) {
+    await bucket.delete(key);
+    return {
+      status: 404,
+      body: { error: `Track ${persistentId} not found in D1; retry after metadata sync` },
+    };
+  }
 
   const serverRev = await getCurrentServerRev(db);
   return {
@@ -85,7 +118,7 @@ export async function handlePutAudio(
       ok: true,
       persistentId,
       audioVersion,
-      cloudAudioBytes: payload.byteLength,
+      cloudAudioBytes: uploadedBytes,
       serverRev,
     },
   };

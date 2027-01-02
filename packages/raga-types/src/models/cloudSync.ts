@@ -1,6 +1,7 @@
 import type { PlaylistKind, TrackTagPatch } from "./nativeLibrary.js";
 
 export const CLOUD_PERSISTENT_ID_PATTERN = /^[a-f0-9]{16}$/;
+export const CLOUD_PLAYLIST_PERSISTENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 export const CLOUD_AUDIO_VERSION_PATTERN = /^[a-f0-9]{16}$/;
 export const CLOUD_ARTWORK_HASH_PATTERN = /^[a-f0-9]{32}$/;
 

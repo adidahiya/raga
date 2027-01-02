@@ -967,4 +967,144 @@ describe("raga-cloud-worker", () => {
       "d",
     ]);
   });
+
+  it("enforces D1 <=100 bound params, handles >100-item /v1/sync pages, rejects missing-track audio PUT with 404, clears deleted audio_version on GC, and accepts Swinsian playlist IDs", async () => {
+    const h = createTestHarness();
+
+    // 1. D1 fake rejects > 100 bound parameters
+    const tooMany = Array.from({ length: 101 }, (_, i) => i);
+    expect(() =>
+      h.db.prepare(`SELECT ${tooMany.map(() => "?").join(", ")}`).bind(...tooMany),
+    ).toThrow(/too many SQL variables/i);
+
+    // 2. PUT /v1/media/audio for non-existent track returns 404 and leaves no orphan R2 object
+    const unknownPid = hexId(9999);
+    const ver = hexId(0xfeed);
+    const putMissing = await h.worker.fetch(
+      h.authedRequest(`/v1/media/audio/${unknownPid}/${ver}`, {
+        method: "PUT",
+        headers: { "Content-Type": "audio/mp4" },
+        body: new Uint8Array([1, 2, 3, 4]),
+      }),
+      h.env,
+    );
+    expect(putMissing.status).toBe(404);
+    expect(await h.bucket.get(`audio/${unknownPid}/${ver}.m4a`)).toBeNull();
+
+    // 3. Seed 120 tracks and fetch a single 150-item /v1/sync page (succeeds under 100-param D1 limit)
+    const startRes = await h.worker.fetch(
+      h.authedRequest("/v1/sync/reconcile/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedTrackCount: 120, expectedPlaylistCount: 0 }),
+      }),
+      h.env,
+    );
+    const { reconcileId } = (await startRes.json()) as CloudReconcileStartResponse;
+    const tracks = Array.from({ length: 120 }, (_, i) => ({
+      persistentId: hexId(i + 1),
+      excluded: false,
+      format: "flac",
+      bitrate: 1000,
+      sampleRate: 44100,
+      durationMs: 240000,
+      title: `Track ${String(i + 1)}`,
+      artist: "DJ",
+      album: "",
+      albumArtist: "",
+      genre: "House",
+      grouping: "",
+      comments: "",
+      year: 2026,
+      trackNumber: i + 1,
+      bpm: 124,
+      rating: 0,
+      playCount: 0,
+      artworkHash: null,
+      dateAdded: "2027-01-01T00:00:00.000Z",
+    }));
+    const batchRes = await h.worker.fetch(
+      h.authedRequest("/v1/sync/reconcile/batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reconcileId, tracks }),
+      }),
+      h.env,
+    );
+    expect(batchRes.status).toBe(200);
+    await h.worker.fetch(
+      h.authedRequest("/v1/sync/reconcile/finalize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reconcileId }),
+      }),
+      h.env,
+    );
+
+    const syncPageRes = await h.worker.fetch(
+      h.authedRequest("/v1/sync?since_rev=0&limit=150"),
+      h.env,
+    );
+    expect(syncPageRes.status).toBe(200);
+    const syncPage = (await syncPageRes.json()) as CloudSyncPageResponse;
+    expect(syncPage.items).toHaveLength(120);
+
+    // 4. GC clears audio_version on a deleted=1 track after grace period
+    const delPid = hexId(1);
+    const putOk = await h.worker.fetch(
+      h.authedRequest(`/v1/media/audio/${delPid}/${ver}`, {
+        method: "PUT",
+        headers: { "Content-Type": "audio/mp4" },
+        body: new Uint8Array([9, 8, 7, 6]),
+      }),
+      h.env,
+    );
+    expect(putOk.status).toBe(200);
+
+    await h.worker.fetch(
+      h.authedRequest("/v1/sync/mutations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceId: "desktop-1",
+          mutations: [
+            {
+              mutationId: "m-del-1",
+              kind: "track_delete",
+              entityPersistentId: delPid,
+              createdAt: "2027-01-02T10:00:00.000Z",
+              payload: {},
+            },
+            // 5. Swinsian-style playlist IDs are accepted
+            {
+              mutationId: "m-pl-swinsian",
+              kind: "playlist_upsert_meta",
+              entityPersistentId: "PLAYLIST-WAREHOUSE-0003",
+              createdAt: "2027-01-02T10:00:01.000Z",
+              payload: {
+                name: "Warehouse",
+                kind: "manual",
+                parentPersistentId: "MASTER0000000001",
+                sortOrder: 0,
+                description: "",
+              },
+            },
+          ],
+        }),
+      }),
+      h.env,
+    );
+
+    // First GC marks unreferenced; second GC after 8 days deletes R2 object AND clears audio_version
+    await runR2GcPage(h.db, h.bucket, h.getNowMs(), 200);
+    h.advanceMs(8 * 24 * 60 * 60 * 1000);
+    const gc2 = await runR2GcPage(h.db, h.bucket, h.getNowMs(), 200);
+    expect(gc2.deletedKeys).toHaveLength(1);
+    const clearedRow = await h.db
+      .prepare("SELECT audio_version, deleted FROM cloud_tracks WHERE persistent_id = ?")
+      .bind(delPid)
+      .first<{ audio_version: string | null; deleted: number }>();
+    expect(clearedRow?.deleted).toBe(1);
+    expect(clearedRow?.audio_version).toBeNull();
+  });
 });

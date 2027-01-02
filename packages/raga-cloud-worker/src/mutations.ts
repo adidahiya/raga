@@ -1,5 +1,6 @@
 import {
   CLOUD_PERSISTENT_ID_PATTERN,
+  CLOUD_PLAYLIST_PERSISTENT_ID_PATTERN,
   type CloudMutationItem,
   type CloudMutationResultItem,
   type CloudMutationsRequest,
@@ -251,6 +252,9 @@ async function applySingleMutation(
         const setClauses: string[] = [];
         const values: unknown[] = [];
 
+        // Phase 2 note: desktop is the sole writer in Phase 1a. Before enabling concurrent
+        // mobile writes in Phase 2, guard this read-modify-write (and playlist membership edits)
+        // with a compare-and-swap on `server_rev` with retry or perform the JSON merge in SQL.
         for (const [field, value] of Object.entries(mutation.payload.fields) as [
           CloudTrackPatchField,
           unknown,
@@ -551,11 +555,15 @@ export async function handlePostMutations(
   }
 
   for (const m of req.mutations as Partial<CloudMutationItem>[]) {
+    const isPlaylistKind = typeof m.kind === "string" && m.kind.startsWith("playlist_");
+    const idPattern = isPlaylistKind
+      ? CLOUD_PLAYLIST_PERSISTENT_ID_PATTERN
+      : CLOUD_PERSISTENT_ID_PATTERN;
     if (
       typeof m.mutationId !== "string" ||
       m.mutationId.trim() === "" ||
       typeof m.entityPersistentId !== "string" ||
-      !CLOUD_PERSISTENT_ID_PATTERN.test(m.entityPersistentId)
+      !idPattern.test(m.entityPersistentId)
     ) {
       return {
         status: 400,

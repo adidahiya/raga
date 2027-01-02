@@ -94,10 +94,9 @@ export async function handleGetSync(
 
   const trackMap = new Map<string, CloudTrackRow>();
   if (trackIds.length > 0) {
-    const placeholders = trackIds.map(() => "?").join(", ");
     const tracksRes = await db
-      .prepare(`SELECT * FROM cloud_tracks WHERE persistent_id IN (${placeholders})`)
-      .bind(...trackIds)
+      .prepare("SELECT * FROM cloud_tracks WHERE persistent_id IN (SELECT value FROM json_each(?))")
+      .bind(JSON.stringify(trackIds))
       .all<CloudTrackRow>();
     for (const row of tracksRes.results) {
       trackMap.set(row.persistent_id, row);
@@ -106,10 +105,11 @@ export async function handleGetSync(
 
   const playlistMap = new Map<string, CloudPlaylistRow>();
   if (playlistIds.length > 0) {
-    const placeholders = playlistIds.map(() => "?").join(", ");
     const playlistsRes = await db
-      .prepare(`SELECT * FROM cloud_playlists WHERE persistent_id IN (${placeholders})`)
-      .bind(...playlistIds)
+      .prepare(
+        "SELECT * FROM cloud_playlists WHERE persistent_id IN (SELECT value FROM json_each(?))",
+      )
+      .bind(JSON.stringify(playlistIds))
       .all<CloudPlaylistRow>();
     for (const row of playlistsRes.results) {
       playlistMap.set(row.persistent_id, row);

@@ -81,14 +81,13 @@ export async function runR2GcPage(
   const trackStateMap = new Map<string, TrackAudioStateRow>();
   const uniqueTrackIds = uniqueStrings(audioKeys.map((item) => item.persistentId));
   if (uniqueTrackIds.length > 0) {
-    const placeholders = uniqueTrackIds.map(() => "?").join(", ");
     const res = await db
       .prepare(
         `SELECT persistent_id, excluded, deleted, audio_version
          FROM cloud_tracks
-         WHERE persistent_id IN (${placeholders})`,
+         WHERE persistent_id IN (SELECT value FROM json_each(?))`,
       )
-      .bind(...uniqueTrackIds)
+      .bind(JSON.stringify(uniqueTrackIds))
       .all<TrackAudioStateRow>();
     for (const row of res.results) {
       trackStateMap.set(row.persistent_id, row);
@@ -98,14 +97,13 @@ export async function runR2GcPage(
   const activeArtworkHashes = new Set<string>();
   const uniqueArtworkHashes = uniqueStrings(artworkKeys.map((item) => item.artworkHash));
   if (uniqueArtworkHashes.length > 0) {
-    const placeholders = uniqueArtworkHashes.map(() => "?").join(", ");
     const res = await db
       .prepare(
         `SELECT DISTINCT artwork_hash
          FROM cloud_tracks
-         WHERE excluded = 0 AND deleted = 0 AND artwork_hash IN (${placeholders})`,
+         WHERE excluded = 0 AND deleted = 0 AND artwork_hash IN (SELECT value FROM json_each(?))`,
       )
-      .bind(...uniqueArtworkHashes)
+      .bind(JSON.stringify(uniqueArtworkHashes))
       .all<{ artwork_hash: string }>();
     for (const row of res.results) {
       activeArtworkHashes.add(row.artwork_hash);
@@ -153,11 +151,12 @@ export async function runR2GcPage(
   // Step 3 & 4: clear re-referenced keys, record newly unreferenced keys
   const trackingStatements: D1PreparedStatement[] = [];
   if (referencedKeys.length > 0) {
-    const placeholders = referencedKeys.map(() => "?").join(", ");
     trackingStatements.push(
       db
-        .prepare(`DELETE FROM r2_unreferenced_since WHERE r2_key IN (${placeholders})`)
-        .bind(...referencedKeys),
+        .prepare(
+          "DELETE FROM r2_unreferenced_since WHERE r2_key IN (SELECT value FROM json_each(?))",
+        )
+        .bind(JSON.stringify(referencedKeys)),
     );
   }
 
@@ -178,17 +177,15 @@ export async function runR2GcPage(
 
   // Step 5: check grace periods on unreferenced keys from this page
   const expiredKeys: string[] = [];
-  const expiredExcludedTrackIds: string[] = [];
 
   if (unreferencedKeys.length > 0) {
-    const placeholders = unreferencedKeys.map(() => "?").join(", ");
     const unrefRows = await db
       .prepare(
         `SELECT r2_key, first_unreferenced_at
          FROM r2_unreferenced_since
-         WHERE r2_key IN (${placeholders})`,
+         WHERE r2_key IN (SELECT value FROM json_each(?))`,
       )
-      .bind(...unreferencedKeys)
+      .bind(JSON.stringify(unreferencedKeys))
       .all<UnreferencedRow>();
 
     for (const row of unrefRows.results) {
@@ -199,16 +196,13 @@ export async function runR2GcPage(
       const firstMs = Date.parse(row.first_unreferenced_at);
       if (!Number.isNaN(firstMs) && nowMs - firstMs >= meta.graceMs) {
         expiredKeys.push(row.r2_key);
-        if (meta.excludedTrackPersistentId) {
-          expiredExcludedTrackIds.push(meta.excludedTrackPersistentId);
-        }
       }
     }
   }
 
   // Re-verify no active track references any expired key right before deleting from R2
   const confirmedDeleteKeys: string[] = [];
-  const confirmedClearedExcludedTrackIds: string[] = [];
+  const confirmedClearedAudioRefs: { persistentId: string; audioVersion: string }[] = [];
 
   if (expiredKeys.length > 0) {
     for (const key of expiredKeys) {
@@ -229,12 +223,14 @@ export async function runR2GcPage(
           continue;
         }
         confirmedDeleteKeys.push(key);
-        if (
-          current?.excluded === 1 &&
-          current.deleted === 0 &&
-          current.audio_version === audioMatch[2]
-        ) {
-          confirmedClearedExcludedTrackIds.push(audioMatch[1]);
+        // Clear audio_version whenever the deleted object is the row's current version,
+        // regardless of whether the track is excluded or deleted, so a future restore/re-ingest
+        // never points at a deleted R2 object.
+        if (current?.audio_version === audioMatch[2]) {
+          confirmedClearedAudioRefs.push({
+            persistentId: audioMatch[1],
+            audioVersion: audioMatch[2],
+          });
         }
         continue;
       }
@@ -258,16 +254,17 @@ export async function runR2GcPage(
     await bucket.delete(confirmedDeleteKeys);
 
     const cleanupStatements: D1PreparedStatement[] = [];
-    const keyPlaceholders = confirmedDeleteKeys.map(() => "?").join(", ");
     cleanupStatements.push(
       db
-        .prepare(`DELETE FROM r2_unreferenced_since WHERE r2_key IN (${keyPlaceholders})`)
-        .bind(...confirmedDeleteKeys),
+        .prepare(
+          "DELETE FROM r2_unreferenced_since WHERE r2_key IN (SELECT value FROM json_each(?))",
+        )
+        .bind(JSON.stringify(confirmedDeleteKeys)),
     );
 
-    if (confirmedClearedExcludedTrackIds.length > 0) {
+    if (confirmedClearedAudioRefs.length > 0) {
       cleanupStatements.push(prepareBumpServerRev(db));
-      for (const persistentId of confirmedClearedExcludedTrackIds) {
+      for (const ref of confirmedClearedAudioRefs) {
         cleanupStatements.push(
           db
             .prepare(
@@ -276,9 +273,9 @@ export async function runR2GcPage(
                    cloud_audio_bytes = NULL,
                    server_rev = ${CURRENT_SERVER_REV_EXPR},
                    updated_at = ?
-               WHERE persistent_id = ? AND excluded = 1`,
+               WHERE persistent_id = ? AND audio_version = ?`,
             )
-            .bind(nowIso, persistentId),
+            .bind(nowIso, ref.persistentId, ref.audioVersion),
         );
       }
     }
@@ -301,7 +298,7 @@ export async function runR2GcPage(
     activelyReferenced: referencedKeys.length,
     markedUnreferenced: unreferencedKeys.length,
     deletedKeys: confirmedDeleteKeys,
-    clearedExcludedTrackIds: confirmedClearedExcludedTrackIds,
+    clearedExcludedTrackIds: confirmedClearedAudioRefs.map((ref) => ref.persistentId),
     nextCursor,
   };
 }

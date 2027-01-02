@@ -40,6 +40,8 @@ interface ExecutableD1Statement extends D1PreparedStatement {
   executeSync<T = Record<string, unknown>>(): D1Result<T>;
 }
 
+const D1_MAX_BOUND_PARAMETERS = 100;
+
 class InMemoryD1Statement implements ExecutableD1Statement {
   private readonly db: DatabaseSync;
   private readonly sql: string;
@@ -52,6 +54,11 @@ class InMemoryD1Statement implements ExecutableD1Statement {
   }
 
   bind(...values: unknown[]): D1PreparedStatement {
+    if (values.length > D1_MAX_BOUND_PARAMETERS) {
+      throw new Error(
+        `D1_ERROR: too many SQL variables (${String(values.length)} > max ${String(D1_MAX_BOUND_PARAMETERS)})`,
+      );
+    }
     return new InMemoryD1Statement(this.db, this.sql, values.map(toSqlInput));
   }
 
