@@ -13,6 +13,7 @@ import {
 
 import { DEFAULT_ID3_TAG_USER_EMAIL } from "../../common/constants.js";
 import { truncateMtimeMs } from "../common/fileStats.js";
+import { buildTrackIngestPayloadFromRow } from "../db/cloudSyncRepository.js";
 import type { NativeLibraryStore, TrackRow } from "../db/libraryStore.js";
 import type { VolumeStatusMonitor } from "../volumeStatus.js";
 
@@ -515,8 +516,19 @@ export function restoreTracksToLibrary(
       const changed = store.tracks.restore(trackId);
       restoredCount += changed;
       if (changed > 0 && row !== undefined) {
-        store.cloudSync.enqueueMutation("track_restore", row.persistent_id, {});
-        store.cloudSync.resetAudioStatePending(row.persistent_id);
+        const restoredRow = store.getTrackRowById(trackId) ?? row;
+        // Enqueue full track_ingest before track_restore so tombstones created via
+        // insertTombstoneIgnore (which were never sent to D1) are created on the Worker too.
+        store.cloudSync.enqueueMutation(
+          "track_ingest",
+          restoredRow.persistent_id,
+          buildTrackIngestPayloadFromRow(restoredRow),
+        );
+        store.cloudSync.enqueueMutation("track_restore", restoredRow.persistent_id, {});
+        store.cloudSync.resetAudioStatePending(restoredRow.persistent_id);
+        if (restoredRow.artwork_hash !== null) {
+          store.cloudSync.resetArtworkState(restoredRow.artwork_hash);
+        }
       }
     }
   });

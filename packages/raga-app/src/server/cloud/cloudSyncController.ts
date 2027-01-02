@@ -13,6 +13,27 @@ export interface CloudSyncControllerOptions {
   onAfterMetadataSync?: (client: CloudSyncClient, signal: AbortSignal) => Promise<void>;
 }
 
+function validateAndNormalizeWorkerUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, "");
+  if (trimmed.length === 0) {
+    return "";
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid Cloud Sync Worker URL: ${trimmed}`);
+  }
+  const isLocalhost =
+    parsed.hostname === "localhost" ||
+    parsed.hostname === "127.0.0.1" ||
+    parsed.hostname === "[::1]";
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLocalhost)) {
+    throw new Error("Cloud Sync Worker URL must use https:// (except localhost for local dev)");
+  }
+  return trimmed;
+}
+
 export class CloudSyncController {
   private readonly store: NativeLibraryStore;
   private readonly emitPush?: PushEventEmitter;
@@ -87,15 +108,19 @@ export class CloudSyncController {
   }
 
   updateConfig(input: { enabled?: boolean; workerBaseUrl?: string }): CloudSyncStatusSnapshot {
-    if (input.enabled !== undefined) {
-      this.store.cloudSync.setConfig(CLOUD_SYNC_CONFIG_KEYS.ENABLED, input.enabled ? "1" : "0");
-    }
-    if (input.workerBaseUrl !== undefined) {
-      this.store.cloudSync.setConfig(
-        CLOUD_SYNC_CONFIG_KEYS.WORKER_BASE_URL,
-        input.workerBaseUrl.trim().replace(/\/+$/, ""),
-      );
-    }
+    this.store.db.transaction(() => {
+      if (input.enabled !== undefined) {
+        this.store.cloudSync.setConfig(CLOUD_SYNC_CONFIG_KEYS.ENABLED, input.enabled ? "1" : "0");
+      }
+      if (input.workerBaseUrl !== undefined) {
+        const normalizedUrl = validateAndNormalizeWorkerUrl(input.workerBaseUrl);
+        const previousUrl = this.store.cloudSync.getWorkerBaseUrl().trim().replace(/\/+$/, "");
+        this.store.cloudSync.setConfig(CLOUD_SYNC_CONFIG_KEYS.WORKER_BASE_URL, normalizedUrl);
+        if (normalizedUrl !== previousUrl) {
+          this.store.cloudSync.resetForNewWorker();
+        }
+      }
+    });
     return this.emitStatus();
   }
 
@@ -125,7 +150,12 @@ export class CloudSyncController {
         if (!this.store.cloudSync.isReconcileRequired()) {
           enqueueSmartPlaylistMaterializations(this.store);
         }
-        await syncMetadataToCloud(this.store, client, { signal: abortController.signal });
+        const metaResult = await syncMetadataToCloud(this.store, client, {
+          signal: abortController.signal,
+        });
+        if (metaResult.quarantinedMutations > 0) {
+          this.lastError = metaResult.quarantineErrors[0] ?? "Some mutations were rejected";
+        }
         if (this.onAfterMetadataSync !== undefined) {
           await this.onAfterMetadataSync(client, abortController.signal);
         }

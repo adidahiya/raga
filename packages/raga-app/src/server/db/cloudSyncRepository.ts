@@ -230,10 +230,38 @@ export class CloudSyncRepository {
   }
 
   isReconcileRequired(): boolean {
-    return (
-      this.getConfig(CLOUD_SYNC_CONFIG_KEYS.INITIAL_SEED_DONE) !== "1" ||
-      this.getConfig(CLOUD_SYNC_CONFIG_KEYS.REPLACE_PENDING) === "1"
-    );
+    const replaceVal = this.getConfig(CLOUD_SYNC_CONFIG_KEYS.REPLACE_PENDING);
+    const hasReplacePending = replaceVal !== null && replaceVal !== "" && replaceVal !== "0";
+    return this.getConfig(CLOUD_SYNC_CONFIG_KEYS.INITIAL_SEED_DONE) !== "1" || hasReplacePending;
+  }
+
+  getMaxOutboxSeq(): number {
+    const row = this.db
+      .prepare<{ max_seq: number | null }>("SELECT MAX(seq) AS max_seq FROM cloud_outbox")
+      .get();
+    return row?.max_seq ?? 0;
+  }
+
+  deleteOutboxUpToSeq(maxSeq: number): void {
+    if (maxSeq <= 0) {
+      return;
+    }
+    this.db.prepare("DELETE FROM cloud_outbox WHERE seq <= ?").run(maxSeq);
+  }
+
+  resetForNewWorker(): void {
+    this.setConfig(CLOUD_SYNC_CONFIG_KEYS.INITIAL_SEED_DONE, "0");
+    this.setConfig(CLOUD_SYNC_CONFIG_KEYS.REPLACE_PENDING, "0");
+    this.db
+      .prepare("DELETE FROM cloud_sync_config WHERE key = ?")
+      .run(CLOUD_SYNC_CONFIG_KEYS.LAST_SYNC_AT);
+    this.db.exec("DELETE FROM cloud_audio_state;");
+    this.db.exec("DELETE FROM cloud_artwork_state;");
+    this.db.exec("DELETE FROM cloud_outbox;");
+  }
+
+  resetArtworkState(artworkHash: string): void {
+    this.db.prepare("DELETE FROM cloud_artwork_state WHERE artwork_hash = ?").run(artworkHash);
   }
 
   /**

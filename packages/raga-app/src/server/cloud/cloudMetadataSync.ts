@@ -10,7 +10,7 @@ import {
 } from "../db/cloudSyncRepository.js";
 import type { NativeLibraryStore, PlaylistRow, TrackRow } from "../db/libraryStore.js";
 import { evaluateSmartPlaylist } from "../smartPlaylists/smartPlaylistCompiler.js";
-import type { CloudSyncClient } from "./cloudSyncClient.js";
+import { type CloudSyncClient, CloudSyncHttpError } from "./cloudSyncClient.js";
 
 const DEFAULT_RECONCILE_BATCH_SIZE = 150;
 const DEFAULT_OUTBOX_BATCH_SIZE = 100;
@@ -20,6 +20,8 @@ export interface MetadataSyncResult {
   reconciledTracks: number;
   reconciledPlaylists: number;
   flushedMutations: number;
+  quarantinedMutations: number;
+  quarantineErrors: string[];
 }
 
 export interface SyncMetadataOptions {
@@ -161,25 +163,32 @@ export async function syncMetadataToCloud(
   let reconciledPlaylists = 0;
 
   if (store.cloudSync.isReconcileRequired()) {
-    const isReplace = store.cloudSync.getConfig(CLOUD_SYNC_CONFIG_KEYS.REPLACE_PENDING) === "1";
-    const snapshot = buildReconcileSnapshot(store);
+    // Capture snapshot, max outbox seq, and replace generation atomically in one transaction so:
+    // 1. Outbox edits already reflected in this snapshot are deleted after finalize (no double-replay).
+    // 2. A concurrent Swinsian Replace with a newer generation ID is never cleared by an older reconcile.
+    const captured = store.db.transaction(() => {
+      const replaceGen = store.cloudSync.getConfig(CLOUD_SYNC_CONFIG_KEYS.REPLACE_PENDING);
+      const isReplace = replaceGen !== null && replaceGen !== "" && replaceGen !== "0";
+      const maxOutboxSeq = store.cloudSync.getMaxOutboxSeq();
+      const snapshot = buildReconcileSnapshot(store);
+      return { replaceGen, isReplace, maxOutboxSeq, snapshot };
+    });
 
-    // Note: ordinary cloud_outbox rows are intentionally held back until finalize succeeds.
     const startRes = await client.reconcileStart(
       {
-        expectedTrackCount: snapshot.tracks.length,
-        expectedPlaylistCount: snapshot.playlists.length,
-        resetFieldTimestamps: isReplace,
+        expectedTrackCount: captured.snapshot.tracks.length,
+        expectedPlaylistCount: captured.snapshot.playlists.length,
+        resetFieldTimestamps: captured.isReplace,
       },
       signal,
     );
 
-    for (let i = 0; i < snapshot.tracks.length; i += reconcileBatchSize) {
-      const slice = snapshot.tracks.slice(i, i + reconcileBatchSize);
+    for (let i = 0; i < captured.snapshot.tracks.length; i += reconcileBatchSize) {
+      const slice = captured.snapshot.tracks.slice(i, i + reconcileBatchSize);
       await client.reconcileBatch(
         {
           reconcileId: startRes.reconcileId,
-          resetFieldTimestamps: isReplace,
+          resetFieldTimestamps: captured.isReplace,
           tracks: slice,
         },
         signal,
@@ -187,8 +196,8 @@ export async function syncMetadataToCloud(
       reconciledTracks += slice.length;
     }
 
-    for (let i = 0; i < snapshot.playlists.length; i += reconcileBatchSize) {
-      const slice = snapshot.playlists.slice(i, i + reconcileBatchSize);
+    for (let i = 0; i < captured.snapshot.playlists.length; i += reconcileBatchSize) {
+      const slice = captured.snapshot.playlists.slice(i, i + reconcileBatchSize);
       await client.reconcileBatch(
         {
           reconcileId: startRes.reconcileId,
@@ -203,12 +212,20 @@ export async function syncMetadataToCloud(
 
     store.db.transaction(() => {
       store.cloudSync.setConfig(CLOUD_SYNC_CONFIG_KEYS.INITIAL_SEED_DONE, "1");
-      store.cloudSync.setConfig(CLOUD_SYNC_CONFIG_KEYS.REPLACE_PENDING, "0");
+      if (
+        captured.isReplace &&
+        store.cloudSync.getConfig(CLOUD_SYNC_CONFIG_KEYS.REPLACE_PENDING) === captured.replaceGen
+      ) {
+        store.cloudSync.setConfig(CLOUD_SYNC_CONFIG_KEYS.REPLACE_PENDING, "0");
+      }
+      store.cloudSync.deleteOutboxUpToSeq(captured.maxOutboxSeq);
     });
     ranFullReconcile = true;
   }
 
   let flushedMutations = 0;
+  let quarantinedMutations = 0;
+  const quarantineErrors: string[] = [];
   const deviceId = store.cloudSync.getOrCreateDeviceId();
 
   for (;;) {
@@ -217,16 +234,42 @@ export async function syncMetadataToCloud(
       break;
     }
 
-    await client.postMutations(
-      {
-        deviceId,
-        mutations: batch.map((b) => b.item),
-      },
-      signal,
-    );
+    try {
+      await client.postMutations(
+        {
+          deviceId,
+          mutations: batch.map((b) => b.item),
+        },
+        signal,
+      );
 
-    store.cloudSync.deleteOutboxSeqs(batch.map((b) => b.seq));
-    flushedMutations += batch.length;
+      store.cloudSync.deleteOutboxSeqs(batch.map((b) => b.seq));
+      flushedMutations += batch.length;
+    } catch (err) {
+      // On permanent HTTP 400 validation failure, isolate bad mutation(s) one by one so
+      // a single malformed entry cannot permanently jam the rest of the outbox.
+      if (err instanceof CloudSyncHttpError && err.status === 400) {
+        for (const entry of batch) {
+          try {
+            await client.postMutations({ deviceId, mutations: [entry.item] }, signal);
+            store.cloudSync.deleteOutboxSeqs([entry.seq]);
+            flushedMutations += 1;
+          } catch (singleErr) {
+            if (singleErr instanceof CloudSyncHttpError && singleErr.status === 400) {
+              store.cloudSync.deleteOutboxSeqs([entry.seq]);
+              quarantinedMutations += 1;
+              quarantineErrors.push(
+                `Quarantined invalid mutation ${entry.item.kind} (${entry.item.entityPersistentId}): ${singleErr.responseText || singleErr.message}`,
+              );
+            } else {
+              throw singleErr;
+            }
+          }
+        }
+      } else {
+        throw err;
+      }
+    }
   }
 
   store.cloudSync.setConfig(CLOUD_SYNC_CONFIG_KEYS.LAST_SYNC_AT, new Date().toISOString());
@@ -236,5 +279,7 @@ export async function syncMetadataToCloud(
     reconciledTracks,
     reconciledPlaylists,
     flushedMutations,
+    quarantinedMutations,
+    quarantineErrors,
   };
 }

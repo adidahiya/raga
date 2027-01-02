@@ -210,6 +210,32 @@ export function resolveEligibleSidecarArtworkPath(
   return sidecarPath;
 }
 
+function setTrackArtworkAndEnqueueCloudUpdate(
+  store: NativeLibraryStore,
+  input: {
+    trackId: number;
+    artworkHash: string;
+    artworkSource: "embedded" | "sidecar";
+    nowIso?: string;
+  },
+): void {
+  const row = store.getTrackRowById(input.trackId);
+  const changed = row?.artwork_hash !== input.artworkHash;
+  store.tracks.setArtwork({
+    id: input.trackId,
+    artworkHash: input.artworkHash,
+    artworkSource: input.artworkSource,
+  });
+  if (changed && row?.excluded === 0) {
+    store.cloudSync.enqueueMutation(
+      "track_technical_update",
+      row.persistent_id,
+      { artworkHash: input.artworkHash },
+      input.nowIso ?? new Date().toISOString(),
+    );
+  }
+}
+
 export async function attachSidecarArtworkIfEligible(
   store: NativeLibraryStore,
   options: {
@@ -244,9 +270,15 @@ export async function attachSidecarArtworkIfEligible(
     );
 
   const updatedTrackIds: number[] = [];
+  const nowIso = new Date().toISOString();
   store.db.transaction(() => {
     for (const row of eligibleTracks) {
-      store.tracks.setArtwork({ id: row.id, artworkHash: hash, artworkSource: "sidecar" });
+      setTrackArtworkAndEnqueueCloudUpdate(store, {
+        trackId: row.id,
+        artworkHash: hash,
+        artworkSource: "sidecar",
+        nowIso,
+      });
       updatedTrackIds.push(row.id);
     }
   });
@@ -447,7 +479,13 @@ export async function resolveOrExtractTrackArtwork(
       imageBytes: extracted.imageBytes,
       resizeToWebp: options.resizeToWebp,
     });
-    store.tracks.setArtwork({ id: row.id, artworkHash: hash, artworkSource: source });
+    store.db.transaction(() => {
+      setTrackArtworkAndEnqueueCloudUpdate(store, {
+        trackId: row.id,
+        artworkHash: hash,
+        artworkSource: source,
+      });
+    });
     const cachedPath = path.join(options.artworkDir, options.size, `${hash}.webp`);
     if (existsSync(cachedPath)) {
       return {

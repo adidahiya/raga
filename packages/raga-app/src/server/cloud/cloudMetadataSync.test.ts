@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CLOUD_SYNC_CONFIG_KEYS } from "../db/cloudSyncRepository.js";
 import { NativeLibraryStore } from "../db/libraryStore.js";
 import { mergeDuplicates } from "../duplicates/duplicateFinder.js";
+import { importSwinsianXml } from "../import/importSwinsianXml.js";
 import {
   addTracksToPlaylist,
   createPlaylist,
@@ -28,6 +29,7 @@ import {
 } from "../watcher/reconcileScope.js";
 import { syncMetadataToCloud } from "./cloudMetadataSync.js";
 import { CloudSyncClient, type FetchLike } from "./cloudSyncClient.js";
+import { CloudSyncController } from "./cloudSyncController.js";
 
 function hexId(n: number): string {
   return n.toString(16).padStart(16, "0");
@@ -169,6 +171,7 @@ describe("Cloud Sync Desktop Outbox & Batched Reconcile", () => {
       "track_patch",
       "track_play_delta",
       "track_exclude",
+      "track_ingest",
       "track_restore",
       "track_exclude",
       "playlist_delete",
@@ -289,7 +292,7 @@ describe("Cloud Sync Desktop Outbox & Batched Reconcile", () => {
       dateModified: "2027-01-01T00:00:00.000Z",
     });
 
-    // Queue an ordinary outbox mutation while initial_seed_done is still unset
+    // Queue an ordinary outbox mutation BEFORE the initial seed (already reflected in snapshot!)
     store.cloudSync.enqueueMutation("track_patch", hexId(10), { fields: { rating: 80 } });
 
     const callOrder: string[] = [];
@@ -299,6 +302,10 @@ describe("Cloud Sync Desktop Outbox & Batched Reconcile", () => {
       callOrder.push(pathname);
 
       if (pathname === "/v1/sync/reconcile/start") {
+        // Simulate a brand-new edit arriving AFTER the snapshot was captured
+        store.cloudSync.enqueueMutation("track_patch", hexId(10), {
+          fields: { comments: "Post-seed edit" },
+        });
         return Promise.resolve(
           Response.json({ reconcileId: "rec-1", createdAt: "2027-01-02T00:00:00.000Z" }),
         );
@@ -346,6 +353,7 @@ describe("Cloud Sync Desktop Outbox & Batched Reconcile", () => {
     const summary = await syncMetadataToCloud(store, client, { reconcileBatchSize: 50 });
     expect(summary.ranFullReconcile).toBe(true);
     expect(summary.reconciledTracks).toBe(1);
+    // Only the post-snapshot mutation was flushed; the pre-snapshot mutation was NOT double-replayed
     expect(summary.flushedMutations).toBe(1);
     expect(callOrder).toEqual([
       "/v1/sync/reconcile/start",
@@ -355,6 +363,104 @@ describe("Cloud Sync Desktop Outbox & Batched Reconcile", () => {
     ]);
     expect(store.cloudSync.getConfig(CLOUD_SYNC_CONFIG_KEYS.INITIAL_SEED_DONE)).toBe("1");
     expect(store.cloudSync.getOutboxCount()).toBe(0);
+
+    store.close();
+  });
+
+  it("preserves concurrent Swinsian Replace generation, quarantines permanently rejected 400 mutations, and resets state on Worker URL change", async () => {
+    const store = new NativeLibraryStore({ dbPath: ":memory:" });
+    const fixturePath = path.resolve(__dirname, "../__fixtures__/swinsian-parity-fixture.xml");
+
+    // Import Swinsian fixture (contains non-hex playlist IDs like MASTER0000000001)
+    importSwinsianXml(store, {
+      filepath: fixturePath,
+      mode: "replace",
+      isVolumeOnline: () => false,
+    });
+    const firstGen = store.cloudSync.getConfig(CLOUD_SYNC_CONFIG_KEYS.REPLACE_PENDING);
+    expect(firstGen).toBeTruthy();
+    expect(firstGen).not.toBe("0");
+
+    // During reconcile/start, simulate a newer Swinsian Replace setting a newer generation ID
+    const client = new CloudSyncClient({
+      baseUrl: "https://raga-sync.example.workers.dev",
+      apiToken: "tok",
+      fetchImpl: (input, init) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        const pathname = new URL(url).pathname;
+        if (pathname === "/v1/sync/reconcile/start") {
+          store.cloudSync.setConfig(CLOUD_SYNC_CONFIG_KEYS.REPLACE_PENDING, "newer-gen-uuid");
+          return Promise.resolve(
+            Response.json({ reconcileId: "rec-2", createdAt: "2027-01-02T00:00:00.000Z" }),
+          );
+        }
+        if (pathname === "/v1/sync/reconcile/batch") {
+          return Promise.resolve(
+            Response.json({
+              reconcileId: "rec-2",
+              tracksUpserted: 1,
+              playlistsUpserted: 1,
+              serverRev: 1,
+            }),
+          );
+        }
+        if (pathname === "/v1/sync/reconcile/finalize") {
+          return Promise.resolve(
+            Response.json({
+              reconcileId: "rec-2",
+              tracksMatched: 1,
+              playlistsMatched: 1,
+              tracksMarkedDeleted: 0,
+              playlistsMarkedDeleted: 0,
+              serverRev: 2,
+            }),
+          );
+        }
+        if (pathname === "/v1/sync/mutations") {
+          const rawBody = typeof init?.body === "string" ? init.body : "{}";
+          const parsed = JSON.parse(rawBody) as {
+            mutations: { entityPersistentId: string }[];
+          };
+          if (parsed.mutations.some((m) => m.entityPersistentId === "BAD!ID")) {
+            return Promise.resolve(Response.json({ error: "Invalid ID" }, { status: 400 }));
+          }
+          return Promise.resolve(
+            Response.json({
+              results: [{ mutationId: "ok", applied: true, duplicate: false, serverRev: 3 }],
+              serverRev: 3,
+              serverNow: "2027-01-02T00:00:01.000Z",
+            }),
+          );
+        }
+        return Promise.resolve(Response.json({ error: "unexpected" }, { status: 404 }));
+      },
+    });
+
+    await syncMetadataToCloud(store, client);
+    // Newer generation must NOT be cleared by the older reconcile!
+    expect(store.cloudSync.getConfig(CLOUD_SYNC_CONFIG_KEYS.REPLACE_PENDING)).toBe(
+      "newer-gen-uuid",
+    );
+
+    // Clear replace flag and test permanent 400 quarantine
+    store.cloudSync.setConfig(CLOUD_SYNC_CONFIG_KEYS.REPLACE_PENDING, "0");
+    store.cloudSync.enqueueMutation("track_patch", "BAD!ID", { fields: { title: "Bad" } });
+    store.cloudSync.enqueueMutation("track_patch", hexId(1), { fields: { title: "Good" } });
+
+    const qRes = await syncMetadataToCloud(store, client);
+    expect(qRes.quarantinedMutations).toBe(1);
+    expect(qRes.flushedMutations).toBe(1);
+    expect(store.cloudSync.getOutboxCount()).toBe(0);
+
+    // CloudSyncController enforces https:// (except localhost) and resets state on Worker URL change
+    const controller = new CloudSyncController({ store });
+    expect(() => {
+      controller.updateConfig({ workerBaseUrl: "http://evil.example.com" });
+    }).toThrow(/https/i);
+
+    controller.updateConfig({ workerBaseUrl: "http://localhost:8787" });
+    expect(store.cloudSync.getConfig(CLOUD_SYNC_CONFIG_KEYS.INITIAL_SEED_DONE)).toBe("0");
 
     store.close();
   });
