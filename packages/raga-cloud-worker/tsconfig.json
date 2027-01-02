@@ -1,0 +1,10 @@
+{
+  "extends": "../../config/tsconfig.base.json",
+  "include": ["src"],
+  "compilerOptions": {
+    "declaration": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "outDir": "./lib/",
+    "skipLibCheck": true
+  }
+}
