@@ -14,6 +14,11 @@ import {
 } from "node-taglib-sharp";
 
 import { attachSidecarArtworkIfEligible, type WebpResizer } from "../artwork/artworkPipeline.js";
+import { truncateMtimeMs } from "../common/fileStats.js";
+import {
+  buildTrackIngestPayloadFromRow,
+  diffExternalDiskUpdate,
+} from "../db/cloudSyncRepository.js";
 import type { NativeLibraryStore, TrackRow } from "../db/libraryStore.js";
 import { type FileTagWriter, flushDirtyTagsForVolumes } from "../tags/tagService.js";
 import type { VolumeStatusMonitor } from "../volumeStatus.js";
@@ -180,7 +185,7 @@ function walkAudioFiles(
             volumePath,
             watchedFolderId,
             fileSize: st.size,
-            fileMtimeMs: Math.trunc(st.mtimeMs),
+            fileMtimeMs: truncateMtimeMs(st.mtimeMs),
             fileIno: String(st.ino),
             format: formatFromExtension(fullPath),
           });
@@ -357,29 +362,66 @@ export async function reconcileScope(
 
       if (mtimeChanged && existing.tags_dirty === 0) {
         const meta = await readMetadata(diskFile.filePath);
-        store.tracks.updateFromDiskMetadata({
-          id: existing.id,
-          watchedFolderId: diskFile.watchedFolderId,
-          fileSize: diskFile.fileSize,
-          fileMtimeMs: diskFile.fileMtimeMs,
-          fileIno: diskFile.fileIno,
-          format: diskFile.format,
-          codec: meta.codec,
-          bitrate: meta.bitrate,
-          sampleRate: meta.sampleRate,
-          bitDepth: meta.bitDepth,
-          durationMs: meta.durationMs,
-          title: meta.title,
-          artist: meta.artist,
-          album: meta.album,
-          albumArtist: meta.albumArtist,
-          genre: meta.genre,
-          grouping: meta.grouping,
-          comments: meta.comments,
-          year: meta.year,
-          trackNumber: meta.trackNumber,
-          bpm: meta.bpm,
-          dateModified: now,
+        store.db.transaction(() => {
+          store.tracks.updateFromDiskMetadata({
+            id: existing.id,
+            watchedFolderId: diskFile.watchedFolderId,
+            fileSize: diskFile.fileSize,
+            fileMtimeMs: diskFile.fileMtimeMs,
+            fileIno: diskFile.fileIno,
+            format: diskFile.format,
+            codec: meta.codec,
+            bitrate: meta.bitrate,
+            sampleRate: meta.sampleRate,
+            bitDepth: meta.bitDepth,
+            durationMs: meta.durationMs,
+            title: meta.title,
+            artist: meta.artist,
+            album: meta.album,
+            albumArtist: meta.albumArtist,
+            genre: meta.genre,
+            grouping: meta.grouping,
+            comments: meta.comments,
+            year: meta.year,
+            trackNumber: meta.trackNumber,
+            bpm: meta.bpm,
+            dateModified: now,
+          });
+          const updatedRow = store.getTrackRowById(existing.id);
+          if (updatedRow !== undefined) {
+            const diff = diffExternalDiskUpdate(existing, {
+              format: updatedRow.format,
+              bitrate: updatedRow.bitrate,
+              sampleRate: updatedRow.sample_rate,
+              durationMs: updatedRow.duration_ms,
+              title: updatedRow.title,
+              artist: updatedRow.artist,
+              album: updatedRow.album,
+              albumArtist: updatedRow.album_artist,
+              genre: updatedRow.genre,
+              grouping: updatedRow.grouping,
+              comments: updatedRow.comments,
+              year: updatedRow.year,
+              trackNumber: updatedRow.track_number,
+              bpm: updatedRow.bpm,
+            });
+            if (diff.hasTagChanges) {
+              store.cloudSync.enqueueMutation(
+                "track_patch",
+                existing.persistent_id,
+                { fields: diff.tagPatch },
+                now,
+              );
+            }
+            if (diff.hasTechnicalChanges) {
+              store.cloudSync.enqueueMutation(
+                "track_technical_update",
+                existing.persistent_id,
+                diff.technicalPatch,
+                now,
+              );
+            }
+          }
         });
         result.updatedCount += 1;
         options.onTrackCommitted?.(existing.id);
@@ -421,34 +463,46 @@ export async function reconcileScope(
     const meta = await readMetadata(diskFile.filePath);
     const persistentId = crypto.randomBytes(8).toString("hex");
 
-    const newTrackId = store.tracks.insertDiscoveredTrack({
-      persistentId,
-      location: diskFile.filePath,
-      locationKey: diskFile.locationKey,
-      volumePath: diskFile.volumePath,
-      watchedFolderId: diskFile.watchedFolderId,
-      fileSize: diskFile.fileSize,
-      fileMtimeMs: diskFile.fileMtimeMs,
-      fileIno: diskFile.fileIno,
-      format: diskFile.format,
-      codec: meta.codec,
-      bitrate: meta.bitrate,
-      sampleRate: meta.sampleRate,
-      bitDepth: meta.bitDepth,
-      durationMs: meta.durationMs,
-      title: meta.title,
-      artist: meta.artist,
-      album: meta.album,
-      albumArtist: meta.albumArtist,
-      genre: meta.genre,
-      grouping: meta.grouping,
-      comments: meta.comments,
-      year: meta.year,
-      trackNumber: meta.trackNumber,
-      bpm: meta.bpm,
-      rating: meta.rating,
-      dateAdded: now,
-      dateModified: now,
+    const newTrackId = store.db.transaction(() => {
+      const insertedId = store.tracks.insertDiscoveredTrack({
+        persistentId,
+        location: diskFile.filePath,
+        locationKey: diskFile.locationKey,
+        volumePath: diskFile.volumePath,
+        watchedFolderId: diskFile.watchedFolderId,
+        fileSize: diskFile.fileSize,
+        fileMtimeMs: diskFile.fileMtimeMs,
+        fileIno: diskFile.fileIno,
+        format: diskFile.format,
+        codec: meta.codec,
+        bitrate: meta.bitrate,
+        sampleRate: meta.sampleRate,
+        bitDepth: meta.bitDepth,
+        durationMs: meta.durationMs,
+        title: meta.title,
+        artist: meta.artist,
+        album: meta.album,
+        albumArtist: meta.albumArtist,
+        genre: meta.genre,
+        grouping: meta.grouping,
+        comments: meta.comments,
+        year: meta.year,
+        trackNumber: meta.trackNumber,
+        bpm: meta.bpm,
+        rating: meta.rating,
+        dateAdded: now,
+        dateModified: now,
+      });
+      const insertedRow = store.getTrackRowById(insertedId);
+      if (insertedRow !== undefined) {
+        store.cloudSync.enqueueMutation(
+          "track_ingest",
+          insertedRow.persistent_id,
+          buildTrackIngestPayloadFromRow(insertedRow),
+          now,
+        );
+      }
+      return insertedId;
     });
     result.ingestedCount += 1;
     options.onTrackCommitted?.(newTrackId);
@@ -583,7 +637,8 @@ export function removeWatchedFolder(
       const rows = store.db
         .prepare<{
           id: number;
-        }>("SELECT id FROM tracks WHERE excluded = 0 AND watched_folder_id = ?")
+          persistent_id: string;
+        }>("SELECT id, persistent_id FROM tracks WHERE excluded = 0 AND watched_folder_id = ?")
         .all(input.folderId);
       for (const row of rows) {
         removedTrackIds.push(row.id);
@@ -594,6 +649,9 @@ export function removeWatchedFolder(
         )
         .run(input.folderId);
       store.tracks.tombstoneByWatchedFolder(input.folderId);
+      for (const row of rows) {
+        store.cloudSync.enqueueMutation("track_exclude", row.persistent_id, {});
+      }
     } else {
       store.tracks.clearWatchedFolder(input.folderId);
     }

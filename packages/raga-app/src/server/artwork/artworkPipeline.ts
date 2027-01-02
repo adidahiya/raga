@@ -15,6 +15,7 @@ import { toLocationKey } from "@adahiya/raga-lib";
 import { ByteVector, File as TaglibFile, Picture, PictureType } from "node-taglib-sharp";
 
 import ffmpeg from "../common/ffmpeg.js";
+import { truncateMtimeMs } from "../common/fileStats.js";
 import type { NativeLibraryStore } from "../db/libraryStore.js";
 import type { VolumeStatusMonitor } from "../volumeStatus.js";
 
@@ -209,6 +210,32 @@ export function resolveEligibleSidecarArtworkPath(
   return sidecarPath;
 }
 
+function setTrackArtworkAndEnqueueCloudUpdate(
+  store: NativeLibraryStore,
+  input: {
+    trackId: number;
+    artworkHash: string;
+    artworkSource: "embedded" | "sidecar";
+    nowIso?: string;
+  },
+): void {
+  const row = store.getTrackRowById(input.trackId);
+  const changed = row?.artwork_hash !== input.artworkHash;
+  store.tracks.setArtwork({
+    id: input.trackId,
+    artworkHash: input.artworkHash,
+    artworkSource: input.artworkSource,
+  });
+  if (changed && row?.excluded === 0) {
+    store.cloudSync.enqueueMutation(
+      "track_technical_update",
+      row.persistent_id,
+      { artworkHash: input.artworkHash },
+      input.nowIso ?? new Date().toISOString(),
+    );
+  }
+}
+
 export async function attachSidecarArtworkIfEligible(
   store: NativeLibraryStore,
   options: {
@@ -243,9 +270,15 @@ export async function attachSidecarArtworkIfEligible(
     );
 
   const updatedTrackIds: number[] = [];
+  const nowIso = new Date().toISOString();
   store.db.transaction(() => {
     for (const row of eligibleTracks) {
-      store.tracks.setArtwork({ id: row.id, artworkHash: hash, artworkSource: "sidecar" });
+      setTrackArtworkAndEnqueueCloudUpdate(store, {
+        trackId: row.id,
+        artworkHash: hash,
+        artworkSource: "sidecar",
+        nowIso,
+      });
       updatedTrackIds.push(row.id);
     }
   });
@@ -312,17 +345,27 @@ export async function replaceTrackArtwork(
   let nextFileSize = row.file_size;
   if (existsSync(row.location)) {
     const stats = statSync(row.location);
-    nextMtimeMs = Math.trunc(stats.mtimeMs);
+    nextMtimeMs = truncateMtimeMs(stats.mtimeMs);
     nextFileSize = stats.size;
   }
 
   const now = new Date().toISOString();
-  store.tracks.updateEmbeddedArtwork({
-    id: options.trackId,
-    artworkHash,
-    fileMtimeMs: nextMtimeMs,
-    fileSize: nextFileSize,
-    dateModified: now,
+  store.db.transaction(() => {
+    store.tracks.updateEmbeddedArtwork({
+      id: options.trackId,
+      artworkHash,
+      fileMtimeMs: nextMtimeMs,
+      fileSize: nextFileSize,
+      dateModified: now,
+    });
+    if (row.artwork_hash !== artworkHash) {
+      store.cloudSync.enqueueMutation(
+        "track_technical_update",
+        row.persistent_id,
+        { artworkHash },
+        now,
+      );
+    }
   });
 
   return { artworkHash };
@@ -436,7 +479,13 @@ export async function resolveOrExtractTrackArtwork(
       imageBytes: extracted.imageBytes,
       resizeToWebp: options.resizeToWebp,
     });
-    store.tracks.setArtwork({ id: row.id, artworkHash: hash, artworkSource: source });
+    store.db.transaction(() => {
+      setTrackArtworkAndEnqueueCloudUpdate(store, {
+        trackId: row.id,
+        artworkHash: hash,
+        artworkSource: source,
+      });
+    });
     const cachedPath = path.join(options.artworkDir, options.size, `${hash}.webp`);
     if (existsSync(cachedPath)) {
       return {

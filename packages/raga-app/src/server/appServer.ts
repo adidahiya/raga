@@ -25,7 +25,9 @@ import {
 import { type Operation, run } from "effection";
 import { serializeError } from "serialize-error";
 
+import { INTERNAL_CLOUD_TOKEN_UPDATED } from "../common/cloudTokenStore";
 import { type AudioFilesServer, startAudioFilesServer } from "./audioFilesServer";
+import { CloudSyncController } from "./cloud/cloudSyncController";
 import { log } from "./common/serverLogger";
 import { verifyNodeSqliteBoot } from "./db/adapter";
 import { NativeLibraryStore } from "./db/libraryStore";
@@ -45,6 +47,7 @@ let libraryStore: NativeLibraryStore | undefined;
 let volumeStatusMonitor: VolumeStatusMonitor | undefined;
 let watcherManager: WatcherManager | undefined;
 let wantlistSyncScheduler: WantlistSyncScheduler | undefined;
+let cloudSyncController: CloudSyncController | undefined;
 let rpcRouter: UtilityRpcRouter | undefined;
 
 function resolveUserDataDir(): string {
@@ -119,6 +122,11 @@ export function initAppServer() {
   wantlistSyncScheduler = new WantlistSyncScheduler(wantlistSyncService);
   wantlistSyncScheduler.start();
 
+  cloudSyncController = new CloudSyncController({
+    store: libraryStore,
+    emitPush,
+  });
+
   rpcRouter = new UtilityRpcRouter({
     store: libraryStore,
     volumeStatus: volumeStatusMonitor,
@@ -126,6 +134,7 @@ export function initAppServer() {
     watcherManager,
     wantlistSyncService,
     wantlistSyncScheduler,
+    cloudSyncController,
     emitPush,
   });
 
@@ -141,6 +150,12 @@ export function initAppServer() {
   // N.B. this event handler must be a regular function, not an Operation, to ensure that it is run
   // and not simply defined as a generator function
   process.parentPort.on("message", function ({ data: event }: ClientMessageEvent) {
+    if ((event.channel as string) === INTERNAL_CLOUD_TOKEN_UPDATED) {
+      const payload = event.data as { token?: string | null } | undefined;
+      cloudSyncController?.setApiToken(payload?.token ?? null);
+      return;
+    }
+
     log.debug(`received '${event.channel}' event`);
 
     // HACKHACK: need to figure out the right syntax to get conditional inferred types working for event payloads

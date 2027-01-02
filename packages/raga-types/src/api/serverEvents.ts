@@ -1,3 +1,4 @@
+import type { CloudSyncStatusSnapshot } from "../models/cloudSync.js";
 import type { LibraryMetadata, SwinsianLibraryPlist } from "../models/library.js";
 import type {
   FormatSwapCandidatesUpdatedPayload,
@@ -19,6 +20,7 @@ export const ServerEventChannel = {
   AUDIO_FILES_SERVER_ERROR: "audioFilesServerError" as const,
   AUDIO_FILES_SERVER_STARTED: "audioFilesServerStarted" as const,
   AUDIO_FILES_SERVER_READY_FOR_RESTART: "audioFilesServerReadyForRestart" as const,
+  CLOUD_SYNC_STATUS_CHANGED: "cloudSyncStatusChanged" as const,
   WANTLIST_MATCH_CANDIDATES_UPDATED: "wantlistMatchCandidatesUpdated" as const,
   WANTLIST_STATE_UPDATED: "wantlistStateUpdated" as const,
   WANTLIST_SYNC_STATUS_CHANGED: "wantlistSyncStatusChanged" as const,
@@ -49,6 +51,7 @@ export interface ServerEventPayloadMap {
   [ServerEventChannel.AUDIO_FILES_SERVER_ERROR]: Error;
   [ServerEventChannel.AUDIO_FILES_SERVER_STARTED]: AudioFilesServerStartedEventPayload;
   [ServerEventChannel.AUDIO_FILES_SERVER_READY_FOR_RESTART]: never;
+  [ServerEventChannel.CLOUD_SYNC_STATUS_CHANGED]: CloudSyncStatusSnapshot;
   [ServerEventChannel.WANTLIST_MATCH_CANDIDATES_UPDATED]: WantlistMatchCandidatesUpdatedPayload;
   [ServerEventChannel.WANTLIST_STATE_UPDATED]: WantlistStateUpdatedPayload;
   [ServerEventChannel.WANTLIST_SYNC_STATUS_CHANGED]: WantlistSyncStatusChangedPayload;

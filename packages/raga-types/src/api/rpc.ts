@@ -1,3 +1,4 @@
+import type { CloudSyncStatusSnapshot } from "../models/cloudSync.js";
 import type {
   AudioFormat,
   ExportPreflight,
@@ -66,6 +67,9 @@ export const UtilityRpcChannel = {
   WANTLIST_CONFIRM_MATCHES: "wantlist:confirmMatches" as const,
   WANTLIST_REJECT_MATCH: "wantlist:rejectMatch" as const,
   WANTLIST_PLAY_IN_APPLE_MUSIC: "wantlist:playInAppleMusic" as const,
+  CLOUD_GET_STATUS: "cloud:getStatus" as const,
+  CLOUD_UPDATE_CONFIG: "cloud:updateConfig" as const,
+  CLOUD_SYNC_NOW: "cloud:syncNow" as const,
 };
 export type UtilityRpcChannel = (typeof UtilityRpcChannel)[keyof typeof UtilityRpcChannel];
 
@@ -105,6 +109,8 @@ export const MUTATING_UTILITY_RPC_CHANNELS: ReadonlySet<UtilityRpcChannel> = new
   UtilityRpcChannel.WANTLIST_CONFIRM_MATCHES,
   UtilityRpcChannel.WANTLIST_REJECT_MATCH,
   UtilityRpcChannel.WANTLIST_PLAY_IN_APPLE_MUSIC,
+  UtilityRpcChannel.CLOUD_UPDATE_CONFIG,
+  UtilityRpcChannel.CLOUD_SYNC_NOW,
 ]);
 
 export const MainInvokeChannel = {
@@ -113,6 +119,9 @@ export const MainInvokeChannel = {
   DIALOG_OPEN_SWINSIAN_XML: "dialog:openSwinsianXml" as const,
   SHELL_REVEAL_FILES: "shell:revealFiles" as const,
   SHELL_OPEN_EXTERNAL: "shell:openExternal" as const,
+  CLOUD_SET_API_TOKEN: "cloud:setApiToken" as const,
+  CLOUD_CLEAR_API_TOKEN: "cloud:clearApiToken" as const,
+  CLOUD_GET_TOKEN_STATUS: "cloud:getTokenStatus" as const,
 };
 export type MainInvokeChannel = (typeof MainInvokeChannel)[keyof typeof MainInvokeChannel];
 
@@ -352,6 +361,12 @@ export interface UtilityRpcRequestMap {
     externalId: string;
     playlistHint?: string | null;
   };
+  [UtilityRpcChannel.CLOUD_GET_STATUS]: Record<string, never> | undefined;
+  [UtilityRpcChannel.CLOUD_UPDATE_CONFIG]: {
+    enabled?: boolean;
+    workerBaseUrl?: string;
+  };
+  [UtilityRpcChannel.CLOUD_SYNC_NOW]: Record<string, never> | undefined;
 }
 
 export interface UtilityRpcResponseMap {
@@ -409,4 +424,7 @@ export interface UtilityRpcResponseMap {
   [UtilityRpcChannel.WANTLIST_CONFIRM_MATCHES]: { confirmedCount: number };
   [UtilityRpcChannel.WANTLIST_REJECT_MATCH]: { rejected: boolean };
   [UtilityRpcChannel.WANTLIST_PLAY_IN_APPLE_MUSIC]: { played: boolean };
+  [UtilityRpcChannel.CLOUD_GET_STATUS]: CloudSyncStatusSnapshot;
+  [UtilityRpcChannel.CLOUD_UPDATE_CONFIG]: CloudSyncStatusSnapshot;
+  [UtilityRpcChannel.CLOUD_SYNC_NOW]: CloudSyncStatusSnapshot;
 }

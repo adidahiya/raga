@@ -204,6 +204,57 @@ const SCHEMA_V3_TAGS_DIRTY_FIELDS_SQL = `
 ALTER TABLE tracks ADD COLUMN tags_dirty_fields TEXT;
 `;
 
+const SCHEMA_V4_CLOUD_AUDIO_SYNC_SQL = `
+CREATE TABLE IF NOT EXISTS cloud_sync_config (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cloud_audio_state (
+  track_persistent_id TEXT PRIMARY KEY,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'uploading', 'synced', 'error')),
+  source_audio_hash TEXT,
+  audio_version TEXT,
+  checked_mtime_ms INTEGER,
+  checked_size INTEGER,
+  cloud_bytes INTEGER,
+  last_synced_at TEXT,
+  error_message TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS cloud_artwork_state (
+  artwork_hash TEXT PRIMARY KEY,
+  thumb_synced INTEGER NOT NULL DEFAULT 0,
+  full_synced INTEGER NOT NULL DEFAULT 0,
+  last_synced_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS cloud_outbox (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  mutation_id TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN (
+    'track_ingest',
+    'track_technical_update',
+    'track_patch',
+    'track_play_delta',
+    'track_exclude',
+    'track_restore',
+    'track_delete',
+    'playlist_upsert_meta',
+    'playlist_add_tracks',
+    'playlist_remove_tracks',
+    'playlist_reorder_tracks',
+    'playlist_smart_materialize',
+    'playlist_delete'
+  )),
+  entity_persistent_id TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
@@ -219,6 +270,11 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 3,
     name: "track_tags_dirty_fields",
     sql: SCHEMA_V3_TAGS_DIRTY_FIELDS_SQL,
+  },
+  {
+    version: 4,
+    name: "cloud_audio_sync_schema",
+    sql: SCHEMA_V4_CLOUD_AUDIO_SYNC_SQL,
   },
 ];
 

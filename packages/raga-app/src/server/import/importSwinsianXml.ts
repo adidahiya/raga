@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 
@@ -18,7 +19,9 @@ import type {
   WatchedFolder,
 } from "@adahiya/raga-types";
 
+import { truncateMtimeMs } from "../common/fileStats.js";
 import { createWalSafeBackup } from "../db/backup.js";
+import { CLOUD_SYNC_CONFIG_KEYS } from "../db/cloudSyncRepository.js";
 import { APP_META_KEYS, type NativeLibraryStore } from "../db/libraryStore.js";
 import { relinkAcquiredTracksByPersistentId } from "../wantlist/wantlistStore.js";
 
@@ -253,6 +256,10 @@ export function importSwinsianXml(
       store.db.exec("DELETE FROM playlist_tracks;");
       store.db.exec("DELETE FROM playlists;");
       store.db.exec("DELETE FROM tracks;");
+      // Clear stale outbox mutations and store a unique generation ID to trigger a full batched
+      // reconcile on next cloud sync without clobbering concurrent Replace imports (Spec §4.5)
+      store.cloudSync.clearOutbox();
+      store.cloudSync.setConfig(CLOUD_SYNC_CONFIG_KEYS.REPLACE_PENDING, crypto.randomUUID());
     }
 
     if (
@@ -299,7 +306,7 @@ export function importSwinsianXml(
         try {
           const stats = statSync(location);
           fileSize = stats.size;
-          fileMtimeMs = Math.round(stats.mtimeMs);
+          fileMtimeMs = truncateMtimeMs(stats.mtimeMs);
           fileIno = String(stats.ino);
           fileStatus = "ok";
         } catch {

@@ -83,6 +83,36 @@ function assertParentIsFolder(store: NativeLibraryStore, parentId: number | null
   }
 }
 
+function resolveParentPersistentId(
+  store: NativeLibraryStore,
+  parentId: number | null,
+): string | null {
+  if (parentId === null) {
+    return null;
+  }
+  const row = store.db
+    .prepare<{ persistent_id: string }>("SELECT persistent_id FROM playlists WHERE id = ?")
+    .get(parentId);
+  return row?.persistent_id ?? null;
+}
+
+function resolveTrackPersistentIds(store: NativeLibraryStore, trackIds: number[]): string[] {
+  if (trackIds.length === 0) {
+    return [];
+  }
+  const stmt = store.db.prepare<{ persistent_id: string }>(
+    "SELECT persistent_id FROM tracks WHERE id = ?",
+  );
+  const persistentIds: string[] = [];
+  for (const id of trackIds) {
+    const row = stmt.get(id);
+    if (row !== undefined) {
+      persistentIds.push(row.persistent_id);
+    }
+  }
+  return persistentIds;
+}
+
 export function createPlaylist(
   store: NativeLibraryStore,
   input: CreatePlaylistInput,
@@ -90,41 +120,61 @@ export function createPlaylist(
   const now = new Date().toISOString();
   const parentId = input.parentId ?? null;
   assertParentIsFolder(store, parentId);
-  const maxOrderRow = store.db
-    .prepare<{
-      max_order: number | null;
-    }>(`SELECT MAX(sort_order) AS max_order FROM playlists WHERE parent_id IS ?`)
-    .get(parentId);
-  const sortOrder = (maxOrderRow?.max_order ?? -1) + 1;
+  const persistentId = generatePersistentIdHex();
+  const trimmedName = input.name.trim();
+  const description = input.description ?? "";
 
-  const result = store.db
-    .prepare(
-      `INSERT INTO playlists (
-        persistent_id, name, kind, origin, parent_id, sort_order, description,
-        smart_rules_json, smart_sort_by, smart_sort_dir, smart_limit,
-        created_at, updated_at
-      ) VALUES (
-        $persistentId, $name, $kind, 'raga', $parentId, $sortOrder, $description,
-        $smartRulesJson, $smartSortBy, $smartSortDir, $smartLimit,
-        $createdAt, $updatedAt
-      )`,
-    )
-    .run({
-      $persistentId: generatePersistentIdHex(),
-      $name: input.name.trim(),
-      $kind: input.kind,
-      $parentId: parentId,
-      $sortOrder: sortOrder,
-      $description: input.description ?? "",
-      $smartRulesJson: input.smartRules !== undefined ? JSON.stringify(input.smartRules) : null,
-      $smartSortBy: input.smartSortBy ?? null,
-      $smartSortDir: input.smartSortDir ?? null,
-      $smartLimit: input.smartLimit ?? null,
-      $createdAt: now,
-      $updatedAt: now,
-    });
+  const playlistId = store.db.transaction(() => {
+    const maxOrderRow = store.db
+      .prepare<{
+        max_order: number | null;
+      }>(`SELECT MAX(sort_order) AS max_order FROM playlists WHERE parent_id IS ?`)
+      .get(parentId);
+    const sortOrder = (maxOrderRow?.max_order ?? -1) + 1;
 
-  const playlistId = Number(result.lastInsertRowid);
+    const result = store.db
+      .prepare(
+        `INSERT INTO playlists (
+          persistent_id, name, kind, origin, parent_id, sort_order, description,
+          smart_rules_json, smart_sort_by, smart_sort_dir, smart_limit,
+          created_at, updated_at
+        ) VALUES (
+          $persistentId, $name, $kind, 'raga', $parentId, $sortOrder, $description,
+          $smartRulesJson, $smartSortBy, $smartSortDir, $smartLimit,
+          $createdAt, $updatedAt
+        )`,
+      )
+      .run({
+        $persistentId: persistentId,
+        $name: trimmedName,
+        $kind: input.kind,
+        $parentId: parentId,
+        $sortOrder: sortOrder,
+        $description: description,
+        $smartRulesJson: input.smartRules !== undefined ? JSON.stringify(input.smartRules) : null,
+        $smartSortBy: input.smartSortBy ?? null,
+        $smartSortDir: input.smartSortDir ?? null,
+        $smartLimit: input.smartLimit ?? null,
+        $createdAt: now,
+        $updatedAt: now,
+      });
+
+    store.cloudSync.enqueueMutation(
+      "playlist_upsert_meta",
+      persistentId,
+      {
+        name: trimmedName,
+        kind: input.kind,
+        parentPersistentId: resolveParentPersistentId(store, parentId),
+        sortOrder,
+        description,
+      },
+      now,
+    );
+
+    return Number(result.lastInsertRowid);
+  });
+
   return { playlistId, playlist: getPlaylistByIdOrThrow(store, playlistId) };
 }
 
@@ -138,35 +188,54 @@ export function updatePlaylist(
   assertNoParentCycle(store, input.playlistId, nextParentId);
 
   const now = new Date().toISOString();
-  store.db
-    .prepare(
-      `UPDATE playlists
-       SET name = $name, parent_id = $parentId, sort_order = $sortOrder,
-           description = $description, smart_rules_json = $smartRulesJson,
-           smart_sort_by = $smartSortBy, smart_sort_dir = $smartSortDir,
-           smart_limit = $smartLimit, updated_at = $updatedAt
-       WHERE id = $id`,
-    )
-    .run({
-      $id: input.playlistId,
-      $name: input.name !== undefined ? input.name.trim() : existing.name,
-      $parentId: nextParentId,
-      $sortOrder: input.sortOrder ?? existing.sortOrder,
-      $description: input.description ?? existing.description,
-      $smartRulesJson:
-        input.smartRules !== undefined
-          ? JSON.stringify(input.smartRules)
-          : existing.smartRules !== undefined
-            ? JSON.stringify(existing.smartRules)
-            : null,
-      $smartSortBy:
-        input.smartSortBy === undefined ? (existing.smartSortBy ?? null) : input.smartSortBy,
-      $smartSortDir:
-        input.smartSortDir === undefined ? (existing.smartSortDir ?? null) : input.smartSortDir,
-      $smartLimit:
-        input.smartLimit === undefined ? (existing.smartLimit ?? null) : input.smartLimit,
-      $updatedAt: now,
-    });
+  const nextName = input.name !== undefined ? input.name.trim() : existing.name;
+  const nextSortOrder = input.sortOrder ?? existing.sortOrder;
+  const nextDescription = input.description ?? existing.description;
+
+  store.db.transaction(() => {
+    store.db
+      .prepare(
+        `UPDATE playlists
+         SET name = $name, parent_id = $parentId, sort_order = $sortOrder,
+             description = $description, smart_rules_json = $smartRulesJson,
+             smart_sort_by = $smartSortBy, smart_sort_dir = $smartSortDir,
+             smart_limit = $smartLimit, updated_at = $updatedAt
+         WHERE id = $id`,
+      )
+      .run({
+        $id: input.playlistId,
+        $name: nextName,
+        $parentId: nextParentId,
+        $sortOrder: nextSortOrder,
+        $description: nextDescription,
+        $smartRulesJson:
+          input.smartRules !== undefined
+            ? JSON.stringify(input.smartRules)
+            : existing.smartRules !== undefined
+              ? JSON.stringify(existing.smartRules)
+              : null,
+        $smartSortBy:
+          input.smartSortBy === undefined ? (existing.smartSortBy ?? null) : input.smartSortBy,
+        $smartSortDir:
+          input.smartSortDir === undefined ? (existing.smartSortDir ?? null) : input.smartSortDir,
+        $smartLimit:
+          input.smartLimit === undefined ? (existing.smartLimit ?? null) : input.smartLimit,
+        $updatedAt: now,
+      });
+
+    store.cloudSync.enqueueMutation(
+      "playlist_upsert_meta",
+      existing.persistentId,
+      {
+        name: nextName,
+        kind: existing.kind,
+        parentPersistentId: resolveParentPersistentId(store, nextParentId),
+        sortOrder: nextSortOrder,
+        description: nextDescription,
+      },
+      now,
+    );
+  });
 
   return getPlaylistByIdOrThrow(store, input.playlistId);
 }
@@ -176,8 +245,10 @@ export function deletePlaylist(
   playlistId: number,
 ): { deletedPlaylistIds: number[] } {
   const all = store.getAllPlaylists();
+  const byId = new Map<number, NativePlaylist>();
   const childrenByParent = new Map<number, number[]>();
   for (const p of all) {
+    byId.set(p.id, p);
     if (p.parentId !== null) {
       const list = childrenByParent.get(p.parentId) ?? [];
       list.push(p.id);
@@ -196,7 +267,14 @@ export function deletePlaylist(
     }
   }
 
+  const now = new Date().toISOString();
   store.db.transaction(() => {
+    for (const id of deletedPlaylistIds) {
+      const pl = byId.get(id);
+      if (pl !== undefined) {
+        store.cloudSync.enqueueMutation("playlist_delete", pl.persistentId, {}, now);
+      }
+    }
     store.db.prepare("DELETE FROM playlists WHERE id = ?").run(playlistId);
   });
 
@@ -227,17 +305,28 @@ export function addTracksToPlaylist(
     const insertStmt = store.db.prepare(
       "INSERT OR IGNORE INTO playlist_tracks (playlist_id, track_id, position, added_at) VALUES (?, ?, ?, ?)",
     );
+    const addedTrackIds: number[] = [];
 
     for (const trackId of trackIds) {
       const res = insertStmt.run(playlistId, trackId, nextPosition, now);
       if (res.changes > 0) {
         addedCount += 1;
         nextPosition += 1;
+        addedTrackIds.push(trackId);
       }
     }
 
     if (addedCount > 0) {
       store.db.prepare("UPDATE playlists SET updated_at = ? WHERE id = ?").run(now, playlistId);
+      const trackPersistentIds = resolveTrackPersistentIds(store, addedTrackIds);
+      if (trackPersistentIds.length > 0) {
+        store.cloudSync.enqueueMutation(
+          "playlist_add_tracks",
+          existing.persistentId,
+          { trackPersistentIds },
+          now,
+        );
+      }
     }
   });
 
@@ -261,9 +350,13 @@ export function removeTracksFromPlaylist(
     const deleteStmt = store.db.prepare(
       "DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?",
     );
+    const removedTrackIds: number[] = [];
     for (const trackId of trackIds) {
       const res = deleteStmt.run(playlistId, trackId);
-      removedCount += Number(res.changes);
+      if (res.changes > 0) {
+        removedCount += Number(res.changes);
+        removedTrackIds.push(trackId);
+      }
     }
 
     // Re-compact dense 0..N-1 positions
@@ -281,6 +374,15 @@ export function removeTracksFromPlaylist(
 
     if (removedCount > 0) {
       store.db.prepare("UPDATE playlists SET updated_at = ? WHERE id = ?").run(now, playlistId);
+      const trackPersistentIds = resolveTrackPersistentIds(store, removedTrackIds);
+      if (trackPersistentIds.length > 0) {
+        store.cloudSync.enqueueMutation(
+          "playlist_remove_tracks",
+          existing.persistentId,
+          { trackPersistentIds },
+          now,
+        );
+      }
     }
   });
 
@@ -327,6 +429,13 @@ export function reorderPlaylistTracks(
       updateStmt.run(index, playlistId, trackId);
     });
     store.db.prepare("UPDATE playlists SET updated_at = ? WHERE id = ?").run(now, playlistId);
+    const trackPersistentIds = resolveTrackPersistentIds(store, trackIds);
+    store.cloudSync.enqueueMutation(
+      "playlist_reorder_tracks",
+      existing.persistentId,
+      { trackPersistentIds },
+      now,
+    );
   });
 
   return getPlaylistByIdOrThrow(store, playlistId);
