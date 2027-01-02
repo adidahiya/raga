@@ -1,0 +1,16 @@
+name = "raga-cloud-worker"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "raga-cloud-sync"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "R2_BUCKET"
+bucket_name = "raga-cloud"
+
+[triggers]
+crons = ["0 4 * * *"]

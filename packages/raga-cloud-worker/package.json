@@ -1,0 +1,37 @@
+{
+  "name": "@adahiya/raga-cloud-worker",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "check-lint": "eslint src",
+    "check-types": "tsc --noEmit",
+    "clean": "rm -rf lib/*",
+    "lint-fix": "eslint --fix src",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@adahiya/raga-types": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "eslint": "^9.39.5",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "author": {
+    "name": "Adi Dahiya",
+    "email": "adi.dahiya14@gmail.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+ssh://git@github.com/adidahiya/raga.git"
+  },
+  "license": "MIT"
+}

@@ -78,6 +78,18 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@adahiya/raga-cloud-worker@workspace:packages/raga-cloud-worker":
+  version: 0.0.0-use.local
+  resolution: "@adahiya/raga-cloud-worker@workspace:packages/raga-cloud-worker"
+  dependencies:
+    "@adahiya/raga-types": "workspace:*"
+    "@types/node": "npm:^26.6.12"
+    eslint: "npm:^9.39.5"
+    typescript: "npm:^5.9.3"
+    vitest: "npm:^3.2.7"
+  languageName: unknown
+  linkType: soft
+
 "@adahiya/raga-design-system@workspace:*, @adahiya/raga-design-system@workspace:packages/raga-design-system":
   version: 0.0.0-use.local
   resolution: "@adahiya/raga-design-system@workspace:packages/raga-design-system"
