@@ -136,9 +136,15 @@ export function repointWantlistTrackReferences(
   const now = new Date().toISOString();
   db.prepare(
     `UPDATE wantlist_items
-     SET matched_track_id = ?, matched_track_persistent_id = ?, updated_at = ?
-     WHERE matched_track_id = ? OR matched_track_persistent_id = ?`,
-  ).run(toTrackId, toPersistentId, now, fromTrackId, fromPersistentId);
+     SET matched_track_id = $toTrackId, matched_track_persistent_id = $toPersistentId, updated_at = $updatedAt
+     WHERE matched_track_id = $fromTrackId OR matched_track_persistent_id = $fromPersistentId`,
+  ).run({
+    $toTrackId: toTrackId,
+    $toPersistentId: toPersistentId,
+    $updatedAt: now,
+    $fromTrackId: fromTrackId,
+    $fromPersistentId: fromPersistentId,
+  });
 
   const rejectedRows = db
     .prepare<{
@@ -335,10 +341,18 @@ export class WantlistStore {
       this.db
         .prepare(
           `UPDATE wantlist_sources
-           SET name = ?, external_id = COALESCE(?, external_id), enabled = ?, initial_cutoff_days = ?, updated_at = ?
-           WHERE id = ?`,
+           SET name = $name, external_id = COALESCE($externalId, external_id),
+               enabled = $enabled, initial_cutoff_days = $initialCutoffDays, updated_at = $updatedAt
+           WHERE id = $id`,
         )
-        .run(input.name, externalId, enabled, cutoff, now, existing.id);
+        .run({
+          $id: existing.id,
+          $name: input.name,
+          $externalId: externalId,
+          $enabled: enabled,
+          $initialCutoffDays: cutoff,
+          $updatedAt: now,
+        });
       return this.getSourceById(existing.id)!;
     }
 
@@ -350,17 +364,17 @@ export class WantlistStore {
       .prepare(
         `INSERT INTO wantlist_sources (
            kind, name, external_id, enabled, initial_cutoff_days, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES ($kind, $name, $externalId, $enabled, $initialCutoffDays, $createdAt, $updatedAt)`,
       )
-      .run(
-        input.kind,
-        input.name,
-        externalId,
-        input.enabled === false ? 0 : 1,
-        defaultCutoff,
-        now,
-        now,
-      );
+      .run({
+        $kind: input.kind,
+        $name: input.name,
+        $externalId: externalId,
+        $enabled: input.enabled === false ? 0 : 1,
+        $initialCutoffDays: defaultCutoff,
+        $createdAt: now,
+        $updatedAt: now,
+      });
     return this.getSourceById(Number(res.lastInsertRowid))!;
   }
 
@@ -440,23 +454,23 @@ export class WantlistStore {
            notes, norm_title, norm_artist, core_title, remix_signature, created_at, updated_at
          ) VALUES (
            'manual', NULL, NULL, NULL, 'to_acquire',
-           ?, ?, ?, '', '', NULL, NULL, NULL, ?,
-           ?, ?, ?, ?, ?, ?, ?
+           $title, $artist, $album, '', '', NULL, NULL, NULL, $sourceDateAdded,
+           $notes, $normTitle, $normArtist, $coreTitle, $remixSignature, $createdAt, $updatedAt
          )`,
       )
-      .run(
-        title,
-        artist,
-        album,
-        now,
-        notes,
-        norm.normTitle,
-        norm.normArtist,
-        norm.coreTitle,
-        norm.remixSignature,
-        now,
-        now,
-      );
+      .run({
+        $title: title,
+        $artist: artist,
+        $album: album,
+        $sourceDateAdded: now,
+        $notes: notes,
+        $normTitle: norm.normTitle,
+        $normArtist: norm.normArtist,
+        $coreTitle: norm.coreTitle,
+        $remixSignature: norm.remixSignature,
+        $createdAt: now,
+        $updatedAt: now,
+      });
     return this.getItemById(Number(res.lastInsertRowid))!;
   }
 
@@ -478,23 +492,24 @@ export class WantlistStore {
     this.db
       .prepare(
         `UPDATE wantlist_items
-         SET title = ?, artist = ?, album = ?, notes = ?,
-             norm_title = ?, norm_artist = ?, core_title = ?, remix_signature = ?,
-             updated_at = ?
-         WHERE id = ?`,
+         SET title = $title, artist = $artist, album = $album, notes = $notes,
+             norm_title = $normTitle, norm_artist = $normArtist,
+             core_title = $coreTitle, remix_signature = $remixSignature,
+             updated_at = $updatedAt
+         WHERE id = $id`,
       )
-      .run(
-        title,
-        artist,
-        album,
-        notes,
-        norm.normTitle,
-        norm.normArtist,
-        norm.coreTitle,
-        norm.remixSignature,
-        now,
-        itemId,
-      );
+      .run({
+        $id: itemId,
+        $title: title,
+        $artist: artist,
+        $album: album,
+        $notes: notes,
+        $normTitle: norm.normTitle,
+        $normArtist: norm.normArtist,
+        $coreTitle: norm.coreTitle,
+        $remixSignature: norm.remixSignature,
+        $updatedAt: now,
+      });
     return this.getItemById(itemId)!;
   }
 
@@ -553,18 +568,24 @@ export class WantlistStore {
       const stmt = this.db.prepare(
         `UPDATE wantlist_items
          SET status = 'acquired',
-             matched_track_id = ?,
-             matched_track_persistent_id = ?,
-             acquired_at = ?,
-             updated_at = ?
-         WHERE id = ? AND status = 'to_acquire'`,
+             matched_track_id = $matchedTrackId,
+             matched_track_persistent_id = $matchedTrackPersistentId,
+             acquired_at = $acquiredAt,
+             updated_at = $updatedAt
+         WHERE id = $id AND status = 'to_acquire'`,
       );
       for (const pair of pairs) {
         const track = this.store.getTrackRowById(pair.trackId);
         if (track === undefined || track.excluded === 1) {
           continue;
         }
-        const res = stmt.run(track.id, track.persistent_id, now, now, pair.itemId);
+        const res = stmt.run({
+          $id: pair.itemId,
+          $matchedTrackId: track.id,
+          $matchedTrackPersistentId: track.persistent_id,
+          $acquiredAt: now,
+          $updatedAt: now,
+        });
         confirmed += Number(res.changes);
       }
     });

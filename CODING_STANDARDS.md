@@ -27,6 +27,17 @@ This document captures review-level coding standards that require engineering ju
 - Use **Effection** generator functions (`Operation<T>`) for multi-step async flows that require cancellation, timeouts, or structured concurrency (especially in the Electron utility process and long-running store actions).
 - Use plain `async/await` for simple one-shot operations.
 
+## SQLite & Data Access (`raga-app`)
+
+- Use the built-in `node:sqlite` wrapper (`DatabaseAdapter` in `packages/raga-app/src/server/db/adapter.ts`) — do not introduce an ORM or third-party SQLite driver.
+- Use `$`-prefixed named parameters (`SqlNamedParams`, e.g. `$location`, `$fileMtimeMs`) for any `INSERT` or `UPDATE` with more than 3–4 parameters or any wide query where positional `?` bindings are easy to misalign. Short 1–3 parameter lookups/deletes may keep positional `?`. Do not mix named and positional parameters in the same statement.
+- Route `tracks` table mutations through `TrackRepository` (`store.tracks` in `packages/raga-app/src/server/db/trackRepository.ts`) rather than writing ad-hoc `INSERT`/`UPDATE`/`DELETE` SQL against `tracks` in service modules. Add a new typed method on `TrackRepository` when a new `tracks` write pattern is needed.
+- Keep derived `tracks` columns centralized in `TrackRepository`:
+  - Derive `norm_*` search columns via `computeTrackNormalizedColumns`.
+  - Import and disk-reconcile paths (`insertImportedTrack`, `insertDiscoveredTrack`, `updateFromDiskMetadata`) store `canonicalGenre`; user tag edits (`updateTags`) preserve the user's display `genre` while computing `norm_genre`.
+  - Maintain `tags_dirty` and `tags_dirty_fields` together (`NULL` means full-flush for legacy rows or format swaps; a JSON array of field names means per-field flush; online writes and `markTagsClean` reset both to `0` and `NULL`).
+- Lazily cache hot-path prepared statements on repository instances (`this.stmt ??= this.db.prepare(...)`) and wrap multi-statement writes in `store.db.transaction(() => ...)`.
+
 ## Logging
 
 - Do not use `console.*` in application code (enforced by ESLint `no-console`; overrides exist only for `raga-cli`, build scripts, and the logger wrapper utilities themselves).

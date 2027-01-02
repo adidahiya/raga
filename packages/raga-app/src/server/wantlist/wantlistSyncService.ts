@@ -412,13 +412,16 @@ export class WantlistSyncService {
     this.store.db.transaction(() => {
       const updateStmt = this.store.db.prepare(
         `UPDATE wantlist_items
-         SET source_id = ?, source_playlist_name = ?,
-             title = ?, artist = ?, album = ?, album_artist = ?, genre = ?,
-             year = ?, duration_ms = ?, cloud_status = ?, source_date_added = COALESCE(?, source_date_added),
+         SET source_id = $sourceId, source_playlist_name = $sourcePlaylistName,
+             title = $title, artist = $artist, album = $album, album_artist = $albumArtist,
+             genre = $genre, year = $year, duration_ms = $durationMs,
+             cloud_status = $cloudStatus,
+             source_date_added = COALESCE($sourceDateAdded, source_date_added),
              removed_from_source_at = NULL,
-             norm_title = ?, norm_artist = ?, core_title = ?, remix_signature = ?,
-             updated_at = ?
-         WHERE id = ?`,
+             norm_title = $normTitle, norm_artist = $normArtist,
+             core_title = $coreTitle, remix_signature = $remixSignature,
+             updated_at = $updatedAt
+         WHERE id = $id`,
       );
       const insertStmt = this.store.db.prepare(
         `INSERT INTO wantlist_items (
@@ -426,9 +429,9 @@ export class WantlistSyncService {
            title, artist, album, album_artist, genre, year, duration_ms, cloud_status, source_date_added,
            notes, norm_title, norm_artist, core_title, remix_signature, created_at, updated_at
          ) VALUES (
-           'apple_music', ?, ?, ?, ?,
-           ?, ?, ?, ?, ?, ?, ?, ?, ?,
-           '', ?, ?, ?, ?, ?, ?
+           'apple_music', $sourceId, $sourcePlaylistName, $externalId, $status,
+           $title, $artist, $album, $albumArtist, $genre, $year, $durationMs, $cloudStatus, $sourceDateAdded,
+           '', $normTitle, $normArtist, $coreTitle, $remixSignature, $createdAt, $updatedAt
          )`,
       );
 
@@ -448,25 +451,25 @@ export class WantlistSyncService {
           const nextPlaylistName = keepExistingSource
             ? existing.source_playlist_name
             : playlistName;
-          updateStmt.run(
-            nextSourceId,
-            nextPlaylistName,
-            track.title,
-            track.artist,
-            track.album,
-            track.albumArtist,
-            track.genre,
-            track.year,
-            track.durationMs,
-            track.cloudStatus,
-            track.dateAdded,
-            norm.normTitle,
-            norm.normArtist,
-            norm.coreTitle,
-            norm.remixSignature,
-            ctx.nowIso,
-            existing.id,
-          );
+          updateStmt.run({
+            $id: existing.id,
+            $sourceId: nextSourceId,
+            $sourcePlaylistName: nextPlaylistName,
+            $title: track.title,
+            $artist: track.artist,
+            $album: track.album,
+            $albumArtist: track.albumArtist,
+            $genre: track.genre,
+            $year: track.year,
+            $durationMs: track.durationMs,
+            $cloudStatus: track.cloudStatus,
+            $sourceDateAdded: track.dateAdded,
+            $normTitle: norm.normTitle,
+            $normArtist: norm.normArtist,
+            $coreTitle: norm.coreTitle,
+            $remixSignature: norm.remixSignature,
+            $updatedAt: ctx.nowIso,
+          });
           updatedMetadataCount += 1;
           continue;
         }
@@ -478,27 +481,27 @@ export class WantlistSyncService {
           track.dateAdded < cutoffIso;
         const status = isPreCutoff ? "baseline_skipped" : "to_acquire";
 
-        insertStmt.run(
-          source.id,
-          playlistName,
-          track.persistentId,
-          status,
-          track.title,
-          track.artist,
-          track.album,
-          track.albumArtist,
-          track.genre,
-          track.year,
-          track.durationMs,
-          track.cloudStatus,
-          track.dateAdded,
-          norm.normTitle,
-          norm.normArtist,
-          norm.coreTitle,
-          norm.remixSignature,
-          ctx.nowIso,
-          ctx.nowIso,
-        );
+        insertStmt.run({
+          $sourceId: source.id,
+          $sourcePlaylistName: playlistName,
+          $externalId: track.persistentId,
+          $status: status,
+          $title: track.title,
+          $artist: track.artist,
+          $album: track.album,
+          $albumArtist: track.albumArtist,
+          $genre: track.genre,
+          $year: track.year,
+          $durationMs: track.durationMs,
+          $cloudStatus: track.cloudStatus,
+          $sourceDateAdded: track.dateAdded,
+          $normTitle: norm.normTitle,
+          $normArtist: norm.normArtist,
+          $coreTitle: norm.coreTitle,
+          $remixSignature: norm.remixSignature,
+          $createdAt: ctx.nowIso,
+          $updatedAt: ctx.nowIso,
+        });
 
         if (status === "baseline_skipped") {
           baselineSkippedCount += 1;
@@ -513,25 +516,25 @@ export class WantlistSyncService {
       this.store.db
         .prepare(
           `UPDATE wantlist_sources
-           SET external_id = COALESCE(?, external_id),
-               name = ?,
-               baseline_initialized_at = COALESCE(baseline_initialized_at, ?),
-               last_sync_at = ?,
-               last_sync_track_count = ?,
-               last_sync_error = ?,
-               updated_at = ?
-           WHERE id = ?`,
+           SET external_id = COALESCE($externalId, external_id),
+               name = $name,
+               baseline_initialized_at = COALESCE(baseline_initialized_at, $baselineInitializedAt),
+               last_sync_at = $lastSyncAt,
+               last_sync_track_count = $lastSyncTrackCount,
+               last_sync_error = $lastSyncError,
+               updated_at = $updatedAt
+           WHERE id = $id`,
         )
-        .run(
-          ctx.resolvedExternalId,
-          playlistName,
-          ctx.initializeBaseline ? ctx.nowIso : null,
-          ctx.nowIso,
-          tracks.length,
-          ctx.syncError,
-          ctx.nowIso,
-          source.id,
-        );
+        .run({
+          $id: source.id,
+          $externalId: ctx.resolvedExternalId,
+          $name: playlistName,
+          $baselineInitializedAt: ctx.initializeBaseline ? ctx.nowIso : null,
+          $lastSyncAt: ctx.nowIso,
+          $lastSyncTrackCount: tracks.length,
+          $lastSyncError: ctx.syncError,
+          $updatedAt: ctx.nowIso,
+        });
     });
 
     return {
