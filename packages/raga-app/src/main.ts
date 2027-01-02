@@ -15,12 +15,14 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  safeStorage,
   screen,
   shell,
   type UtilityProcess,
   utilityProcess,
 } from "electron";
 
+import { CloudTokenStore, INTERNAL_CLOUD_TOKEN_UPDATED } from "./common/cloudTokenStore";
 import { DEBUG } from "./common/constants";
 import { createScopedLogger } from "./common/logUtils";
 import { isAllowedExternalUrl } from "./server/wantlist/shellAllowlist";
@@ -34,6 +36,29 @@ export const log = createScopedLogger("main", cyan);
 let mainWindow: BrowserWindow | null = null;
 let serverProcess: UtilityProcess | null = null;
 let ipcHandlersRegistered = false;
+let cloudTokenStore: CloudTokenStore | null = null;
+
+function getCloudTokenStore(): CloudTokenStore {
+  cloudTokenStore ??= new CloudTokenStore({
+    userDataDir: app.getPath("userData"),
+    safeStorage,
+  });
+  return cloudTokenStore;
+}
+
+function pushCloudTokenToServer(proc: UtilityProcess): void {
+  try {
+    const token = getCloudTokenStore().loadToken();
+    proc.postMessage({
+      channel: INTERNAL_CLOUD_TOKEN_UPDATED,
+      data: { token },
+    });
+  } catch (err) {
+    log.error(
+      `failed to decrypt cloud API token for utility process: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
 
 const MAX_INITIAL_WINDOW_WIDTH = 2000;
 const MAX_INITIAL_WINDOW_HEIGHT = 1200;
@@ -67,6 +92,8 @@ function ensureServerProcess(): UtilityProcess {
   serverProcess.on("exit", () => {
     serverProcess = null;
   });
+
+  pushCloudTokenToServer(serverProcess);
 
   return serverProcess;
 }
@@ -133,6 +160,30 @@ function registerIpcHandlersOnce(): void {
       return { opened: true };
     },
   );
+
+  ipcMain.handle(
+    MainInvokeChannel.CLOUD_SET_API_TOKEN,
+    (_event, payload: { token?: string } | undefined) => {
+      const token = payload?.token ?? "";
+      getCloudTokenStore().setToken(token);
+      if (serverProcess !== null) {
+        pushCloudTokenToServer(serverProcess);
+      }
+      return { configured: true };
+    },
+  );
+
+  ipcMain.handle(MainInvokeChannel.CLOUD_CLEAR_API_TOKEN, () => {
+    getCloudTokenStore().clearToken();
+    if (serverProcess !== null) {
+      pushCloudTokenToServer(serverProcess);
+    }
+    return { configured: false };
+  });
+
+  ipcMain.handle(MainInvokeChannel.CLOUD_GET_TOKEN_STATUS, () => {
+    return { configured: getCloudTokenStore().isConfigured() };
+  });
 
   const clientEventsToHandleInMainProcess: ClientEventChannel[] = [
     ClientEventChannel.OPEN_FILE_LOCATION,

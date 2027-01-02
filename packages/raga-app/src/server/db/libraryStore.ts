@@ -21,6 +21,7 @@ import type {
 } from "@adahiya/raga-types";
 
 import { type DatabaseAdapter, openSqliteDatabase } from "./adapter.js";
+import { CloudSyncRepository } from "./cloudSyncRepository.js";
 import { runMigrations } from "./migrations.js";
 import { TrackRepository } from "./trackRepository.js";
 
@@ -224,6 +225,7 @@ export function generatePersistentIdHex(): string {
 export class NativeLibraryStore {
   readonly db: DatabaseAdapter;
   readonly tracks: TrackRepository;
+  readonly cloudSync: CloudSyncRepository;
   readonly dbPath: string;
   readonly backupsDir: string | null;
   readonly schemaVersion: number;
@@ -240,6 +242,7 @@ export class NativeLibraryStore {
     this.db = openSqliteDatabase(options.dbPath);
     this.schemaVersion = runMigrations(this.db);
     this.tracks = new TrackRepository(this.db);
+    this.cloudSync = new CloudSyncRepository(this.db);
   }
 
   close(): void {

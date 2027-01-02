@@ -208,8 +208,18 @@ export async function applyFormatSwaps(
       const copyPlaylistStmt = store.db.prepare(
         "INSERT OR IGNORE INTO playlist_tracks (playlist_id, track_id, position, added_at) VALUES (?, ?, ?, ?)",
       );
+      const getPlaylistPersistentIdStmt = store.db.prepare<{ persistent_id: string }>(
+        "SELECT persistent_id FROM playlists WHERE id = ?",
+      );
+      const mergedPlaylistPersistentIds: string[] = [];
       for (const pl of newRowPlaylists) {
-        copyPlaylistStmt.run(pl.playlist_id, oldRow.id, pl.position, pl.added_at);
+        const res = copyPlaylistStmt.run(pl.playlist_id, oldRow.id, pl.position, pl.added_at);
+        if (res.changes > 0) {
+          const plRow = getPlaylistPersistentIdStmt.get(pl.playlist_id);
+          if (plRow !== undefined) {
+            mergedPlaylistPersistentIds.push(plRow.persistent_id);
+          }
+        }
       }
 
       // Preserve any Wantlist acquired links & rejected match pairs pointing at newRow
@@ -243,6 +253,27 @@ export async function applyFormatSwaps(
         durationMs: newRow.duration_ms,
         dateModified: now,
       });
+
+      store.cloudSync.enqueueMutation(
+        "track_technical_update",
+        oldRow.persistent_id,
+        {
+          format: newRow.format,
+          bitrate: newRow.bitrate,
+          sampleRate: newRow.sample_rate,
+          durationMs: newRow.duration_ms,
+        },
+        now,
+      );
+      for (const playlistPersistentId of mergedPlaylistPersistentIds) {
+        store.cloudSync.enqueueMutation(
+          "playlist_add_tracks",
+          playlistPersistentId,
+          { trackPersistentIds: [oldRow.persistent_id] },
+          now,
+        );
+      }
+      store.cloudSync.enqueueMutation("track_delete", newRow.persistent_id, {}, now);
 
       updatedTrackIds.push(oldRow.id);
       removedTrackIds.push(newRow.id);

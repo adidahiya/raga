@@ -16,6 +16,7 @@ import {
 import { serializeError } from "serialize-error";
 
 import { replaceTrackArtwork } from "./artwork/artworkPipeline.js";
+import { CloudSyncController } from "./cloud/cloudSyncController.js";
 import type { NativeLibraryStore } from "./db/libraryStore.js";
 import { mergeDuplicates, scanDuplicates } from "./duplicates/duplicateFinder.js";
 import { exportRekordboxXml } from "./export/exportRekordboxXml.js";
@@ -66,6 +67,7 @@ export interface UtilityRpcRouterOptions {
   watcherManager?: WatcherManager;
   wantlistSyncService?: WantlistSyncService;
   wantlistSyncScheduler?: WantlistSyncScheduler;
+  cloudSyncController?: CloudSyncController;
 }
 
 /**
@@ -83,6 +85,7 @@ export class UtilityRpcRouter {
   private readonly watcherManager?: WatcherManager;
   private readonly wantlistSyncService: WantlistSyncService;
   private readonly wantlistSyncScheduler: WantlistSyncScheduler;
+  private readonly cloudSyncController: CloudSyncController;
 
   constructor(options: UtilityRpcRouterOptions) {
     this.epoch = crypto.randomUUID();
@@ -100,6 +103,12 @@ export class UtilityRpcRouter {
       });
     this.wantlistSyncScheduler =
       options.wantlistSyncScheduler ?? new WantlistSyncScheduler(this.wantlistSyncService);
+    this.cloudSyncController =
+      options.cloudSyncController ??
+      new CloudSyncController({
+        store: options.store,
+        emitPush: options.emitPush,
+      });
   }
 
   getRevision(): number {
@@ -753,6 +762,23 @@ export class UtilityRpcRouter {
             played,
           })) satisfies Promise<
           UtilityRpcResponseMap[typeof UtilityRpcChannel.WANTLIST_PLAY_IN_APPLE_MUSIC]
+        >;
+      }
+
+      case UtilityRpcChannel.CLOUD_GET_STATUS: {
+        return this.cloudSyncController.getStatus() satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.CLOUD_GET_STATUS];
+      }
+
+      case UtilityRpcChannel.CLOUD_UPDATE_CONFIG: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.CLOUD_UPDATE_CONFIG];
+        return this.cloudSyncController.updateConfig(
+          req,
+        ) satisfies UtilityRpcResponseMap[typeof UtilityRpcChannel.CLOUD_UPDATE_CONFIG];
+      }
+
+      case UtilityRpcChannel.CLOUD_SYNC_NOW: {
+        return this.cloudSyncController.syncNow() satisfies Promise<
+          UtilityRpcResponseMap[typeof UtilityRpcChannel.CLOUD_SYNC_NOW]
         >;
       }
 

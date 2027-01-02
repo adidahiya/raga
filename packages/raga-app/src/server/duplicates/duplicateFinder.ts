@@ -162,6 +162,9 @@ export function mergeDuplicates(
   store.db.transaction(() => {
     let maxRating = keeper.rating;
     let totalPlays = keeper.play_count;
+    let addedPlays = 0;
+    const droppedPersistentIds: string[] = [];
+    const addedToPlaylistPersistentIds = new Map<number, string>();
 
     const getPlaylistsStmt = store.db.prepare<{
       playlist_id: number;
@@ -172,6 +175,9 @@ export function mergeDuplicates(
       "INSERT OR IGNORE INTO playlist_tracks (playlist_id, track_id, position, added_at) VALUES (?, ?, ?, ?)",
     );
     const deletePlaylistStmt = store.db.prepare("DELETE FROM playlist_tracks WHERE track_id = ?");
+    const getPlaylistPersistentIdStmt = store.db.prepare<{ persistent_id: string }>(
+      "SELECT persistent_id FROM playlists WHERE id = ?",
+    );
 
     for (const dropId of uniqueDrops) {
       const row = store.getTrackRowById(dropId);
@@ -183,26 +189,68 @@ export function mergeDuplicates(
         maxRating = row.rating;
       }
       totalPlays += row.play_count;
+      addedPlays += row.play_count;
 
       const memberships = getPlaylistsStmt.all(dropId);
       for (const m of memberships) {
-        insertPlaylistStmt.run(m.playlist_id, input.keepTrackId, m.position, m.added_at);
+        const res = insertPlaylistStmt.run(
+          m.playlist_id,
+          input.keepTrackId,
+          m.position,
+          m.added_at,
+        );
         affectedPlaylistIds.add(m.playlist_id);
+        if (res.changes > 0 && !addedToPlaylistPersistentIds.has(m.playlist_id)) {
+          const plRow = getPlaylistPersistentIdStmt.get(m.playlist_id);
+          if (plRow !== undefined) {
+            addedToPlaylistPersistentIds.set(m.playlist_id, plRow.persistent_id);
+          }
+        }
       }
 
       deletePlaylistStmt.run(dropId);
       store.tracks.tombstone(dropId);
       tombstonedTrackIds.push(dropId);
       droppedFilePaths.push(row.location);
+      droppedPersistentIds.push(row.persistent_id);
     }
 
     if (tombstonedTrackIds.length > 0) {
+      const nowIso = new Date().toISOString();
       store.tracks.updateStats({
         id: input.keepTrackId,
         rating: maxRating,
         playCount: totalPlays,
-        dateModified: new Date().toISOString(),
+        dateModified: nowIso,
       });
+
+      for (const playlistPersistentId of addedToPlaylistPersistentIds.values()) {
+        store.cloudSync.enqueueMutation(
+          "playlist_add_tracks",
+          playlistPersistentId,
+          { trackPersistentIds: [keeper.persistent_id] },
+          nowIso,
+        );
+      }
+      if (maxRating !== keeper.rating) {
+        store.cloudSync.enqueueMutation(
+          "track_patch",
+          keeper.persistent_id,
+          { fields: { rating: maxRating } },
+          nowIso,
+        );
+      }
+      if (addedPlays > 0) {
+        store.cloudSync.enqueueMutation(
+          "track_play_delta",
+          keeper.persistent_id,
+          { delta: addedPlays },
+          nowIso,
+        );
+      }
+      for (const dropPersistentId of droppedPersistentIds) {
+        store.cloudSync.enqueueMutation("track_exclude", dropPersistentId, {}, nowIso);
+      }
     }
   });
 

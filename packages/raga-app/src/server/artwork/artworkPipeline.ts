@@ -15,6 +15,7 @@ import { toLocationKey } from "@adahiya/raga-lib";
 import { ByteVector, File as TaglibFile, Picture, PictureType } from "node-taglib-sharp";
 
 import ffmpeg from "../common/ffmpeg.js";
+import { truncateMtimeMs } from "../common/fileStats.js";
 import type { NativeLibraryStore } from "../db/libraryStore.js";
 import type { VolumeStatusMonitor } from "../volumeStatus.js";
 
@@ -312,17 +313,27 @@ export async function replaceTrackArtwork(
   let nextFileSize = row.file_size;
   if (existsSync(row.location)) {
     const stats = statSync(row.location);
-    nextMtimeMs = Math.trunc(stats.mtimeMs);
+    nextMtimeMs = truncateMtimeMs(stats.mtimeMs);
     nextFileSize = stats.size;
   }
 
   const now = new Date().toISOString();
-  store.tracks.updateEmbeddedArtwork({
-    id: options.trackId,
-    artworkHash,
-    fileMtimeMs: nextMtimeMs,
-    fileSize: nextFileSize,
-    dateModified: now,
+  store.db.transaction(() => {
+    store.tracks.updateEmbeddedArtwork({
+      id: options.trackId,
+      artworkHash,
+      fileMtimeMs: nextMtimeMs,
+      fileSize: nextFileSize,
+      dateModified: now,
+    });
+    if (row.artwork_hash !== artworkHash) {
+      store.cloudSync.enqueueMutation(
+        "track_technical_update",
+        row.persistent_id,
+        { artworkHash },
+        now,
+      );
+    }
   });
 
   return { artworkHash };

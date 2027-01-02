@@ -12,6 +12,7 @@ import {
 } from "node-taglib-sharp";
 
 import { DEFAULT_ID3_TAG_USER_EMAIL } from "../../common/constants.js";
+import { truncateMtimeMs } from "../common/fileStats.js";
 import type { NativeLibraryStore, TrackRow } from "../db/libraryStore.js";
 import type { VolumeStatusMonitor } from "../volumeStatus.js";
 
@@ -323,22 +324,32 @@ export async function updateTrackTags(
       const nextTagsDirtyFields = markDirty
         ? mergeDirtyFields(row.tags_dirty_fields, row.tags_dirty, diskPatch)
         : row.tags_dirty_fields;
-      store.tracks.updateTags({
-        id: trackId,
-        title: merged.title ?? "",
-        artist: merged.artist ?? "",
-        album: merged.album ?? "",
-        albumArtist: merged.albumArtist ?? "",
-        genre: nextGenre,
-        grouping: merged.grouping ?? "",
-        comments: merged.comments ?? "",
-        year: merged.year ?? null,
-        trackNumber: merged.trackNumber ?? null,
-        bpm: merged.bpm ?? null,
-        rating: merged.rating ?? 0,
-        tagsDirty: nextTagsDirty,
-        tagsDirtyFields: nextTagsDirtyFields,
-        dateModified: now,
+      store.db.transaction(() => {
+        store.tracks.updateTags({
+          id: trackId,
+          title: merged.title ?? "",
+          artist: merged.artist ?? "",
+          album: merged.album ?? "",
+          albumArtist: merged.albumArtist ?? "",
+          genre: nextGenre,
+          grouping: merged.grouping ?? "",
+          comments: merged.comments ?? "",
+          year: merged.year ?? null,
+          trackNumber: merged.trackNumber ?? null,
+          bpm: merged.bpm ?? null,
+          rating: merged.rating ?? 0,
+          tagsDirty: nextTagsDirty,
+          tagsDirtyFields: nextTagsDirtyFields,
+          dateModified: now,
+        });
+        if (hasDefinedPatchFields(options.patch)) {
+          store.cloudSync.enqueueMutation(
+            "track_patch",
+            row.persistent_id,
+            { fields: options.patch },
+            now,
+          );
+        }
       });
       options.onTrackCommitted?.(trackId);
       completed += 1;
@@ -353,27 +364,38 @@ export async function updateTrackTags(
     const patchToWrite = row.tags_dirty === 1 ? buildFlushPatchFromRow(row, diskPatch) : diskPatch;
     try {
       await writer(row.location, patchToWrite, options.userEmail);
-      const mtimeMs = existsSync(row.location)
-        ? Math.trunc(statSync(row.location).mtimeMs)
-        : row.file_mtime_ms;
+      const stats = existsSync(row.location) ? statSync(row.location) : null;
+      const mtimeMs = stats !== null ? truncateMtimeMs(stats.mtimeMs) : row.file_mtime_ms;
+      const fileSize = stats !== null ? stats.size : row.file_size;
 
-      store.tracks.updateTags({
-        id: trackId,
-        title: merged.title ?? "",
-        artist: merged.artist ?? "",
-        album: merged.album ?? "",
-        albumArtist: merged.albumArtist ?? "",
-        genre: nextGenre,
-        grouping: merged.grouping ?? "",
-        comments: merged.comments ?? "",
-        year: merged.year ?? null,
-        trackNumber: merged.trackNumber ?? null,
-        bpm: merged.bpm ?? null,
-        rating: merged.rating ?? 0,
-        tagsDirty: 0,
-        tagsDirtyFields: null,
-        fileMtimeMs: mtimeMs,
-        dateModified: now,
+      store.db.transaction(() => {
+        store.tracks.updateTags({
+          id: trackId,
+          title: merged.title ?? "",
+          artist: merged.artist ?? "",
+          album: merged.album ?? "",
+          albumArtist: merged.albumArtist ?? "",
+          genre: nextGenre,
+          grouping: merged.grouping ?? "",
+          comments: merged.comments ?? "",
+          year: merged.year ?? null,
+          trackNumber: merged.trackNumber ?? null,
+          bpm: merged.bpm ?? null,
+          rating: merged.rating ?? 0,
+          tagsDirty: 0,
+          tagsDirtyFields: null,
+          fileMtimeMs: mtimeMs,
+          fileSize,
+          dateModified: now,
+        });
+        if (hasDefinedPatchFields(options.patch)) {
+          store.cloudSync.enqueueMutation(
+            "track_patch",
+            row.persistent_id,
+            { fields: options.patch },
+            now,
+          );
+        }
       });
       options.onTrackCommitted?.(trackId);
     } catch (err) {
@@ -424,10 +446,10 @@ export async function flushDirtyTagsForVolumes(
       if (hasDefinedPatchFields(patchToWrite)) {
         await writer(row.location, patchToWrite, options.userEmail);
       }
-      const mtimeMs = existsSync(row.location)
-        ? Math.trunc(statSync(row.location).mtimeMs)
-        : row.file_mtime_ms;
-      store.tracks.markTagsClean(row.id, mtimeMs);
+      const stats = existsSync(row.location) ? statSync(row.location) : null;
+      const mtimeMs = stats !== null ? truncateMtimeMs(stats.mtimeMs) : row.file_mtime_ms;
+      const fileSize = stats !== null ? stats.size : row.file_size;
+      store.tracks.markTagsClean(row.id, mtimeMs, false, fileSize);
       flushedCount += 1;
       options.onTrackCommitted?.(row.id);
     } catch (err) {
@@ -462,11 +484,16 @@ export function removeTracksFromLibrary(
     );
 
     for (const trackId of trackIds) {
-      for (const row of findPlaylistsStmt.all(trackId)) {
-        affectedPlaylistIds.add(row.playlist_id);
+      const row = store.getTrackRowById(trackId);
+      for (const plRow of findPlaylistsStmt.all(trackId)) {
+        affectedPlaylistIds.add(plRow.playlist_id);
       }
       deletePlaylistMembershipStmt.run(trackId);
-      removedCount += store.tracks.tombstone(trackId);
+      const changed = store.tracks.tombstone(trackId);
+      removedCount += changed;
+      if (changed > 0 && row !== undefined) {
+        store.cloudSync.enqueueMutation("track_exclude", row.persistent_id, {});
+      }
     }
   });
 
@@ -475,6 +502,7 @@ export function removeTracksFromLibrary(
 
 /**
  * Un-excludes tombstoned tracks (`excluded = 0`). Playlist memberships are intentionally NOT restored.
+ * Always enqueues `track_restore` and resets `cloud_audio_state.status = 'pending'` in the same transaction.
  */
 export function restoreTracksToLibrary(
   store: NativeLibraryStore,
@@ -483,7 +511,13 @@ export function restoreTracksToLibrary(
   let restoredCount = 0;
   store.db.transaction(() => {
     for (const trackId of trackIds) {
-      restoredCount += store.tracks.restore(trackId);
+      const row = store.getTrackRowById(trackId);
+      const changed = store.tracks.restore(trackId);
+      restoredCount += changed;
+      if (changed > 0 && row !== undefined) {
+        store.cloudSync.enqueueMutation("track_restore", row.persistent_id, {});
+        store.cloudSync.resetAudioStatePending(row.persistent_id);
+      }
     }
   });
   return { restoredCount };
@@ -519,7 +553,7 @@ export async function relinkTrackFile(
     locationKey,
     volumePath,
     fileSize: stats?.size ?? null,
-    fileMtimeMs: stats !== null ? Math.trunc(stats.mtimeMs) : null,
+    fileMtimeMs: stats !== null ? truncateMtimeMs(stats.mtimeMs) : null,
     dateModified: now,
   });
 
@@ -533,8 +567,9 @@ export async function relinkTrackFile(
     const afterStats = existsSync(options.newFilepath) ? statSync(options.newFilepath) : null;
     store.tracks.markTagsClean(
       options.trackId,
-      afterStats !== null ? Math.trunc(afterStats.mtimeMs) : null,
+      afterStats !== null ? truncateMtimeMs(afterStats.mtimeMs) : null,
       true,
+      afterStats?.size ?? null,
     );
   }
 }

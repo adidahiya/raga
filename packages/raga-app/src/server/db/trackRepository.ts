@@ -163,6 +163,8 @@ export interface UpdateTrackTagsInput {
   tagsDirtyFields: string | null;
   /** When omitted (`undefined`), leaves the existing `file_mtime_ms` untouched. */
   fileMtimeMs?: number | null;
+  /** When omitted (`undefined`), leaves the existing `file_size` untouched. */
+  fileSize?: number | null;
   dateModified: string;
 }
 
@@ -545,14 +547,15 @@ export class TrackRepository {
       $dateModified: input.dateModified,
     };
 
-    if (input.fileMtimeMs !== undefined) {
+    if (input.fileMtimeMs !== undefined || input.fileSize !== undefined) {
       this.updateTagsWithMtimeStmt ??= this.db.prepare(`
         UPDATE tracks
         SET title = $title, artist = $artist, album = $album, album_artist = $albumArtist,
             genre = $genre, grouping = $grouping, comments = $comments,
             year = $year, track_number = $trackNumber, bpm = $bpm, rating = $rating,
             tags_dirty = $tagsDirty, tags_dirty_fields = $tagsDirtyFields,
-            file_mtime_ms = $fileMtimeMs,
+            file_mtime_ms = COALESCE($fileMtimeMs, file_mtime_ms),
+            file_size = COALESCE($fileSize, file_size),
             norm_title = $normTitle, norm_artist = $normArtist, norm_album = $normAlbum,
             norm_album_artist = $normAlbumArtist, norm_genre = $normGenre,
             norm_grouping = $normGrouping, norm_comments = $normComments,
@@ -561,7 +564,8 @@ export class TrackRepository {
       `);
       this.updateTagsWithMtimeStmt.run({
         ...sharedParams,
-        $fileMtimeMs: input.fileMtimeMs,
+        $fileMtimeMs: input.fileMtimeMs ?? null,
+        $fileSize: input.fileSize ?? null,
       });
       return;
     }
@@ -581,11 +585,20 @@ export class TrackRepository {
     this.updateTagsStmt.run(sharedParams);
   }
 
-  markTagsClean(id: number, fileMtimeMs: number | null, preserveExistingMtime = false): void {
+  markTagsClean(
+    id: number,
+    fileMtimeMs: number | null,
+    preserveExistingMtime = false,
+    fileSize?: number | null,
+  ): void {
     const sql = preserveExistingMtime
-      ? "UPDATE tracks SET tags_dirty = 0, tags_dirty_fields = NULL, file_mtime_ms = COALESCE($fileMtimeMs, file_mtime_ms) WHERE id = $id"
-      : "UPDATE tracks SET tags_dirty = 0, tags_dirty_fields = NULL, file_mtime_ms = $fileMtimeMs WHERE id = $id";
-    this.db.prepare(sql).run({ $id: id, $fileMtimeMs: fileMtimeMs });
+      ? "UPDATE tracks SET tags_dirty = 0, tags_dirty_fields = NULL, file_mtime_ms = COALESCE($fileMtimeMs, file_mtime_ms), file_size = COALESCE($fileSize, file_size) WHERE id = $id"
+      : "UPDATE tracks SET tags_dirty = 0, tags_dirty_fields = NULL, file_mtime_ms = $fileMtimeMs, file_size = COALESCE($fileSize, file_size) WHERE id = $id";
+    this.db.prepare(sql).run({
+      $id: id,
+      $fileMtimeMs: fileMtimeMs,
+      $fileSize: fileSize ?? null,
+    });
   }
 
   markMissing(id: number): void {
