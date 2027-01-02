@@ -222,37 +222,27 @@ export async function applyFormatSwaps(
       );
 
       // Step 1: Delete newRow first so UNIQUE(location_key) is freed cleanly
-      store.db.prepare("DELETE FROM tracks WHERE id = ?").run(newRow.id);
+      store.tracks.deleteById(newRow.id);
 
       // Step 2: Update oldRow in-place with newRow's file properties and mark tags_dirty = 1
       // with tags_dirty_fields = NULL so all disk-writable tags flush onto the new file.
-      store.db
-        .prepare(
-          `UPDATE tracks
-           SET location = ?, location_key = ?, volume_path = ?, watched_folder_id = ?,
-               swinsian_location_url = NULL, file_status = 'ok',
-               file_size = ?, file_mtime_ms = ?, file_ino = ?,
-               format = ?, codec = ?, bitrate = ?, sample_rate = ?, bit_depth = ?, duration_ms = ?,
-               tags_dirty = 1, tags_dirty_fields = NULL, date_modified = ?
-           WHERE id = ?`,
-        )
-        .run(
-          newRow.location,
-          newRow.location_key,
-          newRow.volume_path,
-          newRow.watched_folder_id,
-          newRow.file_size,
-          newRow.file_mtime_ms,
-          newRow.file_ino,
-          newRow.format,
-          newRow.codec,
-          newRow.bitrate,
-          newRow.sample_rate,
-          newRow.bit_depth,
-          newRow.duration_ms,
-          now,
-          oldRow.id,
-        );
+      store.tracks.applyFormatSwap({
+        id: oldRow.id,
+        location: newRow.location,
+        locationKey: newRow.location_key,
+        volumePath: newRow.volume_path,
+        watchedFolderId: newRow.watched_folder_id,
+        fileSize: newRow.file_size,
+        fileMtimeMs: newRow.file_mtime_ms,
+        fileIno: newRow.file_ino,
+        format: newRow.format,
+        codec: newRow.codec,
+        bitrate: newRow.bitrate,
+        sampleRate: newRow.sample_rate,
+        bitDepth: newRow.bit_depth,
+        durationMs: newRow.duration_ms,
+        dateModified: now,
+      });
 
       updatedTrackIds.push(oldRow.id);
       removedTrackIds.push(newRow.id);
@@ -261,13 +251,6 @@ export async function applyFormatSwaps(
   });
 
   // Step 3: Trash or tombstone superseded old files so reconcileScope never re-ingests them
-  const insertTombstoneStmt = store.db.prepare(
-    `INSERT OR IGNORE INTO tracks (
-      persistent_id, location, location_key, volume_path, watched_folder_id,
-      file_status, file_size, file_mtime_ms, file_ino, format, title,
-      excluded, date_added, date_modified
-    ) VALUES (?, ?, ?, ?, ?, 'ok', ?, ?, ?, ?, ?, 1, ?, ?)`,
-  );
   for (const oldFile of supersededOldFiles) {
     let trashed = false;
     if (
@@ -283,20 +266,20 @@ export async function applyFormatSwaps(
       }
     }
     if (!trashed) {
-      insertTombstoneStmt.run(
-        crypto.randomBytes(8).toString("hex"),
-        oldFile.location,
-        oldFile.locationKey,
-        oldFile.volumePath,
-        oldFile.watchedFolderId,
-        oldFile.fileSize,
-        oldFile.fileMtimeMs,
-        oldFile.fileIno,
-        oldFile.format,
-        oldFile.title,
-        now,
-        now,
-      );
+      store.tracks.insertTombstoneIgnore({
+        persistentId: crypto.randomBytes(8).toString("hex"),
+        location: oldFile.location,
+        locationKey: oldFile.locationKey,
+        volumePath: oldFile.volumePath,
+        watchedFolderId: oldFile.watchedFolderId,
+        fileSize: oldFile.fileSize,
+        fileMtimeMs: oldFile.fileMtimeMs,
+        fileIno: oldFile.fileIno,
+        format: oldFile.format,
+        title: oldFile.title,
+        dateAdded: now,
+        dateModified: now,
+      });
     }
   }
 

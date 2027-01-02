@@ -103,22 +103,26 @@ export function createPlaylist(
         persistent_id, name, kind, origin, parent_id, sort_order, description,
         smart_rules_json, smart_sort_by, smart_sort_dir, smart_limit,
         created_at, updated_at
-      ) VALUES (?, ?, ?, 'raga', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (
+        $persistentId, $name, $kind, 'raga', $parentId, $sortOrder, $description,
+        $smartRulesJson, $smartSortBy, $smartSortDir, $smartLimit,
+        $createdAt, $updatedAt
+      )`,
     )
-    .run(
-      generatePersistentIdHex(),
-      input.name.trim(),
-      input.kind,
-      parentId,
-      sortOrder,
-      input.description ?? "",
-      input.smartRules !== undefined ? JSON.stringify(input.smartRules) : null,
-      input.smartSortBy ?? null,
-      input.smartSortDir ?? null,
-      input.smartLimit ?? null,
-      now,
-      now,
-    );
+    .run({
+      $persistentId: generatePersistentIdHex(),
+      $name: input.name.trim(),
+      $kind: input.kind,
+      $parentId: parentId,
+      $sortOrder: sortOrder,
+      $description: input.description ?? "",
+      $smartRulesJson: input.smartRules !== undefined ? JSON.stringify(input.smartRules) : null,
+      $smartSortBy: input.smartSortBy ?? null,
+      $smartSortDir: input.smartSortDir ?? null,
+      $smartLimit: input.smartLimit ?? null,
+      $createdAt: now,
+      $updatedAt: now,
+    });
 
   const playlistId = Number(result.lastInsertRowid);
   return { playlistId, playlist: getPlaylistByIdOrThrow(store, playlistId) };
@@ -137,27 +141,32 @@ export function updatePlaylist(
   store.db
     .prepare(
       `UPDATE playlists
-       SET name = ?, parent_id = ?, sort_order = ?, description = ?,
-           smart_rules_json = ?, smart_sort_by = ?, smart_sort_dir = ?, smart_limit = ?,
-           updated_at = ?
-       WHERE id = ?`,
+       SET name = $name, parent_id = $parentId, sort_order = $sortOrder,
+           description = $description, smart_rules_json = $smartRulesJson,
+           smart_sort_by = $smartSortBy, smart_sort_dir = $smartSortDir,
+           smart_limit = $smartLimit, updated_at = $updatedAt
+       WHERE id = $id`,
     )
-    .run(
-      input.name !== undefined ? input.name.trim() : existing.name,
-      nextParentId,
-      input.sortOrder ?? existing.sortOrder,
-      input.description ?? existing.description,
-      input.smartRules !== undefined
-        ? JSON.stringify(input.smartRules)
-        : existing.smartRules !== undefined
-          ? JSON.stringify(existing.smartRules)
-          : null,
-      input.smartSortBy === undefined ? (existing.smartSortBy ?? null) : input.smartSortBy,
-      input.smartSortDir === undefined ? (existing.smartSortDir ?? null) : input.smartSortDir,
-      input.smartLimit === undefined ? (existing.smartLimit ?? null) : input.smartLimit,
-      now,
-      input.playlistId,
-    );
+    .run({
+      $id: input.playlistId,
+      $name: input.name !== undefined ? input.name.trim() : existing.name,
+      $parentId: nextParentId,
+      $sortOrder: input.sortOrder ?? existing.sortOrder,
+      $description: input.description ?? existing.description,
+      $smartRulesJson:
+        input.smartRules !== undefined
+          ? JSON.stringify(input.smartRules)
+          : existing.smartRules !== undefined
+            ? JSON.stringify(existing.smartRules)
+            : null,
+      $smartSortBy:
+        input.smartSortBy === undefined ? (existing.smartSortBy ?? null) : input.smartSortBy,
+      $smartSortDir:
+        input.smartSortDir === undefined ? (existing.smartSortDir ?? null) : input.smartSortDir,
+      $smartLimit:
+        input.smartLimit === undefined ? (existing.smartLimit ?? null) : input.smartLimit,
+      $updatedAt: now,
+    });
 
   return getPlaylistByIdOrThrow(store, input.playlistId);
 }

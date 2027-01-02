@@ -1,6 +1,11 @@
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 
 export type SqlParam = SQLInputValue;
+export type SqlNamedParams = Record<string, SQLInputValue>;
+
+function isNamedParams(value: SqlNamedParams | SqlParam | undefined): value is SqlNamedParams {
+  return typeof value === "object" && value !== null && !ArrayBuffer.isView(value);
+}
 
 export interface DatabaseRunResult {
   changes: number | bigint;
@@ -9,8 +14,11 @@ export interface DatabaseRunResult {
 
 export interface PreparedStatement<TRow extends Record<string, unknown> = Record<string, unknown>> {
   get(...params: SqlParam[]): TRow | undefined;
+  get(namedParams: SqlNamedParams, ...params: SqlParam[]): TRow | undefined;
   all(...params: SqlParam[]): TRow[];
+  all(namedParams: SqlNamedParams, ...params: SqlParam[]): TRow[];
   run(...params: SqlParam[]): DatabaseRunResult;
+  run(namedParams: SqlNamedParams, ...params: SqlParam[]): DatabaseRunResult;
 }
 
 export interface DatabaseAdapter {
@@ -55,9 +63,27 @@ export class NodeSqliteAdapter implements DatabaseAdapter {
   ): PreparedStatement<TRow> {
     const stmt: StatementSync = this.db.prepare(sql);
     return {
-      get: (...params: SqlParam[]): TRow | undefined => stmt.get(...params) as TRow | undefined,
-      all: (...params: SqlParam[]): TRow[] => stmt.all(...params) as TRow[],
-      run: (...params: SqlParam[]): DatabaseRunResult => stmt.run(...params),
+      get: (...params: [SqlNamedParams, ...SqlParam[]] | SqlParam[]): TRow | undefined => {
+        if (params.length > 0 && isNamedParams(params[0])) {
+          const [namedParams, ...rest] = params as [SqlNamedParams, ...SqlParam[]];
+          return stmt.get(namedParams, ...rest) as TRow | undefined;
+        }
+        return stmt.get(...(params as SqlParam[])) as TRow | undefined;
+      },
+      all: (...params: [SqlNamedParams, ...SqlParam[]] | SqlParam[]): TRow[] => {
+        if (params.length > 0 && isNamedParams(params[0])) {
+          const [namedParams, ...rest] = params as [SqlNamedParams, ...SqlParam[]];
+          return stmt.all(namedParams, ...rest) as TRow[];
+        }
+        return stmt.all(...(params as SqlParam[])) as TRow[];
+      },
+      run: (...params: [SqlNamedParams, ...SqlParam[]] | SqlParam[]): DatabaseRunResult => {
+        if (params.length > 0 && isNamedParams(params[0])) {
+          const [namedParams, ...rest] = params as [SqlNamedParams, ...SqlParam[]];
+          return stmt.run(namedParams, ...rest);
+        }
+        return stmt.run(...(params as SqlParam[]));
+      },
     };
   }
 
