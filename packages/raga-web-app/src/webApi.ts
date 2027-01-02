@@ -98,7 +98,12 @@ class MockLibraryBackend {
     this.cloudTokenConfigured = configured;
     this.cloudSyncState.configured =
       this.cloudSyncState.workerBaseUrl.trim().length > 0 && configured;
-    this.emitPush(ServerEventChannel.CLOUD_SYNC_STATUS_CHANGED, { ...this.cloudSyncState });
+    this.emitPush(ServerEventChannel.CLOUD_SYNC_STATUS_CHANGED, {
+      ...this.cloudSyncState,
+      pendingCount: this.cloudSyncState.enabled
+        ? Math.max(0, this.tracks.length - this.cloudSyncState.syncedCount)
+        : 0,
+    });
   }
 
   isCloudTokenConfigured(): boolean {

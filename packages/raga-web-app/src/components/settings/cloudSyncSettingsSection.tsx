@@ -5,7 +5,7 @@ import {
   ServerEventChannel,
   UtilityRpcChannel,
 } from "@adahiya/raga-types";
-import { type ChangeEvent, useCallback, useEffect, useState } from "react";
+import { type ChangeEvent, type FocusEvent, useCallback, useEffect, useState } from "react";
 import { IoCloudDoneOutline, IoSyncOutline } from "react-icons/io5";
 
 export function useCloudSyncStatus(): {
@@ -118,14 +118,19 @@ export function CloudSyncSettingsSection() {
     setWorkerUrlDraft(e.target.value);
   }, []);
 
-  const handleWorkerUrlBlur = useCallback(() => {
-    void window.api
-      .request(UtilityRpcChannel.CLOUD_UPDATE_CONFIG, { workerBaseUrl: workerUrlInput.trim() })
-      .then((next) => {
-        setStatus(next);
-        setWorkerUrlDraft(null);
-      });
-  }, [workerUrlInput, setStatus]);
+  const handleWorkerUrlBlur = useCallback(
+    (e: FocusEvent<HTMLInputElement>) => {
+      void window.api
+        .request(UtilityRpcChannel.CLOUD_UPDATE_CONFIG, {
+          workerBaseUrl: e.currentTarget.value.trim(),
+        })
+        .then((next) => {
+          setStatus(next);
+          setWorkerUrlDraft(null);
+        });
+    },
+    [setStatus],
+  );
 
   const handleTokenInputChange = useCallback((e: ChangeEvent<HTMLInputElement>) => {
     setTokenInput(e.target.value);
@@ -211,6 +216,7 @@ export function CloudSyncSettingsSection() {
             </div>
             <div className="flex items-center gap-1.5">
               <Input
+                className="flex-1"
                 type="password"
                 placeholder={tokenConfigured ? "••••••••••••" : "Paste Bearer token"}
                 value={tokenInput}
