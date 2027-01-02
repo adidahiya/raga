@@ -140,7 +140,7 @@ export async function uploadPendingCloudMedia(
   options: UploadCloudMediaOptions,
 ): Promise<CloudMediaUploadResult> {
   const { store, volumeStatus, client, artworkDir, signal, onProgress } = options;
-  const ffmpegSem = new Semaphore(options.maxFfmpegConcurrency ?? MAX_CONCURRENT_FFMPEG);
+  const maxWorkers = Math.max(1, options.maxFfmpegConcurrency ?? MAX_CONCURRENT_FFMPEG);
   const uploadSem = new Semaphore(options.maxUploadConcurrency ?? MAX_CONCURRENT_UPLOADS);
   const tempDir = options.tempDir ?? path.join(os.tmpdir(), "raga-cloud-transcode");
   mkdirSync(tempDir, { recursive: true });
@@ -158,181 +158,220 @@ export async function uploadPendingCloudMedia(
   let audioUploaded = 0;
   let audioErrors = 0;
 
-  await Promise.all(
-    activeTracks.map(async (track) => {
+  let nextTrackIndex = 0;
+
+  const processTrack = async (track: TrackRow): Promise<void> => {
+    if (signal?.aborted) {
+      return;
+    }
+    if (!volumeStatus.isVolumeOnline(track.volume_path) || !existsSync(track.location)) {
+      return;
+    }
+
+    const prevState = store.cloudSync.getAudioState(track.persistent_id);
+
+    // Fast-path: already synced and file stat (mtime + size) has not changed
+    if (
+      prevState?.status === "synced" &&
+      prevState.audio_version !== null &&
+      prevState.checked_mtime_ms !== null &&
+      prevState.checked_size !== null &&
+      track.file_mtime_ms !== null &&
+      track.file_size !== null &&
+      prevState.checked_mtime_ms === track.file_mtime_ms &&
+      prevState.checked_size === track.file_size
+    ) {
+      audioSkippedUnchanged += 1;
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const prevAttempts = prevState?.attempts ?? 0;
+
+    // Step 1: Tag-invariant streamhash
+    let streamHash: string;
+    let hashedStat: { mtimeMs: number; size: number };
+    try {
       if (signal?.aborted) {
         return;
       }
-      if (!volumeStatus.isVolumeOnline(track.volume_path) || !existsSync(track.location)) {
+      const hashed = await computeAudioStreamHash(track.location, signal);
+      streamHash = hashed.hash;
+      hashedStat = hashed.stat;
+    } catch (err) {
+      if (signal?.aborted) {
         return;
       }
+      const message = err instanceof Error ? err.message : String(err);
+      store.cloudSync.upsertAudioState({
+        trackPersistentId: track.persistent_id,
+        status: err instanceof SourceFileChangedError ? "pending" : "error",
+        sourceAudioHash: prevState?.source_audio_hash ?? null,
+        audioVersion: prevState?.audio_version ?? null,
+        checkedMtimeMs: prevState?.checked_mtime_ms ?? null,
+        checkedSize: prevState?.checked_size ?? null,
+        cloudBytes: prevState?.cloud_bytes ?? null,
+        lastSyncedAt: prevState?.last_synced_at ?? null,
+        errorMessage: message,
+        attempts: prevAttempts + 1,
+      });
+      audioErrors += 1;
+      onProgress?.();
+      return;
+    }
 
-      const prevState = store.cloudSync.getAudioState(track.persistent_id);
+    // If audio payload is identical to what's already synced in R2, just update stat markers
+    if (
+      prevState?.status === "synced" &&
+      prevState.audio_version !== null &&
+      prevState.source_audio_hash === streamHash
+    ) {
+      store.cloudSync.upsertAudioState({
+        trackPersistentId: track.persistent_id,
+        status: "synced",
+        sourceAudioHash: streamHash,
+        audioVersion: prevState.audio_version,
+        checkedMtimeMs: hashedStat.mtimeMs,
+        checkedSize: hashedStat.size,
+        cloudBytes: prevState.cloud_bytes,
+        lastSyncedAt: prevState.last_synced_at ?? now,
+        errorMessage: null,
+        attempts: prevAttempts,
+      });
+      audioHashMatched += 1;
+      onProgress?.();
+      return;
+    }
 
-      // Fast-path: already synced and file stat (mtime + size) has not changed
-      if (
-        prevState?.status === "synced" &&
-        prevState.audio_version !== null &&
-        prevState.checked_mtime_ms !== null &&
-        prevState.checked_size !== null &&
-        track.file_mtime_ms !== null &&
-        track.file_size !== null &&
-        prevState.checked_mtime_ms === track.file_mtime_ms &&
-        prevState.checked_size === track.file_size
-      ) {
-        audioSkippedUnchanged += 1;
+    // Step 2: Transcode to 192 kbps AAC-LC faststart M4A (44.1 kHz stereo)
+    const tempNonce = crypto.randomBytes(8).toString("hex");
+    const outPath = path.join(tempDir, `${track.persistent_id}-${tempNonce}.m4a`);
+    let transcodedBytes: Uint8Array;
+    let finalStat: { mtimeMs: number; size: number };
+
+    try {
+      if (signal?.aborted) {
         return;
       }
-
-      const now = new Date().toISOString();
-      const prevAttempts = prevState?.attempts ?? 0;
-
-      // Step 1: Tag-invariant streamhash under FFmpeg semaphore
-      let streamHash: string;
-      let hashedStat: { mtimeMs: number; size: number };
-      await ffmpegSem.acquire();
-      try {
-        if (signal?.aborted) {
-          return;
-        }
-        const hashed = await computeAudioStreamHash(track.location, signal);
-        streamHash = hashed.hash;
-        hashedStat = hashed.stat;
-      } catch (err) {
-        if (signal?.aborted) {
-          return;
-        }
-        const message = err instanceof Error ? err.message : String(err);
+      const encoded = await transcodeToCloudAac(track.location, outPath, signal);
+      finalStat = encoded.sourceStat;
+      // Guard against file edits occurring between streamhash and transcode:
+      // if stat changed between steps, leave pending so the next pass re-hashes cleanly.
+      if (finalStat.mtimeMs !== hashedStat.mtimeMs || finalStat.size !== hashedStat.size) {
         store.cloudSync.upsertAudioState({
           trackPersistentId: track.persistent_id,
-          status: err instanceof SourceFileChangedError ? "pending" : "error",
+          status: "pending",
           sourceAudioHash: prevState?.source_audio_hash ?? null,
           audioVersion: prevState?.audio_version ?? null,
           checkedMtimeMs: prevState?.checked_mtime_ms ?? null,
           checkedSize: prevState?.checked_size ?? null,
           cloudBytes: prevState?.cloud_bytes ?? null,
           lastSyncedAt: prevState?.last_synced_at ?? null,
-          errorMessage: message,
-          attempts: prevAttempts + 1,
-        });
-        audioErrors += 1;
-        onProgress?.();
-        return;
-      } finally {
-        ffmpegSem.release();
-      }
-
-      // If audio payload is identical to what's already synced in R2, just update stat markers
-      if (
-        prevState?.status === "synced" &&
-        prevState.audio_version !== null &&
-        prevState.source_audio_hash === streamHash
-      ) {
-        store.cloudSync.upsertAudioState({
-          trackPersistentId: track.persistent_id,
-          status: "synced",
-          sourceAudioHash: streamHash,
-          audioVersion: prevState.audio_version,
-          checkedMtimeMs: hashedStat.mtimeMs,
-          checkedSize: hashedStat.size,
-          cloudBytes: prevState.cloud_bytes,
-          lastSyncedAt: prevState.last_synced_at ?? now,
-          errorMessage: null,
+          errorMessage: "Source file changed between hash and encode; retrying on next sync",
           attempts: prevAttempts,
         });
-        audioHashMatched += 1;
         onProgress?.();
         return;
       }
-
-      // Step 2: Transcode to 192 kbps AAC-LC faststart M4A under FFmpeg semaphore
-      const audioVersion = crypto.randomBytes(8).toString("hex");
-      const outPath = path.join(tempDir, `${track.persistent_id}-${audioVersion}.m4a`);
-      let transcodedBytes: Uint8Array;
-      let finalStat: { mtimeMs: number; size: number };
-
-      await ffmpegSem.acquire();
-      try {
-        if (signal?.aborted) {
-          return;
-        }
-        const encoded = await transcodeToCloudAac(track.location, outPath, signal);
-        finalStat = encoded.sourceStat;
-        transcodedBytes = readFileSync(outPath);
-      } catch (err) {
-        if (signal?.aborted) {
-          return;
-        }
-        const message = err instanceof Error ? err.message : String(err);
-        store.cloudSync.upsertAudioState({
-          trackPersistentId: track.persistent_id,
-          status: err instanceof SourceFileChangedError ? "pending" : "error",
-          sourceAudioHash: prevState?.source_audio_hash ?? null,
-          audioVersion: prevState?.audio_version ?? null,
-          checkedMtimeMs: prevState?.checked_mtime_ms ?? null,
-          checkedSize: prevState?.checked_size ?? null,
-          cloudBytes: prevState?.cloud_bytes ?? null,
-          lastSyncedAt: prevState?.last_synced_at ?? null,
-          errorMessage: message,
-          attempts: prevAttempts + 1,
-        });
-        audioErrors += 1;
-        onProgress?.();
+      transcodedBytes = readFileSync(outPath);
+    } catch (err) {
+      if (signal?.aborted) {
         return;
-      } finally {
-        ffmpegSem.release();
-        try {
-          unlinkSync(outPath);
-        } catch {
-          // ignore
-        }
       }
-
-      // Step 3: Upload to Worker R2 under Upload semaphore
-      await uploadSem.acquire();
+      const message = err instanceof Error ? err.message : String(err);
+      store.cloudSync.upsertAudioState({
+        trackPersistentId: track.persistent_id,
+        status: err instanceof SourceFileChangedError ? "pending" : "error",
+        sourceAudioHash: prevState?.source_audio_hash ?? null,
+        audioVersion: prevState?.audio_version ?? null,
+        checkedMtimeMs: prevState?.checked_mtime_ms ?? null,
+        checkedSize: prevState?.checked_size ?? null,
+        cloudBytes: prevState?.cloud_bytes ?? null,
+        lastSyncedAt: prevState?.last_synced_at ?? null,
+        errorMessage: message,
+        attempts: prevAttempts + 1,
+      });
+      audioErrors += 1;
+      onProgress?.();
+      return;
+    } finally {
       try {
-        if (signal?.aborted) {
-          return;
-        }
-        await client.putAudio(track.persistent_id, audioVersion, transcodedBytes, signal);
-        const syncedAt = new Date().toISOString();
+        unlinkSync(outPath);
+      } catch {
+        // ignore
+      }
+    }
 
-        // Worker PUT /v1/media/audio/:persistentId/:audioVersion updates D1 audio_version + server_rev directly
-        store.cloudSync.upsertAudioState({
-          trackPersistentId: track.persistent_id,
-          status: "synced",
-          sourceAudioHash: streamHash,
-          audioVersion,
-          checkedMtimeMs: finalStat.mtimeMs,
-          checkedSize: finalStat.size,
-          cloudBytes: transcodedBytes.byteLength,
-          lastSyncedAt: syncedAt,
-          errorMessage: null,
-          attempts: prevAttempts + 1,
-        });
-        audioUploaded += 1;
-        onProgress?.();
-      } catch (err) {
+    // Spec §5.1: audioVersion is first 16 lowercase hex chars of the encoded M4A's SHA-256
+    const audioVersion = crypto
+      .createHash("sha256")
+      .update(transcodedBytes)
+      .digest("hex")
+      .slice(0, 16);
+
+    // Step 3: Upload to Worker R2 and persist state before this worker pulls the next track
+    await uploadSem.acquire();
+    try {
+      if (signal?.aborted) {
+        return;
+      }
+      await client.putAudio(track.persistent_id, audioVersion, transcodedBytes, signal);
+      const syncedAt = new Date().toISOString();
+
+      // Worker PUT /v1/media/audio/:persistentId/:audioVersion updates D1 audio_version + server_rev directly
+      store.cloudSync.upsertAudioState({
+        trackPersistentId: track.persistent_id,
+        status: "synced",
+        sourceAudioHash: streamHash,
+        audioVersion,
+        checkedMtimeMs: finalStat.mtimeMs,
+        checkedSize: finalStat.size,
+        cloudBytes: transcodedBytes.byteLength,
+        lastSyncedAt: syncedAt,
+        errorMessage: null,
+        attempts: prevAttempts + 1,
+      });
+      audioUploaded += 1;
+      onProgress?.();
+    } catch (err) {
+      if (signal?.aborted) {
+        return;
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      store.cloudSync.upsertAudioState({
+        trackPersistentId: track.persistent_id,
+        status: "error",
+        sourceAudioHash: prevState?.source_audio_hash ?? null,
+        audioVersion: prevState?.audio_version ?? null,
+        checkedMtimeMs: prevState?.checked_mtime_ms ?? null,
+        checkedSize: prevState?.checked_size ?? null,
+        cloudBytes: prevState?.cloud_bytes ?? null,
+        lastSyncedAt: prevState?.last_synced_at ?? null,
+        errorMessage: message,
+        attempts: prevAttempts + 1,
+      });
+      audioErrors += 1;
+      onProgress?.();
+    } finally {
+      uploadSem.release();
+    }
+  };
+
+  // Run a small worker pool that processes each track end-to-end (hash → encode → upload → persist)
+  // before starting the next track, bounding memory and saving progress incrementally.
+  const workerCount = Math.min(maxWorkers, activeTracks.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      for (;;) {
         if (signal?.aborted) {
           return;
         }
-        const message = err instanceof Error ? err.message : String(err);
-        store.cloudSync.upsertAudioState({
-          trackPersistentId: track.persistent_id,
-          status: "error",
-          sourceAudioHash: prevState?.source_audio_hash ?? null,
-          audioVersion: prevState?.audio_version ?? null,
-          checkedMtimeMs: prevState?.checked_mtime_ms ?? null,
-          checkedSize: prevState?.checked_size ?? null,
-          cloudBytes: prevState?.cloud_bytes ?? null,
-          lastSyncedAt: prevState?.last_synced_at ?? null,
-          errorMessage: message,
-          attempts: prevAttempts + 1,
-        });
-        audioErrors += 1;
-        onProgress?.();
-      } finally {
-        uploadSem.release();
+        const index = nextTrackIndex;
+        if (index >= activeTracks.length) {
+          return;
+        }
+        nextTrackIndex += 1;
+        await processTrack(activeTracks[index]);
       }
     }),
   );

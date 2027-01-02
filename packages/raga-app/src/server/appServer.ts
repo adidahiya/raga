@@ -56,6 +56,23 @@ function resolveUserDataDir(): string {
   return process.env.RAGA_USER_DATA_DIR ?? path.join(os.homedir(), ".raga-app");
 }
 
+const CLOUD_SYNC_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes per Spec §6
+
+let cloudSyncIntervalTimer: ReturnType<typeof setInterval> | undefined;
+
+function triggerBackgroundCloudSyncIfConfigured(): void {
+  if (cloudSyncController === undefined) {
+    return;
+  }
+  const status = cloudSyncController.getStatus();
+  if (!status.enabled || cloudSyncController.createClient() === null) {
+    return;
+  }
+  void cloudSyncController.syncNow().catch((err: unknown) => {
+    log.warn(`Background cloud sync failed: ${(err as Error).message}`);
+  });
+}
+
 export function initAppServer() {
   const sqliteVersion = verifyNodeSqliteBoot();
   log.info(`node:sqlite boot smoke passed (SQLite ${sqliteVersion})`);
@@ -83,7 +100,10 @@ export function initAppServer() {
           onTrackCommitted: (trackId) => {
             rpcRouter?.emitTracksUpserted([trackId]);
           },
-        }).then(() => watcherManager?.enqueueReconcileForVolumes(transitionedOnline));
+        }).then(() => {
+          void watcherManager?.enqueueReconcileForVolumes(transitionedOnline);
+          triggerBackgroundCloudSyncIfConfigured();
+        });
       }
     },
   });
@@ -108,6 +128,7 @@ export function initAppServer() {
           process.parentPort.postMessage({ channel, data });
         });
       }
+      triggerBackgroundCloudSyncIfConfigured();
     },
   });
   watcherManager.syncAllWatchers();
@@ -144,6 +165,22 @@ export function initAppServer() {
     },
   });
 
+  // Periodic 5-minute background cloud sync timer (Spec §6)
+  cloudSyncIntervalTimer = setInterval(() => {
+    triggerBackgroundCloudSyncIfConfigured();
+  }, CLOUD_SYNC_INTERVAL_MS);
+  cloudSyncIntervalTimer.unref();
+
+  const stopCloudSyncTimer = () => {
+    if (cloudSyncIntervalTimer !== undefined) {
+      clearInterval(cloudSyncIntervalTimer);
+      cloudSyncIntervalTimer = undefined;
+    }
+  };
+  process.once("beforeExit", stopCloudSyncTimer);
+  process.once("SIGINT", stopCloudSyncTimer);
+  process.once("SIGTERM", stopCloudSyncTimer);
+
   const cloudAudioCache = new CloudAudioCache({
     cacheDir: path.join(userDataDir, "cloud-audio-cache"),
   });
@@ -176,6 +213,9 @@ export function initAppServer() {
     if ((event.channel as string) === INTERNAL_CLOUD_TOKEN_UPDATED) {
       const payload = event.data as { token?: string | null } | undefined;
       cloudSyncController?.setApiToken(payload?.token ?? null);
+      if (typeof payload?.token === "string" && payload.token.trim().length > 0) {
+        triggerBackgroundCloudSyncIfConfigured();
+      }
       return;
     }
 
