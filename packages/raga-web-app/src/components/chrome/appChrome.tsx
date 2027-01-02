@@ -3,6 +3,7 @@ import classNames from "classnames";
 
 import { useHasNativeLibrary } from "../../hooks/useHasNativeLibrary";
 import { appStore } from "../../store/appStore";
+import { CloudSyncStatusPill } from "../settings/cloudSyncSettingsSection";
 import UserSettingsDropdown from "../settings/userSettingsDropdown";
 import styles from "./appChrome.module.scss";
 import LibraryControls from "./libraryControls";
@@ -37,6 +38,7 @@ export default function AppChrome() {
         {isLibraryLoaded && <WorkspaceModeControl />}
       </div>
       <div className={classNames("flex items-center gap-2 px-2 py-1", styles.appChromeGroup)}>
+        <CloudSyncStatusPill />
         <LibraryControls />
         <Separator orientation="vertical" className="h-4" />
         <UserSettingsDropdown />

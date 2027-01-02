@@ -27,6 +27,8 @@ import { serializeError } from "serialize-error";
 
 import { INTERNAL_CLOUD_TOKEN_UPDATED } from "../common/cloudTokenStore";
 import { type AudioFilesServer, startAudioFilesServer } from "./audioFilesServer";
+import { CloudAudioCache } from "./cloud/cloudAudioCache";
+import { uploadPendingCloudMedia } from "./cloud/cloudAudioUploader";
 import { CloudSyncController } from "./cloud/cloudSyncController";
 import { log } from "./common/serverLogger";
 import { verifyNodeSqliteBoot } from "./db/adapter";
@@ -125,6 +127,25 @@ export function initAppServer() {
   cloudSyncController = new CloudSyncController({
     store: libraryStore,
     emitPush,
+    onAfterMetadataSync: async (client, signal) => {
+      if (libraryStore === undefined || volumeStatusMonitor === undefined) {
+        return;
+      }
+      await uploadPendingCloudMedia({
+        store: libraryStore,
+        volumeStatus: volumeStatusMonitor,
+        client,
+        artworkDir,
+        onProgress: () => {
+          cloudSyncController?.emitStatus();
+        },
+        signal,
+      });
+    },
+  });
+
+  const cloudAudioCache = new CloudAudioCache({
+    cacheDir: path.join(userDataDir, "cloud-audio-cache"),
   });
 
   rpcRouter = new UtilityRpcRouter({
@@ -144,6 +165,8 @@ export function initAppServer() {
       store: libraryStore,
       volumeStatus: volumeStatusMonitor,
       artworkDir,
+      cloudAudioCache,
+      getCloudSyncClient: () => cloudSyncController?.createClient() ?? null,
     });
   });
 
