@@ -27,6 +27,8 @@ import { serializeError } from "serialize-error";
 
 import { INTERNAL_CLOUD_TOKEN_UPDATED } from "../common/cloudTokenStore";
 import { type AudioFilesServer, startAudioFilesServer } from "./audioFilesServer";
+import { CloudAudioCache } from "./cloud/cloudAudioCache";
+import { uploadPendingCloudMedia } from "./cloud/cloudAudioUploader";
 import { CloudSyncController } from "./cloud/cloudSyncController";
 import { log } from "./common/serverLogger";
 import { verifyNodeSqliteBoot } from "./db/adapter";
@@ -52,6 +54,23 @@ let rpcRouter: UtilityRpcRouter | undefined;
 
 function resolveUserDataDir(): string {
   return process.env.RAGA_USER_DATA_DIR ?? path.join(os.homedir(), ".raga-app");
+}
+
+const CLOUD_SYNC_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes per Spec §6
+
+let cloudSyncIntervalTimer: ReturnType<typeof setInterval> | undefined;
+
+function triggerBackgroundCloudSyncIfConfigured(): void {
+  if (cloudSyncController === undefined) {
+    return;
+  }
+  const status = cloudSyncController.getStatus();
+  if (!status.enabled || cloudSyncController.createClient() === null) {
+    return;
+  }
+  void cloudSyncController.syncNow().catch((err: unknown) => {
+    log.warn(`Background cloud sync failed: ${(err as Error).message}`);
+  });
 }
 
 export function initAppServer() {
@@ -81,7 +100,10 @@ export function initAppServer() {
           onTrackCommitted: (trackId) => {
             rpcRouter?.emitTracksUpserted([trackId]);
           },
-        }).then(() => watcherManager?.enqueueReconcileForVolumes(transitionedOnline));
+        }).then(() => {
+          void watcherManager?.enqueueReconcileForVolumes(transitionedOnline);
+          triggerBackgroundCloudSyncIfConfigured();
+        });
       }
     },
   });
@@ -106,6 +128,7 @@ export function initAppServer() {
           process.parentPort.postMessage({ channel, data });
         });
       }
+      triggerBackgroundCloudSyncIfConfigured();
     },
   });
   watcherManager.syncAllWatchers();
@@ -125,6 +148,41 @@ export function initAppServer() {
   cloudSyncController = new CloudSyncController({
     store: libraryStore,
     emitPush,
+    onAfterMetadataSync: async (client, signal) => {
+      if (libraryStore === undefined || volumeStatusMonitor === undefined) {
+        return;
+      }
+      await uploadPendingCloudMedia({
+        store: libraryStore,
+        volumeStatus: volumeStatusMonitor,
+        client,
+        artworkDir,
+        onProgress: () => {
+          cloudSyncController?.emitStatus();
+        },
+        signal,
+      });
+    },
+  });
+
+  // Periodic 5-minute background cloud sync timer (Spec §6)
+  cloudSyncIntervalTimer = setInterval(() => {
+    triggerBackgroundCloudSyncIfConfigured();
+  }, CLOUD_SYNC_INTERVAL_MS);
+  cloudSyncIntervalTimer.unref();
+
+  const stopCloudSyncTimer = () => {
+    if (cloudSyncIntervalTimer !== undefined) {
+      clearInterval(cloudSyncIntervalTimer);
+      cloudSyncIntervalTimer = undefined;
+    }
+  };
+  process.once("beforeExit", stopCloudSyncTimer);
+  process.once("SIGINT", stopCloudSyncTimer);
+  process.once("SIGTERM", stopCloudSyncTimer);
+
+  const cloudAudioCache = new CloudAudioCache({
+    cacheDir: path.join(userDataDir, "cloud-audio-cache"),
   });
 
   rpcRouter = new UtilityRpcRouter({
@@ -144,6 +202,8 @@ export function initAppServer() {
       store: libraryStore,
       volumeStatus: volumeStatusMonitor,
       artworkDir,
+      cloudAudioCache,
+      getCloudSyncClient: () => cloudSyncController?.createClient() ?? null,
     });
   });
 
@@ -153,6 +213,9 @@ export function initAppServer() {
     if ((event.channel as string) === INTERNAL_CLOUD_TOKEN_UPDATED) {
       const payload = event.data as { token?: string | null } | undefined;
       cloudSyncController?.setApiToken(payload?.token ?? null);
+      if (typeof payload?.token === "string" && payload.token.trim().length > 0) {
+        triggerBackgroundCloudSyncIfConfigured();
+      }
       return;
     }
 

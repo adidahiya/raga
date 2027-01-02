@@ -80,6 +80,35 @@ class MockLibraryBackend {
   private wantlistSyncStatus: WantlistSyncStatus;
   private wantlistCandidates: WantlistMatchCandidate[];
   private wantlistRejectedKeys = new Set<string>();
+  private cloudSyncState = {
+    enabled: false,
+    configured: false,
+    workerBaseUrl: "",
+    isSyncing: false,
+    syncedCount: 0,
+    pendingCount: 0,
+    errorCount: 0,
+    outboxPendingCount: 0,
+    lastSyncAt: null as string | null,
+    lastError: null as string | null,
+  };
+  private cloudTokenConfigured = false;
+
+  setCloudTokenConfigured(configured: boolean): void {
+    this.cloudTokenConfigured = configured;
+    this.cloudSyncState.configured =
+      this.cloudSyncState.workerBaseUrl.trim().length > 0 && configured;
+    this.emitPush(ServerEventChannel.CLOUD_SYNC_STATUS_CHANGED, {
+      ...this.cloudSyncState,
+      pendingCount: this.cloudSyncState.enabled
+        ? Math.max(0, this.tracks.length - this.cloudSyncState.syncedCount)
+        : 0,
+    });
+  }
+
+  isCloudTokenConfigured(): boolean {
+    return this.cloudTokenConfigured;
+  }
   private nextWantlistId = 200;
   private readonly emitPush: <C extends ServerEventChannel>(
     channel: C,
@@ -930,6 +959,51 @@ class MockLibraryBackend {
       case UtilityRpcChannel.WANTLIST_PLAY_IN_APPLE_MUSIC:
         return Promise.resolve({ played: true } as unknown as UtilityRpcResponseMap[C]);
 
+      case UtilityRpcChannel.CLOUD_GET_STATUS:
+        return Promise.resolve({
+          ...this.cloudSyncState,
+          configured:
+            this.cloudSyncState.workerBaseUrl.trim().length > 0 && this.cloudTokenConfigured,
+          pendingCount: this.cloudSyncState.enabled
+            ? Math.max(0, this.tracks.length - this.cloudSyncState.syncedCount)
+            : 0,
+        } as unknown as UtilityRpcResponseMap[C]);
+
+      case UtilityRpcChannel.CLOUD_UPDATE_CONFIG: {
+        const req = payload as UtilityRpcRequestMap[typeof UtilityRpcChannel.CLOUD_UPDATE_CONFIG];
+        if (req.enabled !== undefined) {
+          this.cloudSyncState.enabled = req.enabled;
+        }
+        if (req.workerBaseUrl !== undefined) {
+          this.cloudSyncState.workerBaseUrl = req.workerBaseUrl.trim().replace(/\/+$/, "");
+        }
+        this.cloudSyncState.configured =
+          this.cloudSyncState.workerBaseUrl.length > 0 && this.cloudTokenConfigured;
+        const snapshot = {
+          ...this.cloudSyncState,
+          pendingCount: this.cloudSyncState.enabled
+            ? Math.max(0, this.tracks.length - this.cloudSyncState.syncedCount)
+            : 0,
+        };
+        this.emitPush(ServerEventChannel.CLOUD_SYNC_STATUS_CHANGED, snapshot);
+        return Promise.resolve(snapshot as unknown as UtilityRpcResponseMap[C]);
+      }
+
+      case UtilityRpcChannel.CLOUD_SYNC_NOW: {
+        const activeCount = this.tracks.length;
+        this.cloudSyncState.syncedCount = activeCount;
+        this.cloudSyncState.pendingCount = 0;
+        this.cloudSyncState.outboxPendingCount = 0;
+        this.cloudSyncState.lastSyncAt = new Date().toISOString();
+        this.cloudSyncState.lastError = null;
+        const snapshot = {
+          ...this.cloudSyncState,
+          configured: this.cloudSyncState.workerBaseUrl.length > 0 && this.cloudTokenConfigured,
+        };
+        this.emitPush(ServerEventChannel.CLOUD_SYNC_STATUS_CHANGED, snapshot);
+        return Promise.resolve(snapshot as unknown as UtilityRpcResponseMap[C]);
+      }
+
       default:
         return Promise.reject(new Error(`[WebApi] Unhandled RPC channel: ${channel}`));
     }
@@ -983,6 +1057,17 @@ class WebApi implements WebContextBridgeApi {
     if (channel === MainInvokeChannel.SHELL_REVEAL_FILES) {
       const filepaths = (payload as { filepaths?: string[] } | undefined)?.filepaths ?? [];
       return Promise.resolve({ revealed: filepaths.length } as TRes);
+    }
+    if (channel === MainInvokeChannel.CLOUD_SET_API_TOKEN) {
+      this.backend.setCloudTokenConfigured(true);
+      return Promise.resolve({ configured: true } as TRes);
+    }
+    if (channel === MainInvokeChannel.CLOUD_CLEAR_API_TOKEN) {
+      this.backend.setCloudTokenConfigured(false);
+      return Promise.resolve({ configured: false } as TRes);
+    }
+    if (channel === MainInvokeChannel.CLOUD_GET_TOKEN_STATUS) {
+      return Promise.resolve({ configured: this.backend.isCloudTokenConfigured() } as TRes);
     }
     log.warn({ channel }, `[WebApi] invokeMain called with channel: ${channel}`);
     return Promise.resolve(null as TRes);

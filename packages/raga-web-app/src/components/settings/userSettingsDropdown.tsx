@@ -14,6 +14,7 @@ import { IoCheckmark, IoChevronDown, IoClose, IoSettingsOutline } from "react-ic
 
 import { appStore } from "../../store/appStore";
 import type { UserThemePreference } from "../../store/slices/userSettingsSlice";
+import { CloudSyncSettingsSection } from "./cloudSyncSettingsSection";
 
 const EMAIL_VALIDATION_REGEX = /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,4}$/i;
 
@@ -39,6 +40,10 @@ export default function UserSettingsDropdown() {
           <Separator orientation="horizontal" />
           <div className="px-3.5 py-3">
             <TrackTableArtFormGroup />
+          </div>
+          <Separator orientation="horizontal" />
+          <div className="px-3.5 py-3">
+            <CloudSyncSettingsSection />
           </div>
         </div>
       </PopoverContent>

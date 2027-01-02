@@ -19,6 +19,8 @@ import { withTimeout } from "../common/asyncUtils";
 import { DEFAULT_AUDIO_FILES_SERVER_PORT } from "../common/constants";
 import { ServerErrors } from "../common/errorMessages";
 import { type ResolvedTrackArtwork, resolveOrExtractTrackArtwork } from "./artwork/artworkPipeline";
+import type { CloudAudioCache } from "./cloud/cloudAudioCache";
+import type { CloudSyncClient } from "./cloud/cloudSyncClient";
 import ffmpeg from "./common/ffmpeg";
 import { log } from "./common/serverLogger";
 import type { NativeLibraryStore } from "./db/libraryStore";
@@ -57,6 +59,10 @@ export interface AudioFilesServerOptions {
   temporaryOutputDir?: string;
   /** Optional MP3 transcode callback keyed by `${trackId}-${fileMtimeMs}` */
   transcodeToMp3?: (options: { inputFilepath: string; cacheKey: string }) => Promise<string>;
+  /** Optional versioned LRU cache for SSD-less cloud audio fallback playback */
+  cloudAudioCache?: CloudAudioCache;
+  /** Optional factory returning the active CloudSyncClient when Cloud Sync is configured */
+  getCloudSyncClient?: () => CloudSyncClient | null;
   onReady?: (startedInfo: AudioFilesServerStartedEventPayload) => void;
   onError?: (error: Error) => void;
 }
@@ -235,6 +241,69 @@ function initServerApp(
 ): App {
   const app = new App();
   const inFlightTranscodes = new Map<string, Promise<string>>();
+  const inFlightCloudDownloads = new Map<string, Promise<string>>();
+
+  function tryServeFromCloudFallback(
+    req: Request,
+    res: Response,
+    persistentId: string,
+    fallbackStatus: number,
+    fallbackMessage: string,
+  ): boolean {
+    if (options.store === undefined || options.cloudAudioCache === undefined) {
+      return false;
+    }
+    const audioState = options.store.cloudSync.getAudioState(persistentId);
+    if (audioState?.status !== "synced" || audioState.audio_version === null) {
+      return false;
+    }
+
+    const audioVersion = audioState.audio_version;
+    const cachedPath = options.cloudAudioCache.get(persistentId, audioVersion);
+    if (cachedPath !== null) {
+      res.setHeader("X-Raga-Audio-Source", "cloud-cache");
+      streamFileWithRange(req, res, cachedPath, "audio/mp4");
+      return true;
+    }
+
+    const client = options.getCloudSyncClient?.() ?? null;
+    if (client === null) {
+      return false;
+    }
+
+    const cacheKey = `${persistentId}-${audioVersion}`;
+    const cache = options.cloudAudioCache;
+    let pending = inFlightCloudDownloads.get(cacheKey);
+    if (pending === undefined) {
+      pending = client
+        .fetchAudio(persistentId, audioVersion)
+        .then(async (upstream) => {
+          if (!upstream.ok) {
+            throw new Error(`Cloud R2 fetch failed with status ${String(upstream.status)}`);
+          }
+          const bytes = new Uint8Array(await upstream.arrayBuffer());
+          return cache.put(persistentId, audioVersion, bytes);
+        })
+        .finally(() => {
+          inFlightCloudDownloads.delete(cacheKey);
+        });
+      inFlightCloudDownloads.set(cacheKey, pending);
+    }
+
+    void pending
+      .then((downloadedPath) => {
+        res.setHeader("X-Raga-Audio-Source", "cloud-r2");
+        streamFileWithRange(req, res, downloadedPath, "audio/mp4");
+      })
+      .catch((err: unknown) => {
+        log.warn(
+          `Cloud audio fallback failed for ${persistentId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        res.status(fallbackStatus).send(fallbackMessage);
+      });
+
+    return true;
+  }
   const inFlightArtwork = new Map<string, Promise<ResolvedTrackArtwork | null>>();
   const noArtworkKeys = new Set<string>();
 
@@ -282,11 +351,33 @@ function initServerApp(
       options.volumeStatus !== undefined &&
       !options.volumeStatus.isVolumeOnline(track.volume_path)
     ) {
+      if (
+        tryServeFromCloudFallback(
+          req,
+          res,
+          track.persistent_id,
+          409,
+          `Volume offline: ${track.volume_path}`,
+        )
+      ) {
+        return;
+      }
       res.status(409).send(`Volume offline: ${track.volume_path}`);
       return;
     }
 
     if (!existsSync(track.location)) {
+      if (
+        tryServeFromCloudFallback(
+          req,
+          res,
+          track.persistent_id,
+          404,
+          "Audio file not found on disk",
+        )
+      ) {
+        return;
+      }
       res.status(404).send("Audio file not found on disk");
       return;
     }
