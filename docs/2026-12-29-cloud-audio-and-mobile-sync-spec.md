@@ -1,7 +1,7 @@
 # Raga Cloud Audio & Mobile Sync — System Design & Technical Spec
 
 **Date:** 2026-12-29
-**Status:** Draft Ready for Review (Revised per PR #522 Review)
+**Status:** Draft Ready for Review (Revised per PR #522 Round 1 & Round 2 Reviews)
 **Prerequisite Specs:**
 
 - [Raga as a Swinsian Replacement — Product Design Doc & Roadmap](./2026-12-12-swinsian-replacement-design.md)
@@ -20,7 +20,7 @@ Today's workarounds are either hauling the external SSD and MacBook everywhere, 
 
 ### Primary Goal (One Integrated Activity)
 
-The primary goal is a **mobile experience for listening to DJ crates away from the desk, and rating and organizing tracks while listening**. Listening and organizing are one continuous workflow, not two separate use cases: hearing a track on a walk or flight is the exact moment you want to give it 4 stars, drop it into a gig crate, or jot a quick genre/energy note that flows back into `raga.db` and your Rekordbox export.
+The primary goal is a **mobile experience for listening to DJ crates away from the desk, and rating and organizing tracks while listening**. Listening and organizing are one continuous workflow, not two separate use cases: hearing a track on a walk or flight is the exact moment you want to give it 4 stars, create or drop it into a gig crate, or jot a quick genre/energy note that flows back into `raga.db` and your Rekordbox export.
 
 Secondary goal (nearly free on the same infrastructure): **SSD-less playback on Raga Desktop** so opening the MacBook on the couch or on a trip plays synced tracks transparently without plugging in the external drive.
 
@@ -41,13 +41,13 @@ The parent Swinsian replacement design doc (`docs/2026-12-12-swinsian-replacemen
 
 We will ship in two tightly linked milestones:
 
-1. **Read-only listening first** (desktop Cloud Audio upload + SSD-less desktop playback + iOS browsing, streaming, and offline playlist downloads) — putting the app in your pocket quickly while locking in the durable foundations (`persistent_id` keying, versioned audio keys, `server_rev` paging, delete sync, and the fixed tag-flush guard).
-2. **Rating & organizing immediately after** (mobile triage edits, unified outbox, and field-level/playlist conflict rules) — completing the core DJ workflow.
+1. **Read-only listening first** (desktop Cloud Audio upload + single-path outbox with desktop as sole writer + SSD-less desktop playback + iOS browsing, streaming, and offline playlist downloads) — putting the app in your pocket quickly while locking in every durable foundation (`persistent_id` + `audio_version` keys, streamhash fingerprinting, composite `server_rev` paging, delete/Replace sync, and stateless R2 cleanup).
+2. **Rating & organizing immediately after** (mobile edits, offline crate creation, pull-into-`raga.db` path, and conflict rules) — completing the core DJ workflow on the exact same write path.
 
 **How we'll know it worked:**
 
-- You can grab your iPhone before a flight or commute, download a gig crate in one tap, and listen to and organize tracks without touching your laptop or SSD.
-- When you next open Raga Desktop and plug in the HFS+ SSD, every rating, tag, and playlist membership change made on your phone is already reflected in `raga.db` and flushes cleanly into your lossless master files for Rekordbox export without re-uploading audio to the cloud.
+- You can grab your iPhone before a flight or commute, download a gig crate in one tap, listen, rate tracks, and create/fill a new crate offline without touching your laptop or SSD.
+- When you next open Raga Desktop and plug in the HFS+ SSD, every rating, tag, and playlist change made on your phone is already reflected in `raga.db` and flushes cleanly into your lossless master files for Rekordbox export without re-uploading audio to the cloud.
 
 ---
 
@@ -68,17 +68,17 @@ We will ship in two tightly linked milestones:
 │  Raga Desktop (macOS + External HFS+ SSD)                 │
 │  • Main Process: safeStorage token encryption (Keychain)  │
 │  • Utility Process: raga.db, WatcherManager, VolumeStatus │
-│  • CloudSyncService: FFmpeg → 192k M4A + R2/D1 sync       │
+│  • CloudSyncService: streamhash + 192k M4A + outbox sync  │
 │  • audioFilesServer: local SSD → fallback to R2 cache     │
 └─────────────────────────┬─────────────────────────────────┘
                           │ HTTPS (Bearer token)
                           ▼
 ┌───────────────────────────────────────────────────────────┐
 │  Cloudflare (Serverless, Single-User)                     │
-│  • Worker API: auth, delta sync, HTTP Range streaming     │
+│  • Worker API: auth, mutations, delta sync, Range stream  │
 │  • D1 (SQLite): tracks, playlists, monotonic server_rev   │
 │  • R2 ($0 egress): audio/, artwork/thumb/, artwork/full/  │
-│  • Cron Trigger: R2 orphan/superseded blob garbage collect│
+│  • Cron Trigger: stateless R2 orphan/superseded cleanup   │
 └─────────────────────────┬─────────────────────────────────┘
                           │ HTTPS (Bearer token)
                           ▼
@@ -92,23 +92,27 @@ We will ship in two tightly linked milestones:
 
 ### In Scope (v1 — Small Start)
 
-- **Milestone 1 (Read-only listening):**
-  - Background Cloud Audio transcode & upload worker in Raga Desktop (192 kbps M4A via bundled Apple Silicon FFmpeg + WebP artwork to R2).
-  - Serverless Cloudflare backend (Worker + D1 + R2 + GC cron) with one-way desktop push, composite `server_rev` delta pull, versioned audio keys, and delete propagation.
+- **Milestone 1 (Read-only listening on phone, desktop as sole writer):**
+  - Background Cloud Audio worker in Raga Desktop: `ffmpeg` streamhash fingerprinting, 192 kbps M4A encoding via bundled Apple Silicon FFmpeg, and R2 upload of versioned audio + WebP artwork.
+  - Serverless Cloudflare backend (Worker + D1 + R2 + daily stateless GC cron) with a **single incremental write path** (`cloud_outbox` → `POST /v1/sync/mutations`), one full-library reconcile endpoint (`POST /v1/sync/reconcile-full`) for initial seed and Swinsian Replace imports, and composite `server_rev` delta pull.
   - SSD-less desktop playback fallback in `audioFilesServer.ts` (transparently streams and LRU-caches versioned Cloud Audio when the SSD is offline).
   - iOS Companion App: browse `All Tracks`, `Recently Added`, manual `Playlists`/folders, **read-only materialized Smart Playlists**, instant local search, native background playback (Range streaming, scrubbing, lock-screen artwork, AirPods controls), and one-tap **Download Playlist** for offline flights.
-- **Milestone 2 (Rating & organizing):**
-  - Unified `cloud_outbox` + `POST /v1/sync/mutations` on both desktop and iOS with field-level LWW, additive play-count deltas, and op-based manual playlist membership.
-  - iOS Quick Triage sheet: **5-star rating**, **add/remove from manual playlists**, and quick edits to **Genre**, **Grouping**, and **Comments**.
+- **Milestone 2 (Rating & organizing on phone, two-way sync):**
+  - Mobile `pending_mutations` outbox using the same `POST /v1/sync/mutations` endpoint + desktop `cloud_pull` path into `raga.db`.
+  - Desktop + iOS `play_count` tracking (uniform play trigger + exact additive merge).
+  - iOS Quick Triage sheet: **5-star rating**, **add/remove from manual playlists**, **creating a new manual playlist/crate offline** (inside the Add to Playlist picker), and quick edits to **Genre**, **Grouping**, and **Comments**.
   - Clean round-trip back to SSD: mobile tag edits enter desktop `raga.db` with `tags_dirty = 1` + merged `tags_dirty_fields`, flushing to lossless files on reconnect without re-uploading audio.
 
-> **Settled choice on Smart Playlists (v1):** Smart Playlists are **synced read-only as materialized ordered track lists**. Raga Desktop evaluates smart playlists via its existing SQL compiler and pushes their `track_persistent_ids_json` to D1; the iOS app displays, plays, and downloads them just like manual playlists, while rule editing remains desktop-only in v1.
+> **Settled v1 choices:**
+>
+> - **Smart Playlists:** Synced **read-only** as materialized ordered track lists (`playlist_smart_materialize`). Raga Desktop evaluates smart playlists via its existing SQL compiler and pushes their ordered `track_persistent_ids_json`; iOS displays, plays, and downloads them like any other playlist.
+> - **Playlist rename & delete on iOS:** Explicitly **desktop-only in v1**; iOS supports creating new manual playlists/crates (inserted at top level on desktop) and adding/removing tracks.
 
 ### Explicitly Out of Scope (v1 — Deferred to v2+)
 
 - Uploading lossless `masters/` to R2 (bucket layout reserves `masters/` for future opt-in offsite backup).
 - Waveform peak precomputation (`waveforms/`) and interactive waveform scrubbing on iOS.
-- Smart Playlist rule editing on iOS.
+- Smart Playlist rule editing, playlist renaming, or playlist deletion on iOS.
 - CarPlay UI, Siri shortcuts, or iPad split-screen layout.
 - Discovery / Wantlist capture on iOS.
 - Multi-user accounts, sharing, or public streaming links.
@@ -139,11 +143,11 @@ raga-cloud/
 - `<audio_version>`: first 16 lowercase hex chars of the SHA-256 hash of the encoded M4A bytes (`/^[a-f0-9]{16}$/`).
 - `<artwork_hash>`: 32-char lowercase SHA-256 hex `tracks.artwork_hash` (`/^[a-f0-9]{32}$/`).
 
-**Why `audio_version` is mandatory:** When a MediaHuman Format Swap or file replacement uploads new audio for an existing `persistent_id`, the `audio_version` changes. Because the version is part of the R2 key, the desktop LRU cache filename (`{persistent_id}-{audio_version}.m4a`), and the iOS offline filename (`{persistent_id}-{audio_version}.m4a`):
+**Why `audio_version` is mandatory:** When a MediaHuman Format Swap or file replacement uploads new audio for an existing `persistent_id`, `audio_version` changes. Including it in the R2 key, desktop LRU cache filename (`{persistent_id}-{audio_version}.m4a`), and iOS offline filename (`{persistent_id}-{audio_version}.m4a`) guarantees:
 
 - Every R2 object is **genuinely immutable forever** (`Cache-Control: private, max-age=31536000, immutable`).
-- A resumed HTTP `Range` request can never mix bytes from two different versions of a track.
-- Desktop and iOS caches automatically invalidate on version change without stale-audio bugs, and the superseded `{old_version}.m4a` object is queued for R2 garbage collection (§4.5).
+- A resumed HTTP `Range` request can never mix bytes from two versions of a track.
+- Desktop and iOS caches automatically invalidate on version change, and superseded versions are reclaimed by the daily stateless R2 cleanup job (§4.5).
 
 ### 3.2 Cloud Audio Encoding Spec
 
@@ -178,7 +182,7 @@ Assuming ~10,000 mixed AIFF/FLAC/MP3 tracks (~500 GB on SSD, 5.5 min average dur
 
 ## 4. Data Model & Sync Protocol
 
-_Ties to Motivation (§1):_ A unified mutation outbox and field-level merge let you rate and organize tracks on your iPhone while away from your desk and trust that every edit merges cleanly with desktop changes and flushes to your SSD masters without losing work or re-uploading audio.
+_Ties to Motivation (§1):_ One unified mutation path, audio-stream fingerprinting, and stateless R2 cleanup remove whole classes of special cases so you can listen, rate, and organize crates on your iPhone and trust that every edit merges cleanly with desktop changes without losing work or re-uploading unchanged audio.
 
 ### 4.1 Raga Desktop SQLite Extension (Migration v4)
 
@@ -197,6 +201,7 @@ CREATE TABLE IF NOT EXISTS cloud_sync_config (
 --   last_cursor_type     ('' | 'track' | 'playlist')
 --   last_cursor_id       ('' | persistent_id)
 --   last_sync_at         (ISO-8601)
+--   initial_seed_done    ('0' | '1')
 --   replace_pending      ('0' | '1' — set after Swinsian Replace import)
 -- Note: Bearer token ciphertext is stored in cloud-token.enc via Electron safeStorage, NEVER in SQLite.
 
@@ -204,9 +209,10 @@ CREATE TABLE IF NOT EXISTS cloud_audio_state (
   track_persistent_id TEXT PRIMARY KEY,
   status TEXT NOT NULL DEFAULT 'pending'
     CHECK (status IN ('pending', 'uploading', 'synced', 'error')),
+  source_audio_hash TEXT,         -- SHA-256 of decoded/demuxed audio stream (excluding tags & artwork)
   audio_version TEXT,             -- 16-char SHA-256 hex of uploaded M4A
-  synced_audio_mtime_ms INTEGER,  -- Source mtime when M4A was encoded
-  synced_audio_size INTEGER,      -- Source file_size when M4A was encoded
+  checked_mtime_ms INTEGER,       -- Last truncated file_mtime_ms whose streamhash was verified
+  checked_size INTEGER,           -- Last file_size whose streamhash was verified
   cloud_bytes INTEGER,            -- Size of uploaded M4A in R2
   last_synced_at TEXT,
   error_message TEXT,
@@ -220,10 +226,13 @@ CREATE TABLE IF NOT EXISTS cloud_artwork_state (
   last_synced_at TEXT
 );
 
--- Unified desktop outbox (written in the SAME transaction as every local edit/delete)
+-- Single incremental write path for ALL desktop changes (written in the SAME transaction as each edit)
 CREATE TABLE IF NOT EXISTS cloud_outbox (
-  mutation_id TEXT PRIMARY KEY,   -- Client UUID (idempotent on Worker)
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, -- Strict FIFO ordering (e.g. playlist create before adds)
+  mutation_id TEXT NOT NULL UNIQUE,      -- Client UUID (idempotent on Worker)
   kind TEXT NOT NULL CHECK (kind IN (
+    'track_ingest',
+    'track_technical_update',
     'track_patch',
     'track_play_delta',
     'track_exclude',
@@ -232,30 +241,35 @@ CREATE TABLE IF NOT EXISTS cloud_outbox (
     'playlist_add_tracks',
     'playlist_remove_tracks',
     'playlist_reorder_tracks',
+    'playlist_smart_materialize',
     'playlist_delete'
   )),
   entity_persistent_id TEXT NOT NULL,
-  payload_json TEXT NOT NULL,     -- Typed mutation payload (includes field patch or track_persistent_ids)
-  base_server_rev INTEGER,        -- Required for playlist_reorder_tracks conflict detection
-  created_at TEXT NOT NULL        -- Client ISO-8601 timestamp (clamped server-side)
+  payload_json TEXT NOT NULL,
+  base_server_rev INTEGER,               -- Required for playlist_reorder_tracks conflict detection
+  created_at TEXT NOT NULL               -- Client ISO-8601 timestamp (clamped server-side)
 );
-
-CREATE INDEX IF NOT EXISTS idx_cloud_outbox_created ON cloud_outbox(created_at ASC);
 ```
 
-### 4.2 Critical Invariant: Tag-Flush Guard Without Hiding Real Audio Changes
+### 4.2 Audio Stream Fingerprinting (Replacing Fragile Timestamp Guards)
 
-When Raga Desktop writes tags back to a local audio file (`updateTrackTags` or `flushDirtyTagsForVolumes`), the file's `(file_size, file_mtime_ms)` changes on disk even though the audio payload is unchanged. However, naively advancing `synced_audio_mtime_ms` on every tag flush would **hide real audio changes** in two cases:
+Instead of maintaining special-case timestamp guards across `tagService`, `artworkPipeline`, `relinkTrackFile`, and `formatSwapService`, Raga fingerprints the **audio stream itself** (excluding all ID3/Vorbis/MP4 tags and embedded cover art) using FFmpeg's built-in `streamhash` muxer:
 
-1. **`formatSwapService.applyFormatSwaps`** sets `tags_dirty = 1` on the swapped track and immediately calls `flushDirtyTagsForVolumes`.
-2. **A file is replaced on disk while `tags_dirty = 1`**, because `reconcileScope` flushes dirty tags before walking the directory.
+```bash
+ffmpeg -v error -i <input_path> -map 0:a:0 -c copy -f streamhash -hash sha256 -
+```
 
-**Required Implementation Rules (Milestone 1):**
+How `(file_mtime_ms, file_size)` and `source_audio_hash` work together:
 
-1. **Update both `file_size` and `file_mtime_ms`:** Update `updateTrackTags` and `flushDirtyTagsForVolumes` in `packages/raga-app/src/server/tags/tagService.ts` to capture and persist **both** `stats.size` and `Math.round(stats.mtimeMs)` after writing tags (currently only `file_mtime_ms` is updated).
-2. **Strict pre-write stat match:** Immediately **before** calling `node-taglib-sharp` to write tags, `statSync(track.location)` to read `(preSize, preMtimeMs)`. Only if `cloud_audio_state.status === 'synced'` **AND** `preSize === synced_audio_size` **AND** `preMtimeMs === synced_audio_mtime_ms` may the post-write commit advance `cloud_audio_state.(synced_audio_size, synced_audio_mtime_ms)` to `(postSize, postMtimeMs)`. If the pre-write stat did not match (meaning the file on disk was already replaced before the flush), `cloud_audio_state` is left untouched (or marked `pending`), guaranteeing the new audio gets re-encoded and uploaded.
-3. **Explicit Format Swap invalidation:** Inside `formatSwapService.applyFormatSwaps`'s transaction (before `flushDirtyTagsForVolumes` runs), explicitly set `cloud_audio_state.status = 'pending'`, `synced_audio_mtime_ms = NULL`, `synced_audio_size = NULL` for `oldTrack.persistent_id` (and enqueue a `track_delete` outbox row for the hard-deleted `newTrack.persistent_id`).
-4. **Queue compares both size and mtime:** The Cloud Audio upload queue (§6.1) checks `synced_audio_mtime_ms IS NULL OR synced_audio_size IS NULL OR synced_audio_mtime_ms != file_mtime_ms OR synced_audio_size != file_size`.
+1. **Consistent `Math.trunc` mtime helper:** Introduce a shared `truncateMtimeMs(mtimeMs)` (`Math.trunc`) helper used across `reconcileScope`, `tagService`, `artworkPipeline`, and `importSwinsianXml`, and persist both `file_size` and `file_mtime_ms` after tag writes so unchanged files do not trigger needless re-hashing.
+2. **Stat change only means "check this file":** Whenever a track's `(file_mtime_ms, file_size)` differs from `cloud_audio_state.(checked_mtime_ms, checked_size)` (or `status !== 'synced'`), `CloudSyncService` runs `streamhash` on the source file.
+3. **Unchanged audio (tag edit, artwork replace, relink to identical file):** If `streamhash === source_audio_hash` and `status === 'synced'`, update `(checked_mtime_ms, checked_size)` in `cloud_audio_state` and **skip encoding and uploading**.
+4. **Changed audio (new track, Format Swap, file replacement, or Restore after R2 GC):** If `streamhash !== source_audio_hash` or `status !== 'synced'`:
+   - Capture `(preSize, preMtimeMs)` immediately before fingerprinting/encoding.
+   - Encode 192 kbps M4A and compute `audio_version` (first 16 hex chars of SHA-256 of the M4A).
+   - **Re-check `statSync(location)` after encoding:** if `(postSize, postMtimeMs)` no longer matches `(preSize, preMtimeMs)`, abort and re-queue so the stored `source_audio_hash` and uploaded M4A always correspond to the exact same file state.
+   - Upload `audio/{persistent_id}/{audio_version}.m4a` and commit `(source_audio_hash, audio_version, checked_mtime_ms, checked_size, status = 'synced')`.
+5. **Phase 1a Day-1 verification gate:** Verify `streamhash` behavior with the bundled `packages/raga-app/bin/ffmpeg-darwin-arm64` binary against real library MP3, AIFF, FLAC, and WAV files, and benchmark re-hashing latency after a large batch tag edit (e.g. 300 tracks).
 
 ### 4.3 Cloudflare D1 Schema (Control Plane)
 
@@ -269,8 +283,8 @@ CREATE TABLE sync_meta (
 CREATE TABLE cloud_tracks (
   persistent_id TEXT PRIMARY KEY,
   excluded INTEGER NOT NULL DEFAULT 0,
-  deleted INTEGER NOT NULL DEFAULT 0,        -- 1 for hard-deleted rows (e.g. merged Format Swap temp row)
-  audio_version TEXT,                        -- NULL until M4A is uploaded; 16-char SHA-256 hex
+  deleted INTEGER NOT NULL DEFAULT 0,
+  audio_version TEXT,                        -- NULL until M4A is uploaded (or after R2 GC clears it)
   cloud_audio_bytes INTEGER,
 
   -- Technical readout (desktop-authoritative)
@@ -324,43 +338,60 @@ CREATE TABLE applied_mutations (
   applied_at TEXT NOT NULL
 );
 
-CREATE TABLE r2_gc_queue (
+-- Minimal state for stateless R2 cleanup: records when an unreferenced key was first observed
+CREATE TABLE r2_unreferenced_since (
   r2_key TEXT PRIMARY KEY,
-  delete_after TEXT NOT NULL,   -- ISO-8601 (7 days for excluded tracks, 24h for superseded audio_version)
-  reason TEXT NOT NULL
+  first_unreferenced_at TEXT NOT NULL
 );
-
-CREATE INDEX idx_r2_gc_delete_after ON r2_gc_queue(delete_after);
 ```
 
-### 4.4 Unified Mutation Model, Conflict Rules & Anti-Looping
+### 4.4 Single Write Path, Conflict Rules & Anti-Looping
 
-To prevent desktop pushes from clobbering mobile edits, **both Raga Desktop and the iOS app send editable metadata and manual playlist membership changes through the exact same `POST /v1/sync/mutations` endpoint** (backed by `cloud_outbox` on desktop and `pending_mutations` on iOS):
+There is **one incremental write path** for all library changes (`cloud_outbox` / `pending_mutations` → `POST /v1/sync/mutations`), built in **Phase 1a** with desktop as the sole writer and extended to iOS writes in **Phase 2**. One separate full-library reconcile endpoint (`POST /v1/sync/reconcile-full`) handles initial library seed and Swinsian Replace imports.
 
-1. **Clear separation between `desktop-push` and `mutations`:**
-   - `POST /v1/sync/desktop-push` is strictly for **desktop-authoritative structural & ingest facts**: inserting newly ingested tracks (initial metadata seed only), updating technical audio properties (`format`, `bitrate`, `sample_rate`, `duration_ms`, `artwork_hash`), and pushing materialized Smart Playlist track lists. It **never** overwrites existing manual playlist `track_persistent_ids_json`, `play_count`, or any editable track field that already has a `field_updated_at` timestamp in D1.
-   - `POST /v1/sync/mutations` handles **all user edits from either device** (`track_patch`, `track_play_delta`, `track_exclude`, `track_delete`, `playlist_upsert_meta`, `playlist_add_tracks`, `playlist_remove_tracks`, `playlist_reorder_tracks`, `playlist_delete`).
-2. **Atomic D1 execution:** Every mutation in `POST /v1/sync/mutations` executes `INSERT INTO applied_mutations`, the row update, and the `sync_meta.server_rev` increment inside a **single D1 transaction/batch** (`env.DB.batch([...])` guarded by `NOT EXISTS` / `changes() = 1` semantics, or atomic batching per mutation) so a retried request can never drop an edit or double-count a play.
-3. **Field-level Last-Write-Wins + Server Clock Clamping:** For `track_patch`, the Worker clamps `effectiveTs = min(clientCreatedAt, serverNow)` so a device with a skewed future clock can never permanently win future edits. For each field in `patch`, D1 applies the value only if `effectiveTs >= existingFieldUpdatedAt[field]`. A BPM edit on Mac and a 5-star rating on iPhone merge cleanly regardless of sync order.
-4. **Play Count (Additive Deltas):** Both desktop and iOS emit `track_play_delta` (`+1`) into their outboxes. On pull, desktop sets `tracks.play_count = MAX(local.play_count, remote.play_count)` (accounting for any un-flushed local play deltas in `cloud_outbox`) so plays from neither device are ever lost.
-5. **Manual Playlists (Op-Based Membership + Stale Reorder Guard):**
-   - Both desktop and iOS emit `playlist_add_tracks` and `playlist_remove_tracks` (idempotent set operations preserving `UNIQUE(playlist_id, track_id)`).
-   - Desktop `playlist_reorder_tracks` carries `base_server_rev` (the playlist's last pulled `server_rev`). If `cloud_playlists.server_rev > base_server_rev`, the Worker returns `409 Conflict` with the current playlist state; desktop pulls, preserves any tracks added from mobile (appending them at the end), and retries cleanly.
-6. **Zero Echo Loops on Pull:** When Raga Desktop pulls changes from `GET /v1/sync`, it applies them via an internal `source: "cloud_pull"` write path that updates `raga.db` (and merges changed tag fields into `tracks.tags_dirty_fields` with `tags_dirty = 1`) **without** inserting rows into `cloud_outbox`.
+1. **All local operations queue all side effects in the same SQLite transaction:**
+   - **Track ingest (`reconcileScope`):** queues `track_ingest` (initial metadata + technical fields).
+   - **External-app tag edits (`reconcileScope`):** when re-reading a modified file from disk, diff the merged values against the current `tracks` row and queue a `track_patch` containing **only the fields that actually changed** (plus `track_technical_update` if technical properties/artwork changed).
+   - **User tag edits (`updateTrackTags`):** queues `track_patch` with the patched fields.
+   - **Duplicate merge (`mergeDuplicates`):** in the same transaction, queues `playlist_add_tracks` for every playlist membership copied onto `keepTrack`, a `track_patch` for `keepTrack`'s merged `rating` / `bpm`, a `track_play_delta` for the summed play-count delta added to `keepTrack`, and `track_exclude` for every dropped track.
+   - **Watched folder removal (`removeWatchedFolder` with `removeTracks: true`):** queues `track_exclude` for every bulk-excluded track in the same transaction.
+   - **Format Swap (`applyFormatSwaps`):** queues `track_technical_update` for `oldTrack`, `playlist_add_tracks` for any merged memberships, and `track_delete` for the hard-deleted `newTrack.persistent_id`. (Audio re-upload is handled automatically by `streamhash`.)
+   - **Playlist CRUD:** `playlists:create` / `update` queues `playlist_upsert_meta`; `addTracks` / `removeTracks` queues `playlist_add_tracks` / `playlist_remove_tracks`; `reorderTracks` queues `playlist_reorder_tracks` with `base_server_rev`; `delete` queues `playlist_delete` before hard-deleting the local row.
+   - **Smart playlists:** whenever evaluated counts/memberships change on desktop, queues `playlist_smart_materialize` with the ordered `track_persistent_ids`.
+2. **Atomic D1 execution:** Every mutation in `POST /v1/sync/mutations` executes `INSERT INTO applied_mutations`, the row update, and the `sync_meta.server_rev` increment inside a **single D1 transaction/batch** so a retried request can never drop an edit or double-count a play.
+3. **Field-level Last-Write-Wins + Server Clock Clamping:** For `track_patch`, the Worker clamps `effectiveTs = min(clientCreatedAt, serverNow)` so a device with a fast clock cannot permanently win future LWW comparisons. Each patched field applies only if `effectiveTs >= existingFieldUpdatedAt[field]`.
+4. **Play Counts (Uniform Trigger + Exact Merge):**
+   - **Desktop & iOS play trigger (Phase 2):** Add play-count tracking to Raga Desktop alongside iOS with one shared rule — playback crossing **50% of track duration or 30 seconds (whichever comes first), once per playback session** increments local `play_count` and queues `track_play_delta` (`+1`).
+   - **Exact pull merge:** Once initial `play_count` is seeded via full reconcile or `track_ingest`, pulling a `cloud_tracks` row sets **`local.play_count = remote.play_count + sum(unsent local track_play_delta for this track)`** (never `MAX(local, remote)`).
+5. **Manual Playlists & Offline Crate Creation on iOS (Phase 2):**
+   - Both desktop and iOS emit op-based `playlist_add_tracks` and `playlist_remove_tracks`.
+   - iOS creates new manual playlists offline by generating a random 16-char lowercase hex `persistent_id` locally and enqueueing `playlist_upsert_meta` (`kind: 'manual'`) before any dependent `playlist_add_tracks` in strict FIFO `seq` order. Desktop pull inserts new remote playlists into `raga.db` at the **top level** (`parent_id = NULL`, `origin = 'raga'`). Playlist rename and delete remain **desktop-only in v1**.
+   - Desktop `playlist_reorder_tracks` carries `base_server_rev`. If `cloud_playlists.server_rev > base_server_rev`, the Worker returns `409 Conflict` with the current playlist state; desktop pulls, preserves any mobile-added tracks (appending them at the end), and retries.
+6. **Flush-Before-Pull & Unsent Local Edit Protection (Both Devices):**
+   - Both desktop and iOS **always flush their outbox (`POST /v1/sync/mutations`) before calling `GET /v1/sync`**.
+   - If any outbox entries remain unsent during a pull (e.g. partial failure or an edit made mid-pull), the pull applier **skips overwriting any track field that has an unsent `track_patch` in the local outbox**, and **reapplies any unsent `playlist_add_tracks` / `playlist_remove_tracks` ops on top of the pulled playlist membership**.
+   - Desktop applies pulled changes through an internal `source: "cloud_pull"` write path that updates `raga.db` (merging changed tag fields into `tracks.tags_dirty_fields` with `tags_dirty = 1`) **without** inserting rows into `cloud_outbox`, preventing echo loops.
 
-### 4.5 Deletes, Swinsian "Replace" Imports & R2 Garbage Collection
+### 4.5 Swinsian "Replace" Imports & Stateless R2 Cleanup
 
-- **Playlist deletion:** `playlists:delete` writes a `playlist_delete` row into `cloud_outbox` inside the same SQLite transaction before hard-deleting the local playlist row.
-- **Track removal & duplicate merge:** `tracks:removeFromLibrary` (`excluded = 1`) and `duplicates:merge` write `track_exclude` into `cloud_outbox`. Restoring a track (`tracks:restoreToLibrary`) writes a `track_patch` with `excluded = 0` and cancels any pending `r2_gc_queue` entry for its audio key.
-- **Format Swap temp-row deletion:** `formatSwapService.applyFormatSwaps` writes `track_delete` for the hard-deleted `newTrack.persistent_id` into `cloud_outbox`.
-- **Swinsian "Replace" import (`mode: "replace"`):** Because a Replace import wipes `tracks` and `playlists` (and natively ingested tracks can get new `persistent_id`s), the importer sets `cloud_sync_config.replace_pending = '1'`. On the next sync, desktop pushes the newly imported catalog and calls `POST /v1/sync/reconcile-replace` with the complete set of active track & playlist `persistent_id`s. D1 marks any omitted tracks `deleted = 1` and omitted playlists `deleted = 1` (bumping `server_rev`) and enqueues their R2 keys into `r2_gc_queue`.
-- **R2 Cleanup Cron:** Whenever a track is marked `excluded = 1` (7-day grace period in case of Restore) or `deleted = 1` / superseded by a new `audio_version` (24-hour grace period for in-flight streams), the Worker inserts the old R2 key into `r2_gc_queue`. A daily Cloudflare Worker Cron Trigger (`0 4 * * *`) deletes expired keys from R2 via `env.R2_BUCKET.delete(keys)` and purges unreferenced `artwork/` hashes.
+- **Swinsian "Replace" import (`mode: "replace"`):**
+  1. When Cloud Sync is enabled, Raga Desktop **flushes its outbox and pulls/applies any pending phone changes before running the Replace import** (if offline, the pre-replace confirmation dialog explicitly warns that unpulled phone edits will be superseded).
+  2. Inside the Replace import transaction, Raga clears stale `cloud_outbox` rows referencing replaced track/playlist IDs and sets `cloud_sync_config.replace_pending = '1'`.
+  3. **Explicit winner rule:** Because Replace is a user-confirmed reset to the imported Swinsian XML snapshot, **the freshly imported desktop snapshot wins** for tracks and playlists present in both (resetting `field_updated_at` timestamps in D1 to the import timestamp). On the next sync, desktop calls `POST /v1/sync/reconcile-full` with the complete active catalog so D1 upserts the snapshot and marks absent tracks and playlists `deleted = 1` (bumping `server_rev`).
+- **Stateless R2 cleanup (Daily Cron Trigger `0 4 * * *`):**
+  1. List objects in R2 under `audio/` and `artwork/`.
+  2. Query the set of **actively referenced keys** from D1:
+     - Active audio keys: `audio/{persistent_id}/{audio_version}.m4a` for all `cloud_tracks` where `excluded = 0 AND deleted = 0 AND audio_version IS NOT NULL`.
+     - Active artwork keys: `artwork/{thumb,full}/{artwork_hash}.webp` for all active `cloud_tracks` with `artwork_hash IS NOT NULL`.
+  3. Delete any key from `r2_unreferenced_since` that is now actively referenced again (automatically handles Restore to Library or swapping back to an earlier audio hash with zero cancellation logic).
+  4. Insert any listed R2 key not in the active set into `r2_unreferenced_since` (`INSERT OR IGNORE`, timestamp `now`).
+  5. For keys in `r2_unreferenced_since` past their grace period (**7 days** for keys still linked to an `excluded = 1` track; **24 hours** for superseded versions or `deleted = 1` tracks):
+     - Re-verify no active track references the key, delete it from R2 via `env.R2_BUCKET.delete(keys)`, and remove it from `r2_unreferenced_since`.
+     - If the deleted key was an `excluded = 1` track's current `audio_version`, **clear `cloud_tracks.audio_version = NULL` in D1** (bumping `server_rev`). When the user later clicks **Restore to Library**, desktop sees `audio_version IS NULL` (and resets `cloud_audio_state.status = 'pending'` on Restore if needed), cleanly triggering a fresh re-upload.
 
 ### 4.6 Composite `server_rev` Paging
 
-If a batch push assigns the same `server_rev` to multiple rows, naive `WHERE server_rev > since LIMIT N` paging would slice a batch in half and permanently skip the remainder.
-
-**Paging Contract:** `GET /v1/sync` accepts a composite cursor `(since_rev, after_type, after_id)` and returns rows ordered strictly by `(server_rev ASC, entity_type ASC, persistent_id ASC)` across `cloud_tracks` (`entity_type = 'track'`) and `cloud_playlists` (`entity_type = 'playlist'`):
+Because a batch reconcile or multi-row mutation can stamp multiple rows with the same `server_rev`, `GET /v1/sync` uses a composite cursor `(since_rev, after_type, after_id)` ordered strictly by `(server_rev ASC, entity_type ASC, persistent_id ASC)` across `cloud_tracks` (`entity_type = 'track'`) and `cloud_playlists` (`entity_type = 'playlist'`):
 
 ```sql
 WHERE (server_rev > ?)
@@ -388,17 +419,16 @@ The response returns `{ items, nextCursor: { rev, type, id }, hasMore }`. Client
 
 ### 5.2 Endpoint Surface
 
-| Method & Path                                          | Milestone | Caller        | Purpose                                                                                                                                      |
-| ------------------------------------------------------ | --------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/health`                                       | M1        | Desktop / iOS | Verify auth, Worker reachability, and current `server_rev`                                                                                   |
-| `GET /v1/sync?since_rev=&after_type=&after_id=&limit=` | M1        | Desktop / iOS | Composite-cursor paginated delta pull of `cloud_tracks` and `cloud_playlists`                                                                |
-| `POST /v1/sync/desktop-push`                           | M1        | Desktop       | Batch upsert ingested tracks, technical fields, artwork hashes, and materialized smart playlists                                             |
-| `POST /v1/sync/reconcile-replace`                      | M1        | Desktop       | Mark tracks/playlists absent after a Swinsian Replace import as `deleted = 1` and enqueue R2 GC                                              |
-| `PUT /v1/media/audio/:persistentId/:audioVersion`      | M1        | Desktop       | Upload immutable M4A to `audio/{persistentId}/{audioVersion}.m4a`, update `cloud_tracks.audio_version`, enqueue old version in `r2_gc_queue` |
-| `PUT /v1/media/artwork/:size/:hash`                    | M1        | Desktop       | Upload WebP (`thumb` or `full`) to `artwork/{size}/{hash}.webp`                                                                              |
-| `GET /v1/media/audio/:persistentId/:audioVersion`      | M1        | iOS / Desktop | Authenticated HTTP `Range` (`206 Partial Content`) stream directly from R2 binding                                                           |
-| `GET /v1/media/artwork/:size/:hash`                    | M1        | iOS / Desktop | Serve WebP with `Cache-Control: private, max-age=31536000, immutable`                                                                        |
-| `POST /v1/sync/mutations`                              | M2        | iOS / Desktop | Apply atomic, idempotent triage & playlist mutations (`track_patch`, `track_play_delta`, `playlist_*`, `track_exclude`/`delete`)             |
+| Method & Path                                          | Milestone                | Caller        | Purpose                                                                                                   |
+| ------------------------------------------------------ | ------------------------ | ------------- | --------------------------------------------------------------------------------------------------------- |
+| `GET /v1/health`                                       | M1                       | Desktop / iOS | Verify auth, Worker reachability, and current `server_rev`                                                |
+| `GET /v1/sync?since_rev=&after_type=&after_id=&limit=` | M1                       | Desktop / iOS | Composite-cursor paginated delta pull of `cloud_tracks` and `cloud_playlists`                             |
+| `POST /v1/sync/mutations`                              | M1 (desktop) → M2 (both) | Desktop / iOS | Single incremental write path: atomic, idempotent mutations for all track & playlist changes              |
+| `POST /v1/sync/reconcile-full`                         | M1                       | Desktop       | Full-library reconcile used strictly for initial seed and Swinsian Replace imports                        |
+| `PUT /v1/media/audio/:persistentId/:audioVersion`      | M1                       | Desktop       | Upload immutable M4A to `audio/{persistentId}/{audioVersion}.m4a` and update `cloud_tracks.audio_version` |
+| `PUT /v1/media/artwork/:size/:hash`                    | M1                       | Desktop       | Upload WebP (`thumb` or `full`) to `artwork/{size}/{hash}.webp`                                           |
+| `GET /v1/media/audio/:persistentId/:audioVersion`      | M1                       | iOS / Desktop | Authenticated HTTP `Range` (`206 Partial Content`) stream directly from R2 binding                        |
+| `GET /v1/media/artwork/:size/:hash`                    | M1                       | iOS / Desktop | Serve WebP with `Cache-Control: private, max-age=31536000, immutable`                                     |
 
 > **Streaming note:** Cloudflare Workers support native `Range` header pass-through on `env.R2_BUCKET.get(key, { range: req.headers })`, returning exact `Content-Range`, `Accept-Ranges: bytes`, and `Content-Length` headers directly from Cloudflare's edge with zero Worker buffering.
 
@@ -411,9 +441,10 @@ The response returns `{ items, nextCursor: { rev, type, id }, hasMore }`. Client
 Lives in the utility process alongside `WatcherManager` and `WantlistSyncScheduler`:
 
 - **Trigger points:** App boot (if enabled), `VolumeStatusMonitor` `offline → online` transitions, end of `reconcileScope` passes, manual **Sync Now** button, and periodic sync (every 5 minutes while active).
-- **Bounded concurrency:** Max **2 concurrent FFmpeg encodes** + **4 concurrent R2 uploads** so laptop thermals and audio playback remain unaffected.
-- **Upload queue query:** Selects tracks from `tracks LEFT JOIN cloud_audio_state` where `excluded = 0`, `file_status = 'ok'`, track volume is online, and:
-  `synced_audio_mtime_ms IS NULL OR synced_audio_size IS NULL OR synced_audio_mtime_ms != file_mtime_ms OR synced_audio_size != file_size OR status = 'pending'`.
+- **Bounded concurrency:** Max **2 concurrent FFmpeg hash/encode jobs** + **4 concurrent R2 uploads** so laptop thermals and audio playback remain unaffected.
+- **Audio check/upload queue query:** Selects tracks from `tracks LEFT JOIN cloud_audio_state` where `excluded = 0`, `file_status = 'ok'`, track volume is online, and:
+  `checked_mtime_ms IS NULL OR checked_size IS NULL OR checked_mtime_ms != file_mtime_ms OR checked_size != file_size OR status != 'synced'`.
+  Each candidate runs `streamhash` first (§4.2) — matching hashes immediately update `(checked_mtime_ms, checked_size)` and skip encoding/upload.
 - **Resumable progress:** Closing the lid or unplugging the SSD aborts in-flight jobs cleanly and resumes on next launch. Pushes `CLOUD_SYNC_STATUS_CHANGED` (`{ syncedCount, pendingCount, errorCount, isSyncing, lastSyncAt }`) to a compact sidebar footer status pill.
 
 ### 6.2 SSD-Less Desktop Playback Fallback (`audioFilesServer.ts`)
@@ -431,15 +462,15 @@ In `handleGetAudioByTrackId` (`packages/raga-app/src/server/audioFilesServer.ts`
 
 ## 7. Custom iOS Companion App Architecture (React Native / Expo)
 
-_Ties to Motivation (§1):_ Building a focused Expo app lets us combine native iOS background audio and one-tap flight downloads with a DJ-specific Quick Triage sheet tailored to rating, tagging, and crate-building while listening.
+_Ties to Motivation (§1):_ Building a focused Expo app lets us combine native iOS background audio and one-tap flight downloads with a DJ-specific Quick Triage sheet and offline crate creation tailored to rating and organizing while listening.
 
 ### 7.1 Stack & Core Modules
 
 - **Framework:** Expo (React Native + TypeScript), sharing domain types (`TrackFormat`, triage patch shapes, sync DTOs) with `@adahiya/raga-types`.
-- **Local Metadata Store:** `expo-sqlite` holding a local mirror of `cloud_tracks`, `cloud_playlists`, `offline_downloads` (keyed by `(persistent_id, audio_version)`), and `pending_mutations` (Milestone 2). App launch renders directly from SQLite in <200 ms, even in airplane mode.
+- **Local Metadata Store:** `expo-sqlite` holding a local mirror of `cloud_tracks`, `cloud_playlists`, `offline_downloads` (keyed by `(persistent_id, audio_version)`), and `pending_mutations` (Milestone 2, with strict FIFO `seq`). App launch renders directly from SQLite in <200 ms, even in airplane mode.
 - **Audio Engine:** `react-native-track-player` (or `expo-audio`) configured with `UIBackgroundModes: ["audio"]` for background playback, lock-screen artwork, and AirPods controls. Plays `file://{documentDirectory}/offline/{persistentId}-{audioVersion}.m4a` when downloaded, falling back to `GET /v1/media/audio/{persistentId}/{audioVersion}` with Bearer auth for instant Range streaming.
 - **Offline Download Manager:** Uses `expo-file-system` background downloads. Toggling **Download** on any playlist queues all uncached `(persistent_id, audio_version)` files (~790 MB per 100 tracks), automatically replaces files when a track's `audio_version` advances, and garbage-collects files when no downloaded playlist references them anymore.
-- **Offline Mutation Outbox (Milestone 2):** Every rating, tag edit, play delta, or playlist add/remove writes optimistically to local SQLite and inserts a row into `pending_mutations`, flushing to `POST /v1/sync/mutations` whenever online.
+- **Offline Mutation Outbox (Milestone 2):** Every rating, tag edit, play delta, new manual playlist creation, or playlist add/remove writes optimistically to local SQLite and inserts a FIFO row into `pending_mutations`, flushing to `POST /v1/sync/mutations` before every pull.
 
 ### 7.2 Minimal Screen Map
 
@@ -447,18 +478,18 @@ _Ties to Motivation (§1):_ Building a focused Expo app lets us combine native i
 2. **Playlist / Track List Screen (M1):** Compact rows (artwork thumbnail, title, artist, BPM + rating stars), sort options (Date Added, Artist, BPM, Rating), and a **Download for Offline** toggle in the playlist header.
 3. **Mini Player + Now Playing Sheet (M1 playback → M2 Quick Triage):**
    - _M1:_ Playback controls, scrub bar, elapsed/remaining time, BPM & format pill.
-   - _M2:_ Interactive **5-star rating** bar, **Add to Playlist…** multi-select picker, and quick-edit fields for **Genre**, **Grouping**, and **Comments**.
+   - _M2:_ Interactive **5-star rating** bar, **Add to Playlist…** multi-select picker (with **"+ New playlist"** working offline), and quick-edit fields for **Genre**, **Grouping**, and **Comments**.
 4. **Settings Screen (M1):** Worker URL, Bearer token (QR / paste into Keychain), sync status + **Sync Now**, and Offline Storage manager (used GB + clear cache).
 
 ---
 
 ## 8. Phased Implementation Roadmap (Read-Only First → Editing Immediately After)
 
-Per motivation (§1), **Milestone 1 delivers a usable read-only iOS & SSD-less desktop listening experience first** while locking in every durable foundation (`persistent_id` + `audio_version` keys, composite `server_rev` paging, delete/Replace sync, R2 GC cron, and the fixed tag-flush guard). **Milestone 2** then layers rating, tagging, and playlist organizing on top without any breaking schema or bucket changes.
+Per motivation (§1), **Milestone 1 delivers a usable read-only iOS & SSD-less desktop listening experience first** while locking in every durable foundation (`persistent_id` + `audio_version` keys, single-path `cloud_outbox` + `POST /v1/sync/mutations` with desktop as sole writer, `streamhash` fingerprinting, composite `server_rev` paging, delete/Replace sync, and stateless R2 cleanup). **Milestone 2** then enables mobile writes, offline crate creation, and desktop `cloud_pull` on the exact same protocol.
 
-| Phase                                                                     | Scope                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Primary Deliverable                                                                  | Exit Criteria                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Phase 1a: Cloudflare Backend & Desktop Upload / Fallback (Read-Only)**  | Wrangler project (`raga-cloud-worker`), D1 schema, R2 binding, Bearer auth + Main-process `safeStorage` token flow, composite `server_rev` paging, `/v1/sync/desktop-push`, `/v1/sync/reconcile-replace`, versioned `/v1/media/audio/:persistentId/:audioVersion` Range streaming, R2 GC cron, `raga.db` Migration v4, `CloudSyncService` (FFmpeg 192k M4A + R2 upload), fixed tag-flush guard (`file_size` + `file_mtime_ms` pre-write match) & Format Swap invalidation, `audioFilesServer.ts` versioned R2 fallback + LRU cache | Deployed Worker + D1 + R2 and Raga Desktop uploading Cloud Audio and playing offline | Authenticated Range requests return `206` from R2; composite paging never skips rows across batch boundaries; unplugging SSD plays synced tracks from desktop cache; **tag edit on unchanged file does not re-upload M4A; Format Swap AND replacing a file while `tags_dirty = 1` both re-encode and upload a new `audio_version` and queue the old version for R2 GC**; playlist/track deletes and Swinsian Replace imports propagate cleanly to D1 |
-| **Phase 1b: iOS Companion App — Read-Only Listening & Offline Downloads** | Expo app with `expo-sqlite` mirror, composite-cursor delta sync, native background audio player (`AVPlayer` + lock-screen/AirPods), versioned offline playlist download manager, Library/Track List/Now Playing/Settings screens (including read-only materialized smart playlists)                                                                                                                                                                                                                                                | Working TestFlight / iOS build streaming & downloading your real library             | Instant offline launch; smooth cellular streaming & scrubbing; downloaded playlist plays in airplane mode; Format Swap on desktop cleanly replaces cached audio on next sync                                                                                                                                                                                                                                                                         |
-| **Phase 2: Rating & Organizing on the Go (Two-Way Sync)**                 | Desktop `cloud_outbox` + iOS `pending_mutations`, atomic D1 `POST /v1/sync/mutations` (field-level LWW with server clock clamping, additive `track_play_delta`, op-based manual playlist membership, `base_server_rev` reorder guard), anti-loop `cloud_pull` path merging into `tags_dirty_fields`, iOS Quick Triage sheet (5-star rating, Genre/Grouping/Comments, manual playlist membership)                                                                                                                                   | Full listen-and-organize DJ loop on iPhone synced back to SSD masters                | Simultaneous BPM edit on Mac + rating on iPhone merge without clobbering; phone playlist add survives desktop push/reorder; retried play deltas never double-count; mobile tag edits appear in Raga Desktop with `tags_dirty = 1` and flush to lossless SSD files on reconnect without re-uploading M4A                                                                                                                                              |
-| **Phase 3 (Future v2)**                                                   | Precomputed `waveforms/{persistent_id}/{audio_version}.json` + interactive waveform scrub bar, CarPlay support, mobile Discovery/Wantlist capture, optional `masters/` offsite backup toggle                                                                                                                                                                                                                                                                                                                                       | Incremental v2 upgrades on the same R2/D1 foundation                                 | Zero breaking changes to v1 R2 layout or D1 sync protocol                                                                                                                                                                                                                                                                                                                                                                                            |
+| Phase                                                                                             | Scope                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Primary Deliverable                                                                      | Exit Criteria                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Phase 1a: Cloudflare Backend & Desktop Upload / Fallback (Read-Only Phone, Single Write Path)** | Day-1 `ffmpeg-darwin-arm64` `streamhash` smoke & batch-tag benchmark; Wrangler project (`raga-cloud-worker`), D1 schema, R2 binding, Bearer auth + Main-process `safeStorage` token flow, composite `server_rev` paging, `POST /v1/sync/mutations` (desktop sole writer), `POST /v1/sync/reconcile-full`, versioned `/v1/media/audio/:persistentId/:audioVersion` Range streaming, daily stateless R2 GC cron (`r2_unreferenced_since`), `raga.db` Migration v4 (`cloud_outbox`, `cloud_audio_state`, `cloud_artwork_state`), shared `truncateMtimeMs` helper, `CloudSyncService` (`streamhash` + 192k M4A + R2 upload), external-app tag diffing in `reconcileScope`, duplicate-merge & watched-folder-remove outbox emissions, `audioFilesServer.ts` versioned R2 fallback + LRU cache | Deployed Worker + D1 + R2 and Raga Desktop syncing all library changes & playing offline | Bundled `ffmpeg-darwin-arm64` `streamhash` verified on real MP3/AIFF/FLAC/WAV + batch-tag latency acceptable; authenticated Range requests return `206` from R2; composite paging never skips rows across batch boundaries; unplugging SSD plays synced tracks from desktop cache; **tag edits, artwork embeds, and relinks to identical audio skip re-upload via `streamhash`, while Format Swap and replaced files (including with pending `tags_dirty = 1`) encode/upload a new `audio_version`**; desktop tag edits (including external-app tag changes), playlist edits, duplicate merges, folder removals, deletes, and Swinsian Replace imports propagate cleanly to D1; stateless R2 cron deletes expired unreferenced blobs, never deletes re-referenced keys, and clears `audio_version` so Restore triggers re-upload |
+| **Phase 1b: iOS Companion App — Read-Only Listening & Offline Downloads**                         | Expo app with `expo-sqlite` mirror, composite-cursor delta sync, native background audio player (`AVPlayer` + lock-screen/AirPods), versioned offline playlist download manager, Library/Track List/Now Playing/Settings screens (including read-only materialized smart playlists)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Working TestFlight / iOS build streaming & downloading your real library                 | Instant offline launch; smooth cellular streaming & scrubbing; downloaded playlist plays in airplane mode; desktop edits & Format Swaps appear on next sync and cleanly replace cached audio                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| **Phase 2: Rating & Organizing on the Go (Two-Way Sync)**                                         | iOS `pending_mutations` FIFO outbox, desktop `cloud_pull` anti-loop write path merging into `tags_dirty_fields`, desktop + iOS uniform `play_count` trigger & `remote + sum(unsent)` merge, flush-before-pull + unsent-field/playlist protection on both devices, iOS Quick Triage sheet (5-star rating, Genre/Grouping/Comments, Add to Playlist + **"+ New playlist"** offline crate creation)                                                                                                                                                                                                                                                                                                                                                                                         | Full listen-and-organize DJ loop on iPhone synced back to SSD masters                    | Simultaneous BPM edit on Mac + rating on iPhone merge without clobbering; **a crate created and filled in airplane mode on iOS appears at top level on desktop with all its tracks**; **pulling while local edits are unsent never overwrites unsent fields or drops unsent playlist ops**; **tags edited in an external app on Mac propagate to iOS**; phone playlist add survives desktop reorder (`base_server_rev` `409` merge); retried play deltas never double-count; mobile tag edits appear in Raga Desktop with `tags_dirty = 1` and flush to lossless SSD files on reconnect without re-uploading M4A                                                                                                                                                                                                                 |
+| **Phase 3 (Future v2)**                                                                           | Precomputed `waveforms/{persistent_id}/{audio_version}.json` + interactive waveform scrub bar, CarPlay support, mobile Discovery/Wantlist capture, optional `masters/` offsite backup toggle                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Incremental v2 upgrades on the same R2/D1 foundation                                     | Zero breaking changes to v1 R2 layout or D1 sync protocol                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
